@@ -277,7 +277,14 @@ function newCard(type, x, y, data, extra) {
   ST.cards[c.id] = c; return c;
 }
 function boardPath(bid) { const p = []; let b = ST.boards[bid]; const seen = new Set(); while (b && !seen.has(b.id)) { seen.add(b.id); p.unshift(b); b = ST.boards[b.parentId]; } return p; }
-function boardCardFor(bid) { return Object.values(ST.cards).find(c => c.type === 'board' && c.data.boardId === bid); }
+const BCI = { m: null, src: null };
+function bciBuild() { const m = new Map(); for (const c of Object.values(ST.cards)) if (c.type === 'board' && c.data && !m.has(c.data.boardId)) m.set(c.data.boardId, c.id); BCI.m = m; BCI.src = ST.cards; }
+function boardCardFor(bid) {
+  if (!BCI.m || BCI.src !== ST.cards) bciBuild();
+  const id = BCI.m.get(bid), c = id && ST.cards[id];
+  if (c && c.type === 'board' && c.data && c.data.boardId === bid) return c;
+  bciBuild(); const id2 = BCI.m.get(bid); return id2 ? ST.cards[id2] : undefined;
+}
 function subBoards(bid) { return Object.values(ST.boards).filter(b => b.parentId === bid && boardCardFor(b.id) && !boardCardFor(b.id).trashed); }
 function cardText(c) {
   const d = c.data;
@@ -3697,7 +3704,7 @@ hook13: { nvGroup(); nvModeBar();
 }
 function bindShell() {
   $('#btnSide').onclick = () => toggleSidebar(); $('#btnSideClose').onclick = () => toggleSidebar();
-  $('#sbLogo').onclick = () => { if (document.body.classList.contains('sb-rail')) toggleSidebar(true); else openRef('b:' + ST.rootId); };
+  $('#sbLogo').onclick = () => { if (document.body.classList.contains('sb-rail')) toggleSidebar(true); else openHub('today'); };
   $('#sbScrim').onclick = () => toggleSidebar(false);
   window.addEventListener('resize', () => { applySidebar(); });
   const tb = $('#toolbar'); let tip = null; const kill = () => { tip && tip.remove(); tip = null; };
@@ -12084,7 +12091,7 @@ const nvIcon = k => `<svg viewBox="0 0 24 24" width="16" height="16" fill="none"
 const NV_STAGE = ['distill', 'express'], NV_PARA = ['projects', 'areas', 'resources', 'archives'];
 const NV_NAME = { capture: 'Capture', distill: 'Distill', express: 'Express', projects: 'Projects', areas: 'Areas', resources: 'Resources', archives: 'Archives' };
 const nvMap = b => { const s = ST.settings, k = NV_STAGE.includes(b) ? 'stage' : 'para'; return s[k] || (s[k] = {}); };
-const nvLive = key => { if (!refExists(key)) return false; const [k, id] = key.split(':'); return k === 'b' ? liveBoards().some(x => x.id === id) : k === 'p' ? pageIsLive(id) : dbIsLive(id); };
+const nvLive = key => { if (!refExists(key)) return false; const [k, id] = key.split(':'); return k === 'b' ? !!ST.boards[id] && (id === ST.rootId || !!(boardCardFor(id) && !boardCardFor(id).trashed)) : k === 'p' ? pageIsLive(id) : dbIsLive(id); };
 const nvItems = b => Object.entries(nvMap(b)).filter(([key, v]) => v === b && nvLive(key)).map(([key]) => key);
 const nvInbox = () => liveBoards().find(x => x.id !== ST.rootId && (x.title || '').trim().toLowerCase() === 'inbox');
 const inboxList = () => { const b = nvInbox(); return b ? allLists().find(x => x.boardId === b.id && listName(x) === 'Tasks') || null : null; };
@@ -12170,7 +12177,7 @@ core: {
   const n = nvInboxCount();
   bar.replaceChildren(
     h('span', { class: 'nvt-brand' }, $('#sbLogo').cloneNode(true), 'Corkboard'),
-    b('Home', go(goHome), onHomeNow()), b('Capture' + (n ? ' ' + n : ''), go(nvCapture)), ...NV_STAGE.map(bucket),
+    b('Capture' + (n ? ' ' + n : ''), go(nvCapture)), ...NV_STAGE.map(bucket),
     menu('Organize', () => NV_PARA.map(k => ({ label: `${NV_NAME[k]} (${nvItems(k).length})`, sub: () => [...nvItems(k).map(open), { label: 'File what’s open', fn: () => nvFile(k, nvCurrent()) }, { label: 'Remove what’s open', disabled: !nvItems(k).includes(nvCurrent()), fn: () => nvUnfile(k, nvCurrent()) }] }))),
     menu('Boards', () => [...liveBoards().map(x => open('b:' + x.id)), '-', ...Object.values(ST.pages).filter(p => pageIsLive(p.id)).slice(0, 30).map(p => open('p:' + p.id))]),
     b('Tasks', go(() => { closePageView(); openTasksView(); }), !!$('.tasksview')),
@@ -13892,7 +13899,7 @@ function sbReorder() {
   const r = _tb.apply(this, arguments); const bar = $('#sbTop'); if (!bar) return r;
   const find = l => [...bar.querySelectorAll('.nvt')].find(x => x.textContent.replace(/\s*\d+$/, '').replace(' ▾', '').trim() === l);
   const mk = k => h('button', { class: 'nvt' + (hbOpen() === k ? ' on' : ''), onclick: () => { openHub(k); scheduleSidebar(); } }, NV_NAME[k]);
-  if (!find('Today')) find('Home')?.before(mk('today'));
+  if (!find('Today')) bar.querySelector('.nvt-brand')?.after(mk('today'));
   if (!find('Plan')) find('Tasks')?.before(mk('plan'));
   const org = find('Organize'), dist = find('Distill'), ex = find('Express'), rv = find('Review'), cap = find('Capture') || [...bar.querySelectorAll('.nvt')].find(x => x.textContent.startsWith('Capture'));
   if (cap && org) cap.after(org); if (org && dist) org.after(dist); if (dist && ex) dist.after(ex); if (ex && rv) ex.after(rv);
@@ -14164,6 +14171,130 @@ function paraRelinkCut() {
   if (n) { save(); scheduleSidebar(); }
   return n;
 }
+
+/* ========== release12: Home = Today, clock-face timer, month-ring habits, dark notebook journal ========== */
+
+/* ---- Home = Today ---- */
+goHome = function () { try { closePageView(); } catch (_) { } openHub('today'); if (isMobileSb()) toggleSidebar(false); };
+{ const _sh = showHome; showHome = function (view) { if (!view || view === 'home') { if (mhOpen()) closeHome(); openHub('today'); return; } return _sh.apply(this, arguments); }; }
+{ const _sr = sbReorder; sbReorder = function () { const r = _sr.apply(this, arguments); $('#sbHome')?.remove(); return r; }; }
+
+/* ---- timer: clock face ---- */
+const TD3_MODE_COL = { focus: 'var(--td-acc)', short: '#4ADE80', long: '#60A5FA' };
+function td3Pt(r, deg) { const a = (deg - 90) * Math.PI / 180; return [130 + r * Math.cos(a), 130 + r * Math.sin(a)]; }
+function td3Arc(r, d1) { const [x0, y0] = td3Pt(r, 0), [x1, y1] = td3Pt(r, d1); return `M${x0.toFixed(1)} ${y0.toFixed(1)} A${r} ${r} 0 ${d1 > 180 ? 1 : 0} 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`; }
+function td3Up(ms) { const s = Math.max(0, Math.floor(ms / 1000)), hh = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, r = s % 60; return hh ? `${hh}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}` : `${m}:${String(r).padStart(2, '0')}`; }
+function td3State() {
+  const a = FT().active; if (a && a.kind) fx.mode = a.kind;
+  const mode = a ? (a.kind || 'focus') : fx.mode, mm = FX_MODES.find(m => m[0] === mode) || FX_MODES[0], planned = a ? a.planned : mm[2] * 60000;
+  const rem = a ? tRemain(a) : planned, el = a ? Math.min(tElapsed(a), a.planned) : 0;
+  return { a, mode, mm, planned, rem, el, frac: planned ? el / planned : 0 };
+}
+function td3DialSvg(s) {
+  const deg = Math.min(360, s.frac * 360), col = TD3_MODE_COL[s.mode] || TD3_MODE_COL.focus;
+  let o = `<svg viewBox="0 0 260 260" class="td3-svg" role="img" aria-label="${esc(fmtClock(s.rem))} left of ${Math.round(s.planned / 60000)} minutes">`;
+  o += '<circle cx="130" cy="130" r="126" fill="rgba(255,255,255,.05)" stroke="rgba(255,255,255,.18)"/>';
+  if (deg >= 359.5) o += '<circle cx="130" cy="130" r="111" fill="none" stroke="#0b0b0c" stroke-width="28"/>';
+  else if (deg > 0.5) o += `<path d="${td3Arc(111, deg)}" fill="none" stroke="#0b0b0c" stroke-width="28" stroke-linecap="round"/>`;
+  for (let i = 1; i <= 12; i++) { const [x, y] = td3Pt(111, i * 30); o += `<text x="${x.toFixed(1)}" y="${(y + 4).toFixed(1)}" text-anchor="middle" font-size="12" font-weight="600" fill="${i * 30 <= deg + .5 ? '#fff' : 'rgba(255,255,255,.72)'}">${i}</text>`; }
+  o += '<circle cx="130" cy="130" r="88" fill="none" stroke="#F4F4F5" stroke-width="20"/>';
+  for (let i = 0; i < 60; i++) { const mj = i % 5 === 0, [x1, y1] = td3Pt(mj ? 80 : 83, i * 6), [x2, y2] = td3Pt(mj ? 95 : 92, i * 6); o += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#18181b" stroke-width="${mj ? 2 : 1}"/>`; }
+  if (s.a) { const [x1, y1] = td3Pt(75, deg), [x2, y2] = td3Pt(100, deg); o += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" style="stroke:${col}" stroke-width="4" stroke-linecap="round"/>`; }
+  const sub = s.a && s.a.paused ? 'PAUSED' : `${s.mm[1].toUpperCase()} · ${Math.round(s.planned / 60000)} MIN`;
+  o += `<text x="130" y="141" text-anchor="middle" font-size="32" font-weight="800" fill="#fff" class="td3-tnum">${esc(fmtClock(s.rem))}</text>`;
+  o += `<text x="130" y="162" text-anchor="middle" font-size="10" letter-spacing="1.5" fill="rgba(255,255,255,.72)">${esc(sub)}</text></svg>`;
+  return o;
+}
+function td3Today(s) { return focusMinutesOn(todayStr()) * 60000 + (s.a && s.mode === 'focus' ? s.el : 0); }
+function td3Reset() {
+  const ft = FT(), a = ft.active; if (!a) return;
+  const el = Math.min(tElapsed(a), a.planned); cancelChime(); clearTimeout(TM.finishT); ft.active = null;
+  if ((!a.kind || a.kind === 'focus') && el >= 60000) logSession(a, 'stopped', el);
+  if (a.cardId && ST.cards[a.cardId]) startTimer(a.cardId);
+  else { fx.mode = a.kind || 'focus'; fx.task = a.taskId || null; fxStart(Math.round(a.planned / 60000)); }
+  toast(el >= 60000 && (!a.kind || a.kind === 'focus') ? `Restarted · ${fmtMins(Math.round(el / 6000) / 10)} logged` : 'Timer restarted'); hbRender();
+}
+tdFocusPanel = function () {
+  const s = td3State(), { a, mode } = s;
+  const nx = mode === 'focus' ? (a && a.taskId ? { it: { text: timerTaskText(a.taskId) || 'Focus session' }, why: 'Now' } : a ? null : tdNext()) : null;
+  const go = () => { if (FT().active) return; if (mode === 'focus' && nx && nx.it.id) fx.task = nx.it.id; fxStart(); hbRender(); };
+  const stop = () => { const x = FT().active; if (!x) return; if (x.kind && x.kind !== 'focus') { cancelChime(); clearTimeout(TM.finishT); FT().active = null; save(); renderMini(); } else stopTimer(); hbRender(); };
+  const play = () => { const x = FT().active; if (!x) return go(); x.paused ? resumeTimer() : pauseTimer(); hbRender(); };
+  const pl = !a ? ['▶', mode === 'focus' ? 'Start focus' : 'Start break'] : a.paused ? ['▶', 'Resume'] : ['❚❚', 'Pause'];
+  const label = a ? (a.paused ? 'Paused' : mode === 'focus' ? 'Focusing on' : 'On a break') : mode === 'focus' ? (nx ? 'Next up · ' + nx.why : 'Next up') : s.mm[1] + ' · ' + s.mm[2] + ' min';
+  const text = mode === 'focus' ? (nx ? nx.it.text || 'Untitled task' : a ? 'Focus session' : 'Pick a task in Focus') : mode === 'short' ? 'Stand up, stretch, refill.' : 'Step away from the screen for a bit.';
+  return h('section', { class: 'td2-focus td3-focus', 'aria-label': 'Focus timer' },
+    h('div', { class: 'td2-modes', role: 'group', 'aria-label': 'Timer mode' }, ...FX_MODES.map(([k, l, m]) => h('button', { class: k === mode ? 'on' : '', 'aria-pressed': String(k === mode), disabled: a ? '' : null, title: m + ' min', onclick: () => { fx.mode = k; hbRender(); } }, l))),
+    h('div', { class: 'td3-dial', html: td3DialSvg(s) }),
+    h('div', { class: 'td3-task' }, h('span', null, label), h('b', null, text)),
+    h('div', { class: 'td3-stats' }, h('div', null, h('span', null, 'This session'), h('b', { class: 'td3-sess' }, td3Up(s.el))), h('div', null, h('span', null, 'Focused today'), h('b', { class: 'td3-daytot' }, td3Up(td3Today(s))))),
+    h('div', { class: 'td3-ctl' },
+      h('button', { class: 'td3-sm', 'aria-label': 'Restart this session', title: 'Restart this session', disabled: a ? null : '', onclick: td3Reset, html: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>' }),
+      h('button', { class: 'td3-play', 'aria-label': pl[1], title: pl[1], onclick: play }, pl[0]),
+      h('button', { class: 'td3-sm', 'aria-label': 'Stop timer', title: 'Stop timer', disabled: a ? null : '', onclick: stop, html: '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg>' })));
+};
+setInterval(() => {
+  if (!ST || hbOpen() !== 'today') return; const s = td3State(); if (!s.a) return;
+  const d = $('.td3-dial'); if (d) d.innerHTML = td3DialSvg(s);
+  const a = $('.td3-sess'), b = $('.td3-daytot'); if (a) a.textContent = td3Up(s.el); if (b) b.textContent = td3Up(td3Today(s));
+}, 1000);
+
+/* ---- habits: month rings + today's check-ins ---- */
+const TD3_G = '#22C55E', TD3_R = '#EF4444';
+function td3DayNum(d) { return parseYmd(d).getDate(); }
+function td3Due(hs, d) { const w = parseYmd(d).getDay(); return hs.filter(hb => hb.days.includes(w) && d >= ymd(new Date(hb.createdAt))); }
+function td3DaysText(days) { const s = [...days].sort().join(''); return s === '0123456' ? 'Daily' : s === '12345' ? 'Weekdays' : s === '06' ? 'Weekends' : days.map(i => DOW[i]).join(', '); }
+function td3Ring(d, t, hs) {
+  const r = 15, C = 2 * Math.PI * r, due = td3Due(hs, d), done = due.filter(hb => hb.done[d]).length, n = td3DayNum(d);
+  const dl = parseYmd(d).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+  let body = '', cls = 'td3-day', lab;
+  if (d > t) { cls += ' fut'; body = `<circle cx="19" cy="19" r="${r}" class="td3-trk"/>`; lab = dl + ': upcoming'; }
+  else if (d === t) {
+    cls += ' now'; const f = due.length ? done / due.length : 0;
+    body = `<circle cx="19" cy="19" r="${r}" class="td3-nowfill"/>` + (f > 0 ? (f >= 1 ? `<circle cx="19" cy="19" r="${r}" fill="none" stroke="${TD3_G}" stroke-width="3.5"/>` : `<circle cx="19" cy="19" r="${r}" fill="none" stroke="${TD3_G}" stroke-width="3.5" stroke-dasharray="${(C * f).toFixed(2)} ${C.toFixed(2)}" transform="rotate(-90 19 19)"/>`) : '');
+    lab = `Today: ${done} of ${due.length} done`;
+  } else if (!due.length) { cls += ' rest'; body = `<circle cx="19" cy="19" r="${r}" class="td3-trk"/>`; lab = dl + ': nothing due'; }
+  else {
+    const f = done / due.length;
+    body = f >= 1 ? `<circle cx="19" cy="19" r="${r}" fill="none" stroke="${TD3_G}" stroke-width="3.5"/>` : f <= 0 ? `<circle cx="19" cy="19" r="${r}" fill="none" stroke="${TD3_R}" stroke-width="3.5"/>`
+      : `<circle cx="19" cy="19" r="${r}" fill="none" stroke="${TD3_R}" stroke-width="3.5"/><circle cx="19" cy="19" r="${r}" fill="none" stroke="${TD3_G}" stroke-width="3.5" stroke-dasharray="${(C * f).toFixed(2)} ${C.toFixed(2)}" transform="rotate(-90 19 19)"/>`;
+    lab = `${dl}: ${done} of ${due.length} done`;
+  }
+  return h('span', { class: cls, role: 'img', 'aria-label': lab, title: lab, html: `<svg viewBox="0 0 38 38" aria-hidden="true">${body}<text x="19" y="23" text-anchor="middle" font-size="11">${n}</text></svg>` });
+}
+function td3Habits(t) {
+  const hs = habits().filter(hb => !hb.paused), dt = parseYmd(t), first = new Date(dt.getFullYear(), dt.getMonth(), 1), nDays = new Date(dt.getFullYear(), dt.getMonth() + 1, 0).getDate();
+  const days = [...Array(nDays)].map((_, i) => addDays(ymd(first), i)), month = dt.toLocaleDateString(undefined, { month: 'long' });
+  let due = 0, done = 0; for (const d of days) { if (d >= t) break; const x = td3Due(hs, d); due += x.length; done += x.filter(hb => hb.done[d]).length; }
+  const head = h('header', null, h('h2', null, 'Habits'), h('span', { class: 'td2-sub' }, month + (due ? ` · ${Math.round(done / due * 100)}% of check-ins` : '')), h('span', { class: 'hb-gap' }), hbBtn('Open Habits', () => openHub('habits')));
+  if (!hs.length) return h('section', { class: 'td2-card td2-hab td3-hab' }, head, h('div', { class: 'td3-empty' }, h('p', { class: 'hb-muted' }, 'No habits yet. Add one and choose the days you want to practice it.'), hbBtn('+ Add a habit', () => habDialog(), 'hb-solid')));
+  const leg = (cls, txt) => h('span', null, h('i', { class: 'td3-lg ' + cls }), txt);
+  const cal = h('div', { class: 'td3-calw' },
+    h('div', { class: 'td3-cal', 'aria-label': month + ' habit calendar' }, ...DOW.map(x => h('span', { class: 'td3-dow', 'aria-hidden': 'true' }, x.slice(0, 1))), ...[...Array(first.getDay())].map(() => h('span')), ...days.map(d => td3Ring(d, t, hs))),
+    h('div', { class: 'td3-legend' }, leg('g', 'All done'), leg('s', 'Some done'), leg('r', 'Missed')));
+  const w = dt.getDay(), today = hs.filter(hb => hb.days.includes(w)), later = hs.filter(hb => !hb.days.includes(w));
+  const row = hb => { const dn = !!hb.done[t], st = habStreaks(hb).cur;
+    return h('button', { class: 'td3-chk' + (dn ? ' on' : ''), 'aria-pressed': String(dn), 'aria-label': (dn ? 'Undo check-in: ' : 'Check in: ') + hb.name, onclick: () => habToggle(hb, t) },
+      h('span', { class: 'td3-dot', 'aria-hidden': 'true' }, dn ? '✓' : ''), h('span', { class: 'td3-ct' }, h('b', null, hb.name), h('span', null, (dn ? 'Done today' : 'Tap to check in') + (st ? ` · ${st}-day streak` : '')))); };
+  const list = h('div', { class: 'td3-list' }, ...today.map(row),
+    ...later.map(hb => h('div', { class: 'td3-chk off' }, h('span', { class: 'td3-dot', 'aria-hidden': 'true' }), h('span', { class: 'td3-ct' }, h('b', null, hb.name), h('span', null, td3DaysText(hb.days) + ' · not due today')))));
+  return h('section', { class: 'td2-card td2-hab td3-hab' }, head, h('div', { class: 'td3-hbody' }, cal, list));
+}
+
+/* ---- journal: dark notebook ---- */
+function td3Words(p) { let t = ''; if (p) eachBlock(p.blocks, b => { if (['text', 'todo', 'bullet', 'number', 'quote', 'callout'].includes(b.type)) t += ' ' + strip(b.html || ''); }); return (t.match(/\S+/g) || []).length; }
+function td3Journal(t) {
+  const je = jnEntry(t), wc = td3Words(je), dt = parseYmd(t);
+  const ta = h('textarea', { class: 'td3-nbin', rows: '5', placeholder: 'Dear notebook…', 'aria-label': 'Journal entry for today' });
+  const add = () => { const v = ta.value.trim(); if (!v) return ta.focus(); checkpoint(); const fresh = !jnEntry(t); const p = jnEnsure(t); const i = p.blocks.findIndex(x => x.type === 'h2' && strip(x.html) === 'Notes');
+    const blk = i >= 0 ? p.blocks[i + 1] : null; if (blk && blk.type === 'text' && !strip(blk.html || '').trim()) blk.html = esc(v).replace(/\n/g, '<br>'); else p.blocks.splice(i >= 0 ? i + 1 : p.blocks.length, 0, nb('text', esc(v).replace(/\n/g, '<br>')));
+    p.updatedAt = now(); save(); if (fresh) renderBoard(); toast('Added to today’s journal'); hbRender(); };
+  ta.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); add(); } });
+  return h('section', { class: 'td3-nb', 'aria-label': 'Journal' },
+    h('header', null, h('h2', null, dt.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })), h('span', null, `Journal · ${wc} word${wc === 1 ? '' : 's'}`)), ta,
+    h('div', { class: 'td3-nbrow' }, h('button', { class: 'td3-nbgo', onclick: add }, 'Add to journal'), h('button', { class: 'td3-nbopen', onclick: () => { jnOpen(t); if (S.pvReturn) S.pvReturn.k = 'today'; } }, je ? 'Open full entry' : 'Start today’s entry'), h('span', { class: 'td3-nbhint' }, 'Cmd/Ctrl+Enter adds it')));
+}
+tdHabJn = function (t) { return h('div', { class: 'td2-two td3-two' }, td3Habits(t), td3Journal(t)); };
 
 /* one-time: move the old Home "Inbox" checklist and Unsorted tray items into the Inbox board */
 function oneInbox() {
