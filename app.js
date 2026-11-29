@@ -13081,7 +13081,7 @@ function jnEnsure(d) {
   const b = jnBoard(), prev = S.boardId, at = openSpot(b.id); S.boardId = b.id;
   const c = newCard('page', at.x, at.y); S.boardId = prev;
   p = ST.pages[c.data.pageId]; p.title = jnTitle(d); p.journal = d;
-  p.blocks = [nb('h2', 'Top 3'), nb('todo'), nb('todo'), nb('todo'), nb('h2', 'Notes'), nb('text'), nb('h2', 'Wins'), nb('text'), nb('h2', 'Tomorrow'), nb('text')];
+  p.blocks = [nb('text')];
   p.updatedAt = now(); return p;
 }
 function jnOpen(d) { if (!jnEntry(d)) { checkpoint(); jnEnsure(d); save(); renderBoard(); } const pid = jnEntry(d).id; openPage(pid); S.pvReturn = { k: 'journal', pid }; scheduleSidebar(); }
@@ -14287,7 +14287,7 @@ function td3Journal(t) {
   const je = jnEntry(t), wc = td3Words(je), dt = parseYmd(t);
   const ta = h('textarea', { class: 'td3-nbin', rows: '5', placeholder: 'Dear notebook…', 'aria-label': 'Journal entry for today' });
   const add = () => { const v = ta.value.trim(); if (!v) return ta.focus(); checkpoint(); const fresh = !jnEntry(t); const p = jnEnsure(t); const i = p.blocks.findIndex(x => x.type === 'h2' && strip(x.html) === 'Notes');
-    const blk = i >= 0 ? p.blocks[i + 1] : null; if (blk && blk.type === 'text' && !strip(blk.html || '').trim()) blk.html = esc(v).replace(/\n/g, '<br>'); else p.blocks.splice(i >= 0 ? i + 1 : p.blocks.length, 0, nb('text', esc(v).replace(/\n/g, '<br>')));
+    const blk = i >= 0 ? p.blocks[i + 1] : p.blocks[p.blocks.length - 1]; if (blk && blk.type === 'text' && !strip(blk.html || '').trim()) blk.html = esc(v).replace(/\n/g, '<br>'); else p.blocks.splice(i >= 0 ? i + 1 : p.blocks.length, 0, nb('text', esc(v).replace(/\n/g, '<br>')));
     p.updatedAt = now(); save(); if (fresh) renderBoard(); toast('Added to today’s journal'); hbRender(); };
   ta.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); add(); } });
   return h('section', { class: 'td3-nb', 'aria-label': 'Journal' },
@@ -14295,6 +14295,93 @@ function td3Journal(t) {
     h('div', { class: 'td3-nbrow' }, h('button', { class: 'td3-nbgo', onclick: add }, 'Add to journal'), h('button', { class: 'td3-nbopen', onclick: () => { jnOpen(t); if (S.pvReturn) S.pvReturn.k = 'today'; } }, je ? 'Open full entry' : 'Start today’s entry'), h('span', { class: 'td3-nbhint' }, 'Cmd/Ctrl+Enter adds it')));
 }
 tdHabJn = function (t) { return h('div', { class: 'td2-two td3-two' }, td3Habits(t), td3Journal(t)); };
+
+/* ========== release13: Journal page as a notebook (index + page) ========== */
+const JN3_MOODS = [['Low', '#EF4444'], ['Meh', '#F59E0B'], ['Okay', '#94A3B8'], ['Good', '#22C55E'], ['Great', '#4ADE80']];
+const JN3_PROMPTS = ['What challenged you today, and how did you handle it?', 'What are you grateful for right now?', 'What went well today?', 'What is on your mind this morning?', 'What would make tomorrow a good day?', 'What did you learn this week?', 'Who made a difference for you today?', 'What are you avoiding, and why?', 'What gave you energy today? What drained it?', 'What do you want to remember about today?', 'What is one small win from today?', 'If today repeated, what would you change?'];
+Object.assign(jnUI, { sel: null, q: '', open: null, pi: 0, mob: 'list' });
+function jn3Pages() { return Object.values(ST.pages).filter(p => p.journal && pageIsLive(p.id)).sort((a, b) => b.journal.localeCompare(a.journal)); }
+function jn3Text(p) { const out = []; eachBlock(p.blocks, b => { if (['text', 'todo', 'bullet', 'number', 'quote', 'callout', 'toggle'].includes(b.type)) { const t = strip(b.html || '').trim(); if (t) out.push(t); } }); return out.join(' '); }
+function jn3W(p) { return (jn3Text(p).match(/\S+/g) || []).length; }
+function jn3Thumb(p) { let u = ''; eachBlock(p.blocks, b => { if (!u && b.type === 'image') u = (b.blobId && Blobs.url(b.blobId)) || b.src || ''; }); return u; }
+function jn3Streak(pages) { const has = new Set(pages.filter(p => jn3Text(p)).map(p => p.journal)); let d = todayStr(); if (!has.has(d)) d = addDays(d, -1); let n = 0; while (has.has(d)) { n++; d = addDays(d, -1); } return n; }
+function jn3MonthKey(d) { return d.slice(0, 7); }
+function jn3MonthName(k) { const [y, m] = k.split('-').map(Number); return new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' }); }
+function jn3Meta(p) { if (!p) return ''; const w = jn3W(p), ed = p.updatedAt ? new Date(p.updatedAt) : null; return [w ? `${w.toLocaleString()} word${w === 1 ? '' : 's'}` : 'No words yet', ed ? 'edited ' + ed.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) + (ymd(ed) === todayStr() ? '' : ', ' + ed.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })) : ''].filter(Boolean).join(' · '); }
+function jn3Pick(d) { jnUI.sel = d; jnUI.mob = 'page'; hbRender(); setTimeout(() => $('.jn3-page')?.scrollIntoView({ block: 'nearest' }), 0); }
+function jn3Row(d, p, sel) {
+  const dt = parseYmd(d), txt = p ? jn3Text(p) : '', th = p ? jn3Thumb(p) : '', mood = p && p.mood != null ? JN3_MOODS[p.mood] : null, w = p ? jn3W(p) : 0;
+  const meta = [d === todayStr() ? 'Today' : '', mood ? mood[0] : '', w ? w + ' words' : ''].filter(Boolean).join(' · ');
+  return h('button', { class: 'jn3-row' + (sel ? ' on' : ''), 'aria-current': sel ? 'true' : null, 'data-d': d, onclick: () => jn3Pick(d) },
+    h('span', { class: 'jn3-date' }, h('b', null, String(dt.getDate())), h('span', null, dt.toLocaleDateString(undefined, { weekday: 'short' }))),
+    h('span', { class: 'jn3-sn' }, h('span', { class: 'jn3-snt' + (txt ? '' : ' empty') }, txt || (p ? 'Empty page' : 'Not written yet')), h('span', { class: 'jn3-meta' }, mood ? h('i', { style: { background: mood[1] } }) : null, meta || '')),
+    th ? h('span', { class: 'jn3-th', style: { backgroundImage: `url("${th}")` }, role: 'img', 'aria-label': 'Photo' }) : null);
+}
+function jn3Index() {
+  const t = todayStr(), sel = jnUI.sel || t, q = (jnUI.q || '').trim().toLowerCase(), pages = jn3Pages();
+  const hit = p => !q || jn3Text(p).toLowerCase().includes(q) || jnTitle(p.journal).toLowerCase().includes(q);
+  const shown = pages.filter(hit), groups = new Map();
+  if (!q && !jnEntry(t)) groups.set(jn3MonthKey(t), [[t, null]]);
+  for (const p of shown) { const k = jn3MonthKey(p.journal); if (!groups.has(k)) groups.set(k, []); groups.get(k).push([p.journal, p]); }
+  if (!jnUI.open) jnUI.open = new Set([jn3MonthKey(t), jn3MonthKey(sel)]);
+  const nav = h('nav', { class: 'jn3-idx', 'aria-label': 'Journal entries' });
+  if (!groups.size) nav.append(h('p', { class: 'jn3-none' }, q ? 'No entries match “' + jnUI.q.trim() + '”.' : 'No entries yet. Start with today.'));
+  for (const [k, rows] of groups) {
+    const open = !!q || jnUI.open.has(k), n = rows.filter(r => r[1]).length;
+    nav.append(h('button', { class: 'jn3-mh' + (open ? ' open' : ''), 'aria-expanded': String(open), onclick: () => { open ? jnUI.open.delete(k) : jnUI.open.add(k); jn3RefreshIdx(); } }, h('span', null, jn3MonthName(k)), h('i', null, `${n} entr${n === 1 ? 'y' : 'ies'}`), h('span', { class: 'tr-chev' + (open ? ' open' : ''), html: ICON.chevr })));
+    if (open) for (const [d, p] of rows) nav.append(jn3Row(d, p, d === sel));
+  }
+  return nav;
+}
+function jn3RefreshIdx() { const o = $('.jn3-idx'); if (o) { const y = o.scrollTop; const n = jn3Index(); o.replaceWith(n); n.scrollTop = y; } const m = $('.jn3-pmeta'), p = jnEntry(jnUI.sel || todayStr()); if (m) m.textContent = jn3Meta(p); }
+let jn3T = 0;
+function jn3Create(d, focus) {
+  checkpoint(); const fresh = !jnEntry(d); jnEnsure(d); save(); if (fresh) renderBoard(); hbRender();
+  if (focus) setTimeout(() => { const p = jnEntry(d); if (p && p.blocks[0]) focusBlock(p.blocks[p.blocks.length - 1].id, 'end'); }, 0);
+}
+function jn3Page(d) {
+  const p = jnEntry(d), dt = parseYmd(d), t = todayStr();
+  const title = dt.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }) + (dt.getFullYear() !== new Date().getFullYear() ? ', ' + dt.getFullYear() : '');
+  const blank = !p || !jn3Text(p);
+  const setMood = i => { checkpoint(); let pg = jnEntry(d); if (!pg) { pg = jnEnsure(d); renderBoard(); } pg.mood = pg.mood === i ? null : i; pg.updatedAt = now(); save(); hbRender(); };
+  const moods = h('div', { class: 'jn3-moods', role: 'group', 'aria-label': 'Mood' }, h('span', null, 'Mood'),
+    ...JN3_MOODS.map(([l, c], i) => { const on = p && p.mood === i; return h('button', { class: on ? 'on' : '', 'aria-pressed': String(!!on), style: on ? { background: c, borderColor: c, color: '#16130f' } : null, onclick: () => setMood(i) }, l); }));
+  const prompt = blank ? h('div', { class: 'jn3-prompt' }, h('span', null, 'Prompt: ' + JN3_PROMPTS[(parseYmd(d).getDate() + jnUI.pi) % JN3_PROMPTS.length]), h('button', { onclick: () => { jnUI.pi++; hbRender(); } }, 'Another prompt')) : null;
+  let paper;
+  if (p) {
+    paper = h('div', { class: 'pv-body jn3-body' }); renderBlocksInto(p, paper);
+    paper.addEventListener('input', () => { clearTimeout(jn3T); jn3T = setTimeout(jn3RefreshIdx, 700); });
+  } else {
+    paper = h('div', { class: 'jn3-body jn3-start', role: 'button', tabindex: '0', 'aria-label': 'Start writing ' + title, onclick: () => jn3Create(d, true), onkeydown: e => { if (e.key === 'Enter' || e.key === ' ' || e.key.length === 1) { e.preventDefault(); jn3Create(d, true); } } }, 'Dear notebook…');
+  }
+  const photo = () => { const go = () => pickFiles('image/*', async files => { await dropFilesIntoPage(files.filter(f => /^image\//.test(f.type))); jn3RefreshIdx(); }); if (!jnEntry(d)) { jn3Create(d); setTimeout(go, 30); } else go(); };
+  return h('section', { class: 'jn3-page', 'aria-label': title },
+    h('button', { class: 'jn3-back', onclick: () => { jnUI.mob = 'list'; hbRender(); } }, '‹ All entries'),
+    h('header', { class: 'jn3-ph' }, h('h2', null, title), h('span', { class: 'jn3-pmeta' }, p ? jn3Meta(p) : d === t ? 'Today · not started' : 'No entry yet')),
+    moods, prompt, paper,
+    h('div', { class: 'jn3-acts' }, h('button', { class: 'jn3-solid', onclick: photo }, 'Add photo'), p ? h('button', { onclick: () => jnOpen(d) }, 'Open full entry') : null, h('span', null, p ? 'Saves as you type · checkboxes show up in Tasks' : 'Click the lines to start')));
+}
+jnRender = function (ov) {
+  const t = todayStr(); if (!jnUI.sel) jnUI.sel = t; const d = jnUI.sel, p = jnEntry(d);
+  /* typing in the page: keep the editor as is, only refresh the index (unless the data was swapped by undo) */
+  const live = ov.querySelector('.jn3-body.pv-body');
+  if (live && live.contains(document.activeElement) && ov.querySelector('.jn3')?.dataset.d === d && p && PE.page === p && PE.body === live) { jn3RefreshIdx(); return; }
+  const pages = jn3Pages(), mk = jn3MonthKey(t), month = pages.filter(x => jn3MonthKey(x.journal) === mk);
+  const words = month.reduce((s, x) => s + jn3W(x), 0), streak = jn3Streak(pages);
+  const sub = [streak ? `${streak}-day streak` : 'No streak yet', `${month.length} entr${month.length === 1 ? 'y' : 'ies'} in ${parseYmd(t).toLocaleDateString(undefined, { month: 'long' })}`, `${words.toLocaleString()} words`].join(' · ');
+  const search = h('input', { type: 'search', class: 'jn3-q', placeholder: 'Search entries', 'aria-label': 'Search entries', value: jnUI.q || '' });
+  search.addEventListener('input', () => { jnUI.q = search.value; jn3RefreshIdx(); });
+  search.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') { search.value = ''; jnUI.q = ''; jn3RefreshIdx(); } });
+  const pick = h('input', { type: 'date', class: 'jn3-dt', 'aria-label': 'Write for another day', title: 'Write for another day', max: t, value: d });
+  pick.addEventListener('change', () => { if (pick.value) { jnUI.open = null; jn3Pick(pick.value > t ? t : pick.value); } });
+  const root = h('div', { class: 'jn3' + (jnUI.mob === 'page' ? ' mpage' : ''), 'data-d': d },
+    h('header', { class: 'jn3-head' }, h('div', null, h('h1', null, 'Journal'), h('div', { class: 'jn3-sub' }, sub)), h('span', { class: 'hb-gap' }), search, pick, h('button', { class: 'jn3-solid', onclick: () => { jnUI.q = ''; jnUI.open = null; jn3Pick(t); } }, 'Today')),
+    h('div', { class: 'jn3-grid' }, jn3Index(), jn3Page(d)));
+  ov.replaceChildren(h('div', { class: 'hb-page hb-scroll jn3-wrap' }, root));
+  if (!p) PE.body = null;
+};
+{ const _ar = afterRestore; afterRestore = function () { const r = _ar.apply(this, arguments); if (hbOpen() === 'journal') { const a = document.activeElement; if (a && a.closest && a.closest('.jn3-body')) a.blur(); hbRender(); } return r; }; }
+{ const _oh = openHub; openHub = function (kind) { if (kind === 'journal' && hbOpen() !== 'journal') { jnUI.q = ''; if (!jnUI.sel || !jnEntry(jnUI.sel)) jnUI.sel = todayStr(); } return _oh.apply(this, arguments); }; }
 
 /* one-time: move the old Home "Inbox" checklist and Unsorted tray items into the Inbox board */
 function oneInbox() {
