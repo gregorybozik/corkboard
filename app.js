@@ -1113,7 +1113,7 @@ function gcBlobs() {
   const used = new Set(); for (const c of Object.values(ST.cards)) for (const b of cardBlobIds(c)) used.add(b);
   for (const p of Object.values(ST.pages || {})) for (const b of blobIdsOfPage(p)) used.add(b);
   for (const bd of Object.values(ST.boards || {})) if (bd.cover && bd.cover.blobId) used.add(bd.cover.blobId);
-  for (const s of [...S.hist, ...S.fut, JSON.stringify({ st: ST.settings, src: ST.sources || [], para: ST.para || {} })]) for (const m of s.matchAll(/"(?:blobId|thumbId)":"(b[\w]+)"/g)) used.add(m[1]);
+  for (const s of [...S.hist, ...S.fut, JSON.stringify({ st: ST.settings, src: ST.sources || [], para: ST.para || {}, cds: ST.countdowns || [] })]) for (const m of s.matchAll(/"(?:blobId|thumbId)":"(b[\w]+)"/g)) used.add(m[1]);
   for (const id of Object.keys(Blobs.mem)) if (!used.has(id)) Blobs.remove(id);
 }
 function descendantBoards(bid) { const out = new Set([bid]); let grew = true; while (grew) { grew = false; for (const b of Object.values(ST.boards)) if (!out.has(b.id) && out.has(b.parentId)) { out.add(b.id); grew = true; } } return out; }
@@ -2160,7 +2160,7 @@ function makePdf(jpeg, pxW, pxH, cssW, cssH) {
 /* ========== backup ========== */
 async function exportBackup() {
   toast('Preparing backup…');
-  const used = new Set([...Object.values(ST.cards).flatMap(cardBlobIds), ...Object.values(ST.pages || {}).flatMap(blobIdsOfPage)]), blobs = {};
+  const used = new Set([...Object.values(ST.cards).flatMap(cardBlobIds), ...Object.values(ST.pages || {}).flatMap(blobIdsOfPage), ...(ST.countdowns || []).map(k => k.cover && k.cover.blobId).filter(Boolean)]), blobs = {};
   for (const id of used) { const b = Blobs.get(id); if (b) blobs[id] = await blobToDataURL(b); }
   download(new Blob([JSON.stringify({ app: 'corkboard', version: 1, exportedAt: new Date().toISOString(), state: ST, blobs })], { type: 'application/json' }), `corkboard-backup-${new Date().toISOString().slice(0, 10)}.json`);
 }
@@ -8074,7 +8074,7 @@ async function abLoadHandle() { try { const db = await abIdb(); return await new
 async function abSaveHandle(hd) { try { const db = await abIdb(); await new Promise((res, rej) => { const t = db.transaction('h', 'readwrite'); hd ? t.objectStore('h').put(hd, 'dir') : t.objectStore('h').delete('dir'); t.oncomplete = res; t.onerror = rej; }); } catch (_) { } }
 const abHash = s => { let x = 5381; for (let i = 0; i < s.length; i++) x = ((x << 5) + x + s.charCodeAt(i)) | 0; return x; };
 async function backupPayload() {
-  const used = new Set([...Object.values(ST.cards).flatMap(cardBlobIds), ...Object.values(ST.pages || {}).flatMap(blobIdsOfPage)]), blobs = {};
+  const used = new Set([...Object.values(ST.cards).flatMap(cardBlobIds), ...Object.values(ST.pages || {}).flatMap(blobIdsOfPage), ...(ST.countdowns || []).map(k => k.cover && k.cover.blobId).filter(Boolean)]), blobs = {};
   for (const id of used) { const b = Blobs.get(id); if (b) blobs[id] = await blobToDataURL(b); }
   const st = JSON.parse(JSON.stringify(ST)); if (st.settings && st.settings.autoBackup) { st.settings.autoBackup.lastAt = 0; st.settings.autoBackup.lastHash = 0; }
   return JSON.stringify({ app: 'corkboard', version: 1, exportedAt: new Date().toISOString(), state: st, blobs });
@@ -10876,7 +10876,7 @@ if (window.visualViewport) visualViewport.addEventListener('resize', () => { cle
 /* ===== v6.1.1: sturdier backups (stream to a Blob, real error messages, skip unreadable files) ===== */
 blobToDataURL = function (b) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error || new Error('Could not read a stored file')); r.readAsDataURL(b); }); };
 async function bkParts() {
-  const used = new Set([...Object.values(ST.cards).flatMap(cardBlobIds), ...Object.values(ST.pages || {}).flatMap(blobIdsOfPage)]);
+  const used = new Set([...Object.values(ST.cards).flatMap(cardBlobIds), ...Object.values(ST.pages || {}).flatMap(blobIdsOfPage), ...(ST.countdowns || []).map(k => k.cover && k.cover.blobId).filter(Boolean)]);
   const st = JSON.parse(JSON.stringify(ST)); if (st.settings && st.settings.autoBackup) { st.settings.autoBackup.lastAt = 0; st.settings.autoBackup.lastHash = 0; }
   const stJson = JSON.stringify(st), parts = ['{"app":"corkboard","version":1,"exportedAt":' + JSON.stringify(new Date().toISOString()) + ',"state":', stJson, ',"blobs":{'];
   let skipped = 0, n = 0;
@@ -14412,4 +14412,111 @@ function repairHiddenLists(quiet) {
   if (quiet) { repairHiddenLists.found = n; return; }
   if (n) { save(); renderBoard(); scheduleSidebar(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); }
 }
+/* ===== v6.8: Focus page — new clock, year dots, countdowns; Today countdown tile ===== */
+const cds = () => ST.countdowns || (ST.countdowns = []);
+const cdDays = d => Math.round((parseYmd(d) - parseYmd(todayStr())) / 864e5);
+const cdFmt = d => parseYmd(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+const cdHue = c => { let n = 0; for (const ch of c.id || '') n += ch.charCodeAt(0); return n % 5; };
+const CD_BG = [
+  'radial-gradient(circle at 70% 25%,#b88b5e,transparent 45%),linear-gradient(120deg,#8a6544,#5a432b 50%,#2b2119)',
+  'radial-gradient(circle at 25% 30%,#6f9f80,transparent 50%),linear-gradient(120deg,#4b7a5c,#2c503e 55%,#16281f)',
+  'radial-gradient(circle at 75% 20%,#7396cc,transparent 48%),linear-gradient(120deg,#4a6fa5,#2a416b 55%,#141d33)',
+  'radial-gradient(circle at 30% 30%,#a08d76,transparent 50%),linear-gradient(120deg,#7d6b57,#4c4236 55%,#241f1a)',
+  'radial-gradient(circle at 70% 30%,#9a74c4,transparent 50%),linear-gradient(120deg,#6a4a94,#3b2a58 55%,#1a1226)'];
+const cdUI = { f: 'all', sort: 'soon' };
+function cdList(f, sort) {
+  const m = todayStr().slice(0, 7);
+  let a = cds().map(c => ({ c, n: cdDays(c.date) }));
+  if (f === 'up') a = a.filter(x => x.n >= 0); else if (f === 'since') a = a.filter(x => x.n < 0); else if (f === 'month') a = a.filter(x => x.c.date.slice(0, 7) === m);
+  a.sort(sort === 'name' ? (x, y) => x.c.name.localeCompare(y.c.name) : sort === 'late' ? (x, y) => y.n - x.n : (x, y) => { const ux = x.n >= 0, uy = y.n >= 0; return ux !== uy ? (ux ? -1 : 1) : ux ? x.n - y.n : y.n - x.n; });
+  return a;
+}
+const cdPlural = n => n + ' day' + (n === 1 ? '' : 's');
+function cdDialog(c) {
+  const d = c ? { name: c.name, date: c.date, cover: c.cover ? { ...c.cover } : null } : { name: '', date: todayStr(), cover: null };
+  const name = h('input', { type: 'text', class: 'hb-search', placeholder: 'Event name', 'aria-label': 'Event name', value: d.name });
+  const date = h('input', { type: 'date', class: 'hb-search', 'aria-label': 'Date', value: d.date });
+  const prev = h('div', { class: 'cd-prev' }); const paint = () => { prev.style.backgroundImage = d.cover && d.cover.blobId ? `url("${Blobs.url(d.cover.blobId)}")` : ''; prev.textContent = d.cover ? '' : 'No cover photo'; };
+  paint();
+  const pick = hbBtn('Choose photo', () => pickFiles('image/*', async files => { const f = await resizeImage(files[0], 1600); const id = await Blobs.put(f); d.cover = { blobId: id }; paint(); }));
+  const rm = hbBtn('Remove photo', () => { d.cover = null; paint(); });
+  let bg; const close = () => bg.remove();
+  const ok = () => {
+    const n = name.value.trim(); if (!n) return name.focus(); if (!date.value) return date.focus();
+    checkpoint();
+    if (c) { c.name = n; c.date = date.value; c.cover = d.cover; } else cds().push({ id: uid(), name: n, date: date.value, cover: d.cover, created: todayStr() });
+    save(); close(); renderFocusView();
+  };
+  const del = c ? hbBtn('Delete', () => { checkpoint(); ST.countdowns = cds().filter(x => x.id !== c.id); save(); close(); renderFocusView(); toast('Countdown deleted. Undo with ' + (navigator.platform.includes('Mac') ? '⌘Z' : 'Ctrl+Z')); }) : null;
+  name.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') ok(); if (e.key === 'Escape') close(); });
+  date.addEventListener('keydown', e => e.stopPropagation());
+  bg = h('div', { class: 'modal-bg' }, h('div', { class: 'modal hab-modal' }, h('h3', null, c ? 'Edit countdown' : 'New countdown'), name, h('label', { class: 'src-f' }, h('span', null, 'Date'), date), prev, h('div', { class: 'hb-row' }, pick, rm), h('div', { class: 'hb-row' }, del, hbBtn('Cancel', close), hbBtn('Save', ok, 'hb-solid'))));
+  bg.addEventListener('pointerdown', e => { if (e.target === bg) close(); });
+  document.body.append(bg); setTimeout(() => name.focus(), 0);
+}
+function cdCard({ c, n }) {
+  const cv = c.cover && c.cover.blobId ? `url("${Blobs.url(c.cover.blobId)}")` : null;
+  const b = h('button', { class: 'cd-card', 'aria-label': `${c.name}, ${n >= 0 ? (n === 0 ? 'today' : 'in ' + cdPlural(n)) : cdPlural(-n) + ' ago'}`, style: { backgroundImage: cv || CD_BG[cdHue(c)] }, onclick: () => cdDialog(c) },
+    h('span', { class: 'cd-top' }, n > 0 ? 'In ' + cdPlural(n) : n === 0 ? 'Today' : cdPlural(-n) + ' ago'),
+    h('span', { class: 'cd-bot' }, h('span', { class: 'cd-date' }, (n >= 0 ? 'Starts ' : 'On ') + cdFmt(c.date)), h('b', null, c.name)));
+  return b;
+}
+function cdSection() {
+  const all = cds().map(c => cdDays(c.date)), m = todayStr().slice(0, 7);
+  const cnt = { all: all.length, up: all.filter(n => n >= 0).length, month: cds().filter(c => c.date.slice(0, 7) === m).length, since: all.filter(n => n < 0).length };
+  const chips = h('div', { class: 'cd-chips', role: 'group', 'aria-label': 'Filter countdowns' }, ...[['all', 'All'], ['up', 'Upcoming'], ['month', 'This month'], ['since', 'Since']].map(([k, l]) => h('button', { class: 'cd-chip' + (cdUI.f === k ? ' on' : ''), 'aria-pressed': String(cdUI.f === k), onclick: () => { cdUI.f = k; renderFocusView(); } }, `${l} ${cnt[k]}`)));
+  const sort = h('select', { class: 'hb-sel', 'aria-label': 'Sort countdowns' }, h('option', { value: 'soon' }, 'Soonest'), h('option', { value: 'late' }, 'Furthest'), h('option', { value: 'name' }, 'A to Z')); sort.value = cdUI.sort; sort.onchange = () => { cdUI.sort = sort.value; renderFocusView(); };
+  const list = cdList(cdUI.f, cdUI.sort);
+  const grid = h('div', { class: 'cd-grid' }, ...list.map(cdCard));
+  const addBar = h('button', { class: 'cd-add', onclick: () => cdDialog(null) }, '+ New countdown');
+  return h('section', { class: 'cd-sec', 'aria-label': 'Countdowns' },
+    h('div', { class: 'cd-head' }, h('div', { class: 'cd-title' }, 'Countdowns'), chips, h('div', { class: 'cd-tools' }, sort, hbBtn('+ Add', () => cdDialog(null)))),
+    list.length ? grid : hbEmpty(cds().length ? 'Nothing here' : 'No countdowns yet', cds().length ? 'Try another filter.' : 'Add a date to count down to, with an optional cover photo.'),
+    cds().length ? addBar : null);
+}
+function cdDots() {
+  const now = new Date(), y = now.getFullYear(), leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0, total = leap ? 366 : 365;
+  const jan1 = new Date(y, 0, 1), doy = Math.round((new Date(y, now.getMonth(), now.getDate()) - jan1) / 864e5) + 1, left = total - doy, cols = 42, cell = 7, rows = Math.ceil(total / cols);
+  const ev = new Set(cds().filter(c => c.date.startsWith(y + '-')).map(c => Math.round((parseYmd(c.date) - jan1) / 864e5)));
+  let s = ''; for (let i = 0; i < total; i++) s += `<circle cx="${(i % cols) * cell + cell / 2}" cy="${Math.floor(i / cols) * cell + cell / 2}" r="2.3" class="${ev.has(i) ? 'ev' : i < doy ? 'past' : 'left'}"/>`;
+  return h('section', { class: 'fx-dots', 'aria-label': `${y}, ${left} days left` },
+    h('div', { class: 'fx-dots-h' }, h('b', null, String(y)), h('span', null, `${left} day${left === 1 ? '' : 's'} left`)),
+    h('div', { class: 'fx-dots-svg', html: `<svg viewBox="0 0 ${cols * cell} ${rows * cell}" role="img" aria-label="${left} of ${total} days left in ${y}">${s}</svg>` }),
+    h('div', { class: 'fx-dots-n' }, 'Each dot is a day. Orange marks a countdown.'));
+}
+function fxClockSvg(timeText, sub, elapsed) {
+  const P = (r, deg) => { const a = deg * Math.PI / 180; return [200 + r * Math.sin(a), 200 - r * Math.cos(a)]; }, f = n => n.toFixed(1);
+  let nums = ''; for (let n = 1; n <= 12; n++) { const [x, y] = P(171, n * 30); nums += `<text x="${f(x)}" y="${f(y + 6)}" text-anchor="middle" font-size="17" font-weight="600" class="fxc-num">${n}</text>`; }
+  const a2 = Math.max(0, Math.min(1, elapsed)) * 360, [x0, y0] = P(171, 0), [x2, y2] = P(171, a2);
+  const band = a2 > 3 ? `<path d="M${f(x0)} ${f(y0)}A171 171 0 ${a2 > 180 ? 1 : 0} 1 ${f(x2)} ${f(y2)}" fill="none" class="fxc-band" stroke-width="34" stroke-linecap="round"/>` : '';
+  let t1 = '', t2 = ''; for (let i = 0; i < 60; i++) { const big = i % 5 === 0, p = P(big ? 119 : 126, i * 6), q = P(134, i * 6), s = `M${f(p[0])} ${f(p[1])}L${f(q[0])} ${f(q[1])}`; if (big) t2 += s; else t1 += s; }
+  const m1 = P(119, a2), m2 = P(136, a2);
+  return `<svg viewBox="0 0 400 400" role="img" aria-label="Timer, ${timeText} ${sub.toLowerCase()}"><circle cx="200" cy="200" r="192" class="fxc-bg"/>${band}${nums}<circle cx="200" cy="200" r="112" fill="none" class="fxc-ring" stroke-width="56"/><path d="${t1}" class="fxc-t1" stroke-width="1.6"/><path d="${t2}" class="fxc-t2" stroke-width="3.2" stroke-linecap="round"/><path d="M${f(m1[0])} ${f(m1[1])}L${f(m2[0])} ${f(m2[1])}" stroke="#f58a3c" stroke-width="5" stroke-linecap="round"/><circle cx="200" cy="200" r="84" class="fxc-face"/><text x="200" y="203" text-anchor="middle" font-size="36" font-weight="700" class="fx-time fxc-time">${timeText}</text><text x="200" y="229" text-anchor="middle" font-size="10.5" letter-spacing="1.6" class="fxc-sub">${sub.toUpperCase()}</text></svg>`;
+}
+const fxClockNow = () => { const a = FT().active, mins = FX_MODES.find(m => m[0] === fx.mode)[2], rem = a ? tRemain(a) : mins * 60000; return fxClockSvg(fmtClock(rem), a ? (a.paused ? 'Paused' : 'Remaining') : 'Ready', a ? 1 - rem / a.planned : 0); };
+{ const _fx = fxRender; fxRender = function () {
+  _fx.apply(this, arguments);
+  const ov = $('.focusview'), timer = ov && ov.querySelector('.fx-timer'), body = ov && ov.querySelector('.fx-body'); if (!timer || !body) return;
+  const modes = timer.querySelector('.fx-modes'), task = timer.querySelector('.fx-task'), ctrl = timer.querySelector('.hb-row'), stats = timer.querySelector('.fx-stats');
+  const clock = h('div', { class: 'fx-clock', html: fxClockNow() });
+  const side = h('div', { class: 'fx-side' }, task, ctrl, stats);
+  timer.replaceChildren(modes, h('div', { class: 'fx-mid' }, clock, side), cdSection());
+  const panel = body.querySelector('.fx-panel'); body.append(h('div', { class: 'fx-right' }, cdDots(), panel));
+}; }
+setInterval(() => { const host = $('.focusview .fx-clock'); if (host && FT().active && !FT().active.paused) host.innerHTML = fxClockNow(); }, 500);
+{ const _tw = tdWidgets; tdWidgets = function (t) {
+  const sec = _tw.apply(this, arguments), ws = sec.querySelectorAll('.td2-w'), last = ws[ws.length - 1]; if (!last) return sec;
+  const up = cdList('up', 'soon')[0], go = () => { openFocusView(); };
+  let num, name, sub, viz;
+  if (!up) { num = '—'; name = 'No countdowns'; sub = 'Add one on Focus'; viz = h('span', { class: 'td2-cdadd', 'aria-hidden': 'true' }, 'Add one'); }
+  else {
+    const { c, n } = up, nx = cdList('up', 'soon')[1];
+    num = n === 0 ? 'Today' : String(n); name = c.name; sub = (n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : 'Days left') + ' · ' + parseYmd(c.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    if (n <= 14) viz = h('span', { class: 'td2-cdd', 'aria-hidden': 'true' }, ...Array(Math.max(1, n)).fill(0).map(() => h('i')));
+    else { const t0 = c.created ? Math.max(1, Math.round((parseYmd(c.date) - parseYmd(c.created)) / 864e5)) : n, pct = Math.max(0, Math.min(100, Math.round((1 - n / t0) * 100))); viz = h('span', { class: 'td2-ringw', style: { background: `conic-gradient(var(--td-acc) ${pct * 3.6}deg, var(--line) 0)` } }, h('b', null, pct + '%')); }
+  }
+  const tile = h('button', { class: 'td2-w td2-cd', onclick: go }, h('div', null, h('b', { class: 'td2-wn' }, num), h('span', { class: 'td2-wl' }, name), h('span', { class: 'td2-ws' }, sub)), viz);
+  last.replaceWith(tile); return sec;
+}; }
+
 init().then(() => { const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });
