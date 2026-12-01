@@ -1634,7 +1634,7 @@ function showCanvasMenu(x, y) {
   const pt = S.menuPt || toWorld(x, y); S.menuPt = null;
   const mk = k => () => createAt(k, pt.x, pt.y);
   showMenu(x, y, [{ label: 'Select All', kbd: MOD + ' A', fn: selectAll }, '-',
-  { label: 'New Note', fn: mk('note') }, { label: 'New Link', fn: mk('link') }, { label: 'New To-do', fn: mk('todo') }, { label: 'New Line', fn: mk('line') }, { label: 'New Board', fn: mk('board') }, { label: 'New Column', fn: mk('column') }, { label: 'New Comment', fn: mk('comment') }, { label: 'New Table', fn: mk('table') }, '-',
+  { label: 'New Note', fn: mk('note') }, { label: 'New Link', fn: mk('link') }, { label: 'New To-do', fn: mk('todo') }, { label: 'New Line', fn: mk('line') }, { label: 'New Board', fn: mk('board') }, { label: 'New Tabs', fn: mk('tabs') }, { label: 'New Column', fn: mk('column') }, { label: 'New Comment', fn: mk('comment') }, { label: 'New Table', fn: mk('table') }, '-',
   { label: 'Change Board Background', sub: bgMenuItems }, '-',
   { label: 'New Image/File Placeholder', fn: mk('placeholder') },
   S.clip ? '-' : null, S.clip ? { label: 'Paste', kbd: MOD + ' V', fn: () => pasteCards(S.clip.data, pt) } : null]);
@@ -3068,7 +3068,7 @@ function aiBreakdownUI(it, change, renderSubs, syncMain, notesEl) {
 
 /* ========== notes: title, collapse, important, attachments, checklist, internal links, dashboard ========== */
 const noteFirstLine = html => (strip(html || '').split('\n').map(s => s.trim()).find(Boolean) || '').slice(0, 90);
-const cardBlobIds = c => !c || !c.data ? [] : [c.data.blobId, c.data.thumbId, ...(c.data.files || []).map(f => f.blobId), c.type === 'board' && ST.boards[c.data.boardId] && ST.boards[c.data.boardId].cover && ST.boards[c.data.boardId].cover.blobId].filter(Boolean);
+const cardBlobIds = c => !c || !c.data ? [] : [c.data.blobId, c.data.thumbId, ...(c.data.files || []).map(f => f.blobId), c.type === 'board' && ST.boards[c.data.boardId] && ST.boards[c.data.boardId].cover && ST.boards[c.data.boardId].cover.blobId, ...(c.data.b && c.data.b.fr ? Object.values(c.data.b.fr).map(v => v && v.blobId) : []), ...(c.type === 'tabs' && c.data.cols ? blobIdsOfPage({ blocks: c.data.cols.flatMap(t => t.blocks || []) }) : [])].filter(Boolean);
 function liveCard(c) { return c && !c.trashed && ST.boards[c.boardId] && boardIsLive(c.boardId) && !(c.columnId && ST.cards[c.columnId] && ST.cards[c.columnId].trashed); }
 
 RENDER.note = c => {
@@ -4325,6 +4325,7 @@ function normalizeBlocks(p) {
   const fix = arr => {
     for (let i = arr.length - 1; i >= 0; i--) {
       const b = arr[i]; b.indent = b.indent || 0;
+      if (b.type === 'cols' && b.tabs) { b.cols.forEach(c => { fix(c.blocks); if (!c.blocks.length) c.blocks.push(nb('text')); }); continue; }
       if (b.type !== 'cols') continue;
       b.cols = b.cols.filter(c => { fix(c.blocks); return c.blocks.length; });
       if (b.cols.length === 0) arr.splice(i, 1);
@@ -4442,7 +4443,7 @@ function blockEl(b, n) {
     case 'twidget': case 'tdwidget': bc.append(taskWidgetEl(b.type === 'tdwidget' ? 'today' : 'tasks', b, { pageId: PE.page.id }, () => { PE.page.updatedAt = now(); save(); })); break;
     case 'db': bc.append(dbPlaceEl({ kind: 'block', pageId: PE.page.id, bid: b.id }, { mode: 'block' })); break;
     case 'aichip': bc.append(chipEl({ pageId: PE.page.id, bid: b.id }, () => { PE.page.updatedAt = now(); save(); }, b.h || 280)); break;
-    case 'cols': { const w = h('div', { class: 'bcols n' + b.cols.length }); for (const col of b.cols) { const ce = h('div', { class: 'bcolc', 'data-col': col.id }); renderContainer(col.blocks, ce); w.append(ce); } bc.append(w); break; }
+    case 'cols': { if (b.tabs) { bc.append(tabsEl(b)); break; } const w = h('div', { class: 'bcols n' + b.cols.length }); for (const col of b.cols) { const ce = h('div', { class: 'bcolc', 'data-col': col.id }); renderContainer(col.blocks, ce); w.append(ce); } bc.append(w); break; }
     default: bc.append(ed());
   }
   return el;
@@ -4570,7 +4571,7 @@ const SLASH = [
   ['table', 'Table', 'Simple table with rows and columns', '▥'],
   ['db', 'Database', 'Rows with properties: table, board, gallery, list', '▤'], ['dblink', 'Linked view of database', 'Show an existing database here', '↗'],
   ['boardemb', 'Board', 'Embed a live board in this page', '▦'],
-  ['toc', 'Table of contents', 'Links to headings on this page', '☰'], ['cols2', '2 columns', 'Side-by-side columns', '▥'], ['cols3', '3 columns', 'Three columns', '▥'],
+  ['toc', 'Table of contents', 'Links to headings on this page', '☰'], ['tabs', 'Tabs', 'Switch between mini pages inside one block', '▭'], ['cols2', '2 columns', 'Side-by-side columns', '▥'], ['cols3', '3 columns', 'Three columns', '▥'],
 ];
 const SL = { open: false };
 function openSlash(t, f, start) {
@@ -4623,6 +4624,7 @@ function applySlash(k) {
   checkpoint();
   let n;
   if (k === 'db') n = nb('db', '', { dbId: newDb({ t: 'page', id: PE.page.id }).id, linked: false, views: [], cur: null });
+  else if (k === 'tabs') { if (f.owner && f.owner.cols.tabs) { toast('Tabs can’t go inside another Tabs block'); return; } n = newTabsBlock(); }
   else if (k === 'cols2' || k === 'cols3') n = { id: uid(), type: 'cols', indent: 0, cols: Array.from({ length: k === 'cols2' ? 2 : 3 }, () => ({ id: uid(), blocks: [nb('text')] })) };
   else if (k === 'subpage') { const sp = newPage({}, { t: 'page', id: PE.page.id }); n = nb('subpage', '', { pageId: sp.id }); }
   else if (k === 'table') n = nb('table', '', { rows: [['', '', ''], ['', '', ''], ['', '', '']], header: true });
@@ -4878,7 +4880,7 @@ function startBlockDrag(e, hd) {
     if (!tb) { tgt = null; ind.style.display = 'none'; return; }
     const tf = findBlock(tb.dataset.bid); if (!tf) return;
     const r = tb.getBoundingClientRect(); let zone;
-    const canCols = src.b.type !== 'cols' && tf.b.type !== 'cols';
+    const canCols = src.b.type !== 'cols' && tf.b.type !== 'cols' && !(tf.owner && tf.owner.cols.tabs);
     if (canCols && ev.clientX < r.left + 40) zone = 'left'; else if (canCols && ev.clientX > r.right - 40) zone = 'right'; else zone = ev.clientY < r.top + r.height / 2 ? 'before' : 'after';
     if ((zone === 'left' || zone === 'right') && tf.owner && tf.owner.cols.cols.length >= 3 && !tf.owner.cols.cols.some(c => c.blocks.some(x => subIds.has(x.id)))) zone = ev.clientY < r.top + r.height / 2 ? 'before' : 'after';
     tgt = { bid: tb.dataset.bid, zone };
@@ -9706,6 +9708,7 @@ function onDbl(e) {
   }
   if (e.target.closest('[data-act],input,button,a,iframe,video,audio')) return;
   const c = ST.cards[cardEl.dataset.id]; if (!c) return;
+  if (c.type === 'board') { const nm = e.target.closest('.board-name[data-edit="board:title"]'); if (nm) { if (!S.sel.has(c.id)) { S.sel = new Set([c.id]); updateSelUI(); } startEdit(nm, { x: e.clientX, y: e.clientY }); return; } }
   const tr = e.target.closest('.todo-item[data-item]'); if (c.type === 'todo' && tr) { endEdit(); openTask(tr.dataset.item); return; }
   if (c.type === 'board') { if (wantTab(e)) openInNewTab({ t: 'board', id: c.data.boardId }); else openBoard(c.data.boardId); }
   if (c.type === 'page') { if (wantTab(e)) openInNewTab({ t: 'page', id: c.data.pageId }); else openPage(c.data.pageId); return; }
@@ -14517,6 +14520,107 @@ setInterval(() => { const host = $('.focusview .fx-clock'); if (host && FT().act
   }
   const tile = h('button', { class: 'td2-w td2-cd', onclick: go }, h('div', null, h('b', { class: 'td2-wn' }, num), h('span', { class: 'td2-wl' }, name), h('span', { class: 'td2-ws' }, sub)), viz);
   last.replaceWith(tile); return sec;
+}; }
+
+/* ===== v6.9: journal templates (59 Seconds) ===== */
+const JN_TPL = { 1: ['Giving thanks', 'Monday'], 2: ['Terrific times', 'Tuesday'], 3: ['Future fantastic', 'Wednesday'], 4: ['Dear…', 'Thursday'], 5: ['Reviewing the situation', 'Friday'], 6: ['Free writing', 'Saturday'], 0: ['Free writing', 'Sunday'] };
+function jnTplApply(d, name) {
+  checkpoint(); let p = jnEntry(d), fresh = !p; if (!p) p = jnEnsure(d);
+  const only = p.blocks.length === 1 && p.blocks[0].type === 'text' && !strip(p.blocks[0].html || '').trim();
+  const add = [nb('h2', name), nb('text'), nb('text'), nb('text')];
+  p.blocks = only ? add : [...p.blocks, ...add]; p.updatedAt = now(); save(); if (fresh) renderBoard(); hbRender();
+  setTimeout(() => { const q = jnEntry(d); if (q) focusBlock(q.blocks[q.blocks.length - 3].id, 'end'); }, 30);
+}
+function jnTplMenu(d, anchor) {
+  const wd = parseYmd(d).getDay(), seen = new Set(); let bg;
+  const close = () => { bg.remove(); document.removeEventListener('keydown', esc, true); };
+  const esc = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  const items = [1, 2, 3, 4, 5, 6].map(k => { const [n, day] = JN_TPL[k], label = k === 6 ? 'Saturday and Sunday' : day; return h('button', { class: 'jn3-tpl' + (k === wd || (k === 6 && wd === 0) ? ' sug' : ''), onclick: () => { close(); jnTplApply(d, n); } }, h('b', null, n), h('span', null, label + ((k === wd || (k === 6 && wd === 0)) ? ' · suggested for this day' : ''))); });
+  bg = h('div', { class: 'modal-bg' }, h('div', { class: 'modal jn3-tplm', role: 'dialog', 'aria-label': 'Journal templates' }, h('h3', null, 'Journal template'), h('p', { class: 'jn3-tplp' }, 'Adds a heading and empty lines to the end of this entry.'), ...items, h('div', { class: 'hb-row' }, hbBtn('Cancel', close))));
+  bg.addEventListener('pointerdown', e => { if (e.target === bg) close(); });
+  document.addEventListener('keydown', esc, true); document.body.append(bg);
+  setTimeout(() => (bg.querySelector('.sug') || bg.querySelector('.jn3-tpl')).focus(), 0);
+}
+{ const _jp = jn3Page; jn3Page = function (d) {
+  const s = _jp.apply(this, arguments), acts = s.querySelector('.jn3-acts'), first = acts && acts.querySelector('button'); if (!acts) return s;
+  const btn = h('button', { onclick: () => jnTplMenu(d) }, 'Template'); first.after(btn); return s;
+}; }
+
+/* ===== v6.9: Tabs block (page) — a columns-type block flagged `tabs`, one mini page per tab ===== */
+const TB_COLORS = [['', 'None'], ['#5f8ff0', 'Blue'], ['#3fae7a', 'Green'], ['#e0a23a', 'Amber'], ['#e5604d', 'Red'], ['#a06be0', 'Purple'], ['#e07ab0', 'Pink']];
+const TB_EMOJI = ['📌', '📝', '📷', '🎬', '✅', '💡', '📅', '⭐'];
+const newTab = (name, emoji) => ({ id: uid(), name: name || 'Tab', emoji: emoji || '', color: '', blocks: [nb('text')] });
+const newTabsBlock = () => ({ id: uid(), type: 'cols', tabs: true, at: 0, indent: 0, cols: [newTab('Tab 1'), newTab('Tab 2')] });
+function tbPersist(save2) { if (PE.page) { PE.page.updatedAt = now(); save(); } }
+function tbSwitch(b, i) { b.at = i; tbPersist(); renderBody(); }
+function tbDialog(b, i, ctx) {
+  ctx = ctx || {}; const persist = ctx.persist || tbPersist, rerender = ctx.rerender || (() => renderBody());
+  const t = b.cols[i], d = { name: t.name, emoji: t.emoji || '', color: t.color || '' }; let bg;
+  const close = () => { bg.remove(); document.removeEventListener('keydown', esc, true); }; const esc = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  const name = h('input', { type: 'text', class: 'hb-search', 'aria-label': 'Tab name', placeholder: 'Tab name', value: d.name });
+  const emo = h('input', { type: 'text', class: 'hb-search tb-emo', 'aria-label': 'Emoji', placeholder: 'Emoji', maxlength: '4', value: d.emoji });
+  const chips = h('div', { class: 'tb-chips' }, ...TB_EMOJI.map(e => h('button', { type: 'button', class: 'tb-ch', 'aria-label': 'Use ' + e, onclick: () => { emo.value = e; } }, e)), h('button', { type: 'button', class: 'tb-ch', onclick: () => { emo.value = ''; } }, 'None'));
+  const sw = h('div', { class: 'tb-sw', role: 'group', 'aria-label': 'Tab color' }); const paint = () => { sw.replaceChildren(...TB_COLORS.map(([c, l]) => h('button', { type: 'button', class: 'tb-s' + (d.color === c ? ' on' : ''), title: l, 'aria-label': l, 'aria-pressed': String(d.color === c), style: { background: c || 'transparent' }, onclick: () => { d.color = c; paint(); } }))); }; paint();
+  const ok = () => { checkpoint(); t.name = name.value.trim() || 'Tab'; t.emoji = emo.value.trim(); t.color = d.color; persist(); close(); rerender(); };
+  const mv = dir => { const j = i + dir; if (j < 0 || j >= b.cols.length) return; checkpoint(); const a = b.at; const [x] = b.cols.splice(i, 1); b.cols.splice(j, 0, x); if (a === i) b.at = j; else if (a === j) b.at = i; persist(); close(); rerender(); };
+  const del = () => { if (b.cols.length < 2) return; checkpoint(); b.cols.splice(i, 1); b.at = Math.max(0, Math.min(b.at, b.cols.length - 1)); persist(); close(); rerender(); toast('Tab deleted. Undo with ' + (navigator.platform.includes('Mac') ? '⌘Z' : 'Ctrl+Z')); };
+  const mb = (l, fn, dis) => { const x = hbBtn(l, fn); if (dis) { x.disabled = true; } return x; };
+  name.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') ok(); if (e.key === 'Escape') close(); }); emo.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') ok(); });
+  bg = h('div', { class: 'modal-bg' }, h('div', { class: 'modal tb-modal', role: 'dialog', 'aria-label': 'Edit tab' }, h('h3', null, 'Edit tab'), name, h('div', { class: 'tb-row' }, emo, chips), sw,
+    h('div', { class: 'hb-row' }, mb('Move left', () => mv(-1), i === 0), mb('Move right', () => mv(1), i === b.cols.length - 1), mb('Delete tab', del, b.cols.length < 2)), h('div', { class: 'hb-row' }, hbBtn('Cancel', close), hbBtn('Save', ok, 'hb-solid'))));
+  bg.addEventListener('pointerdown', e => { if (e.target === bg) close(); }); document.addEventListener('keydown', esc, true); document.body.append(bg); setTimeout(() => { name.focus(); name.select(); }, 0);
+}
+function tabBar(b, opts) {
+  const bar = h('div', { class: 'tb-bar', role: 'tablist', 'aria-label': 'Tabs' });
+  b.cols.forEach((t, i) => {
+    const on = i === b.at, btn = h('button', { type: 'button', class: 'tb-tab' + (on ? ' on' : ''), role: 'tab', 'aria-selected': String(on), style: t.color ? { '--tc': t.color } : null, onclick: () => (opts.switch || tbSwitch)(b, i), ondblclick: e => { e.stopPropagation(); tbDialog(b, i, opts); }, oncontextmenu: e => { e.preventDefault(); e.stopPropagation(); tbDialog(b, i, opts); } }, t.emoji ? h('span', { class: 'tb-em', 'aria-hidden': 'true' }, t.emoji) : null, h('span', null, t.name || 'Tab'));
+    bar.append(btn);
+  });
+  bar.append(h('button', { type: 'button', class: 'tb-add', title: 'Add tab', 'aria-label': 'Add tab', onclick: () => { checkpoint(); b.cols.push(newTab('Tab ' + (b.cols.length + 1))); b.at = b.cols.length - 1; (opts.persist || tbPersist)(); (opts.rerender || renderBody)(); } }, '+'),
+    h('button', { type: 'button', class: 'tb-edit', title: 'Edit this tab', 'aria-label': 'Edit this tab', onclick: () => tbDialog(b, b.at, opts) }, '⋯'));
+  return bar;
+}
+function tabsEl(b) {
+  b.at = Math.max(0, Math.min(b.at || 0, b.cols.length - 1)); const t = b.cols[b.at];
+  const body = h('div', { class: 'bcolc tb-body', role: 'tabpanel', 'data-col': t.id }); renderContainer(t.blocks, body);
+  return h('div', { class: 'btabs' }, tabBar(b, {}), body);
+}
+
+/* ===== v6.9: board cards — Tabs card and Set Report cards ===== */
+TYPE_NAME.tabs = 'Tabs'; TYPE_ICON.tabs = 'column'; DEF.tabs = { w: 520 }; RESIZE_W.add('tabs');
+MORE_TOOLS.unshift({ k: 'tabs', label: 'Tabs', icon: 'column' });
+const SRC_ICON = { srhead: 'title', srframes: 'image', srexp: 'bolt', srcam: 'camera', srset: 'gear', srsrc: 'audio', srlight: 'star', srdiag: 'map', srnotes: 'note' };
+const SRC_SHORT = { srhead: 'SR Header', srframes: 'SR Frames', srexp: 'SR Exposure', srcam: 'SR Camera', srset: 'SR Settings', srsrc: 'SR Sources', srlight: 'SR Lighting', srdiag: 'SR Diagram', srnotes: 'SR Notes' };
+for (const m of SR_META) { TYPE_NAME[m[0]] = m[1]; TYPE_ICON[m[0]] = SRC_ICON[m[0]]; DEF[m[0]] = { w: m[0] === 'srdiag' ? 760 : 560 }; RESIZE_W.add(m[0]); MORE_TOOLS.push({ k: m[0], label: SRC_SHORT[m[0]], icon: SRC_ICON[m[0]] }); }
+{ const _dd = defaultData; defaultData = function (type) {
+  if (type === 'tabs') return { cols: [newTab('Tab 1'), newTab('Tab 2')], at: 0 };
+  if (SR_TYPES.includes(type)) return { b: { id: uid(), type } };
+  return _dd(type);
+}; }
+const tbcPersist = c => () => { c.updatedAt = now(); save(); };
+RENDER.tabs = function (c) {
+  const d = c.data; d.at = Math.max(0, Math.min(d.at || 0, d.cols.length - 1)); const t = d.cols[d.at];
+  t.schema = t.schema || []; t.values = t.values || {};
+  const opts = { persist: tbcPersist(c), rerender: () => renderBoard(), switch: (b, i) => { b.at = i; c.updatedAt = now(); save(); renderBoard(); } };
+  const body = h('div', { class: 'pv-body tbc-body', 'data-nodrag': '1' });
+  const sp = PE.page, sb = PE.body; PE.page = t; PE.body = body; normalizeBlocks(t); renderContainer(t.blocks, body); bindBody(body); PE.page = sp; PE.body = sb;
+  body.addEventListener('focusin', () => { PE.page = t; PE.body = body; });
+  body.addEventListener('pointerdown', () => { PE.page = t; PE.body = body; }, true);
+  return h('div', { class: 'btabs tbc' }, tabBar(d, opts), body);
+};
+const SRC_R = { srhead: srHead, srframes: srFrames, srexp: srExp, srcam: srCam, srset: srSet, srsrc: srSrc, srlight: srLight, srdiag: srDiag, srnotes: srNotes };
+for (const k of SR_TYPES) {
+  RENDER[k] = function (c) {
+    const b = c.data.b, root = h('div', { class: 'sr', 'data-nodrag': '1' });
+    const p = () => { c.updatedAt = now(); save(); }, re = () => { root.innerHTML = ''; root.append(SRC_R[k](b, p, re)); };
+    root._re = re; re(); srIso(root);
+    return h('div', { class: 'srcard' }, h('div', { class: 'srcard-h' }, TYPE_NAME[k]), root);
+  };
+}
+{ const _ct = cardText; cardText = function (c) {
+  if (c.type === 'tabs') return 'Tabs: ' + (c.data.cols || []).map(t => (t.name || '') + ' ' + pageText({ title: '', schema: [], values: {}, blocks: t.blocks || [] })).join(' ');
+  if (SR_TYPES.includes(c.type)) { const b = c.data.b || {}; return TYPE_NAME[c.type] + ': ' + [...Object.values(b.d || {}).filter(v => typeof v === 'string'), b.text, b.cap].filter(Boolean).join(' '); }
+  return _ct(c);
 }; }
 
 init().then(() => { const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });
