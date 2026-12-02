@@ -11116,7 +11116,7 @@ function trCtx() {
   if (typeof mhOpen === 'function' && mhOpen()) return null;
   if ($('.tm-wrap') && TR.openTask) { const f = findTask(TR.openTask); if (f) return { k: 'task', taskId: TR.openTask, boardId: f.card.boardId, label: f.item.text || 'Untitled task' }; }
   if ($('.pv-wrap') && S.pageId && ST.pages[S.pageId]) { const p = ST.pages[S.pageId]; return { k: 'page', pageId: p.id, boardId: pageBoardId(p.id) || null, label: p.title || 'Untitled page' }; }
-  if ($('.tasksview,.dashview,.dbfull,.docedit')) return null;
+  if ($('.tasksview,.dashview,.dbfull,.docedit')) return typeof trParaCtx === 'function' ? trParaCtx() : null;
   if (S.boardId && ST.boards[S.boardId]) return { k: 'board', boardId: S.boardId, label: boardName(S.boardId) };
   return null;
 }
@@ -11139,13 +11139,13 @@ function trTick() {
     if (TR.cur) { if (!active && t.auto) { TR.cur.end = Math.max(TR.cur.start, Math.min(TR.cur.end, TR.last + 30000)); TR.idleEntry = TR.cur.id; } trClose(); trSaveSoon(true); }
     return;
   }
-  const id = ctx.taskId || ctx.pageId || ctx.boardId, key = ctx.k + ':' + id + ':' + todayStr();
+  const id = ctx.paraKey || ctx.hub || ctx.taskId || ctx.pageId || ctx.boardId, key = ctx.k + ':' + id + ':' + todayStr();
   if (TR.cur && TR.cur.key === key && n - TR.cur.end <= 30000) { TR.cur.end = n; TR.idleEntry = null; }
   else {
     trClose(); TR.idleEntry = null;
     const prev = t.entries.filter(x => x.src === 'auto' && !x.live).sort((a, b) => b.end - a.end)[0];
     if (prev && prev.key === key && n - prev.end <= 120000) { prev.end = n; TR.cur = prev; }
-    else { const e = { id: uid(), start: n, end: n, src: 'auto', key, taskId: ctx.taskId || null, pageId: ctx.pageId || null, boardId: ctx.boardId || null, label: ctx.label || '', note: '', clientId: null }; t.entries.push(e); TR.cur = e; }
+    else { const e = { id: uid(), start: n, end: n, src: 'auto', key, taskId: ctx.taskId || null, pageId: ctx.pageId || null, boardId: ctx.boardId || null, paraKey: ctx.paraKey || null, hub: ctx.hub || null, label: ctx.label || '', note: '', clientId: null }; t.entries.push(e); TR.cur = e; }
   }
   trSaveSoon();
 }
@@ -11336,7 +11336,8 @@ function ttGroup(ents, by) {
   const m = new Map(), add = (key, label, color, mins, amt, extra) => { const g = m.get(key) || { key, label, color, mins: 0, amt: 0, extra }; g.mins += mins; g.amt += amt; m.set(key, g); };
   for (const e of ents) {
     const mins = eMins(e), c = eClient(e), amt = c && c.rate ? mins / 60 * c.rate : 0;
-    if (by === 'project') { const b = eBoard(e); add(b || '-', b ? boardName(b) : 'No project', (b && ST.boards[b].color) || ttColorOf(b), mins, amt, { board: b }); }
+    if (by === 'para') { const g = paraOwner(e); add(g ? g.key : '-', g ? g.label : 'Not in a project or area', g ? g.color : '#9aa0a6', mins, amt); }
+    else if (by === 'project') { const b = eBoard(e); add(b || '-', b ? boardName(b) : 'No project', (b && ST.boards[b].color) || ttColorOf(b), mins, amt, { board: b }); }
     else if (by === 'client') add(c ? c.id : '-', c ? c.name || 'Client' : 'No client', c ? c.color : '#9aa0a6', mins, amt);
     else if (by === 'task') { const f = e.taskId && findTask(e.taskId); add(e.taskId || '-', e.taskId ? (f ? f.item.text || 'Untitled task' : e.label || 'Deleted task') : 'No task', ttColorOf(e.taskId), mins, amt, { task: f ? e.taskId : null }); }
     else { const f = e.taskId && findTask(e.taskId), tags = f ? (f.item.tags || []).map(tagById).filter(Boolean) : []; if (!tags.length) add('-', 'Untagged', '#9aa0a6', mins, amt); for (const l of tags) add(l.id, l.name, l.color, mins, amt); }
@@ -11371,7 +11372,7 @@ function ttReports(body) {
     if (by === 'project' && g.extra && g.extra.board) { const cs = ttClientSel(t.boardClient[g.extra.board] || '', v => { if (v) t.boardClient[g.extra.board] = v; else delete t.boardClient[g.extra.board]; save(); renderFocusView(); }, 'Client…'); cs.classList.add('ft-cs'); row.append(cs); }
     tbl.append(row);
   }
-  body.append(h('div', { class: 'ft-panel' }, h('div', { class: 'ft-ph' }, h('div', { class: 'vp-title' }, 'Time by'), seg([['project', 'Project'], ['client', 'Client'], ['task', 'Task'], ['tag', 'Tag']], by, v => { S.trBy = v; renderFocusView(); })), tbl));
+  body.append(h('div', { class: 'ft-panel' }, h('div', { class: 'ft-ph' }, h('div', { class: 'vp-title' }, 'Time by'), seg([['para', 'Project / area'], ['project', 'Board'], ['client', 'Client'], ['task', 'Task'], ['tag', 'Tag']], by, v => { S.trBy = v; renderFocusView(); })), tbl));
   /* planned vs actual */
   const all = {}; for (const e of ttAll(0, Infinity)) if (e.taskId) all[e.taskId] = (all[e.taskId] || 0) + eMins(e);
   const inr = {}; for (const e of ents) if (e.taskId) inr[e.taskId] = (inr[e.taskId] || 0) + eMins(e);
@@ -11391,7 +11392,7 @@ function ttReports(body) {
     cl.append(h('div', { class: 'ft-cr' }, col, nm, rate, del));
   }
   const add = h('button', { class: 'btn', onclick: () => { t.clients.push({ id: uid(), name: 'New client', color: TT_COLORS[t.clients.length % TT_COLORS.length], rate: 0 }); save(); renderFocusView(); } }, '+ Add client');
-  const au = h('label', { class: 'ft-opt' }, h('input', { type: 'checkbox', checked: t.auto ? true : null, onchange: ev => { t.auto = ev.target.checked; if (!t.auto) trClose(); save(); } }), 'Track time automatically while I work in tasks, pages and boards');
+  const au = h('label', { class: 'ft-opt' }, h('input', { type: 'checkbox', checked: t.auto ? true : null, onchange: ev => { t.auto = ev.target.checked; if (!t.auto) trClose(); save(); } }), 'Track time automatically while I work in tasks, pages, boards, projects and areas');
   const idl = h('label', { class: 'ft-opt' }, 'Idle after', (() => { const s = h('select', { class: 'tm-input ft-gs' }, [1, 2, 3, 5, 10].map(v => h('option', { value: v }, v + ' min'))); s.value = String(t.idleMin); s.onchange = () => { t.idleMin = +s.value; save(); }; return s; })());
   body.append(h('div', { class: 'ft-panel' }, h('div', { class: 'vp-title' }, 'Clients & settings'), h('div', { class: 'vp-sub' }, 'A board can be mapped to a client in the Project table above. Rates drive the Billable total.'), cl, add, au, idl));
 }
@@ -12486,7 +12487,7 @@ function hbGrid(kind) {
   if (q) keys = keys.filter(k => refInfo(k).title.toLowerCase().includes(q));
   if (kind === 'projects' && hbUI.status !== 'all') keys = keys.filter(k => pjStatus(k) === hbUI.status);
   if (kind === 'archives' && tab !== 'all') keys = keys.filter(k => (ST.settings.paraFrom || {})[k] === tab);
-  keys.sort(v.sort === 'name' ? (a, b) => refInfo(a).title.localeCompare(refInfo(b).title) : (a, b) => hbStats(b).at - hbStats(a).at);
+  if (kind === 'projects' || kind === 'areas') keys = paraFilterSort(kind, keys); else keys.sort(v.sort === 'name' ? (a, b) => refInfo(a).title.localeCompare(refInfo(b).title) : (a, b) => hbStats(b).at - hbStats(a).at);
   box.className = 'hb-results hb-grid' + (v.layout === 'list' ? ' list' : '');
   const kids = keys.map(k => hbCard(k, kind));
   if (kind === 'resources') kids.push(...sources().filter(x => x.status === 'distilled' && (!q || [x.title, x.author, x.site, x.takeaway, x.tags.join(' ')].join(' ').toLowerCase().includes(q))).sort((a, b) => (b.distilledAt || b.updatedAt) - (a.distilledAt || a.updatedAt)).map(srcCard));
@@ -12514,9 +12515,9 @@ function hbPara(ov, kind) {
   if (kind === 'archives') parts.push(hbTabs([['all', 'All', items.length], ...['areas', 'projects', 'resources'].map(k => [k, NV_NAME[k], items.filter(x => from[x] === k).length])], hbUI.tab.archives || 'all', t => { hbUI.tab.archives = t; hbRender(); }));
   parts.push(h('div', { class: 'hb-tools' }, hbSearch(kind, 'Search ' + kind, () => hbGrid(kind)), h('span', { class: 'hb-gap' }),
     kind === 'projects' ? sel('Status', [['all', 'All statuses'], ...Object.entries(PJ_STATUS)], PJ_STATUS[hbUI.status] ? hbUI.status : (hbUI.status = 'all'), x => { hbUI.status = x; hbGrid(kind); }) : null,
-    sel('Sort', [['recent', 'Recent'], ['name', 'Name']], v.sort, x => set('sort', x)),
+    (kind === 'projects' || kind === 'areas') ? paraSortSel(kind) : sel('Sort', [['recent', 'Recent'], ['name', 'Name']], v.sort, x => set('sort', x)),
     h('div', { class: 'hb-tabs' }, ...[['grid', 'Grid'], ['list', 'List']].map(([a, b]) => h('button', { class: v.layout === a ? 'on' : '', 'aria-pressed': String(v.layout === a), onclick: () => set('layout', a) }, b)))),
-    h('div', { class: 'hb-results' }));
+    (kind === 'projects' || kind === 'areas') ? paraFilterBar(kind) : null, h('div', { class: 'hb-results' }));
   ov.replaceChildren(h('div', { class: 'hb-page hb-scroll' }, ...parts)); hbGrid(kind);
 }
 
@@ -15359,14 +15360,14 @@ function insNotice(key) {
 }
 /* overview: Summary → existing overview → Insights */
 { const _ov = wsOverview; wsOverview = function (key) {
-  const el = _ov.apply(this, arguments); if (wsKind(key) === 'areas' || !insAnyOn(key)) return el;
+  const el = _ov.apply(this, arguments); if (wsKind(key) === 'areas') return el; if (!insAnyOn(key)) return h('div', { class: 'ins-wrap' }, insOffLine(key), el);
   insAuto(key);
   const note = insNotice(key), blocked = insBlocked(key), on = s => !blocked && insOn(key, s);
   const top = on('summary') ? insSummary(key) : null;
   const rowA = [on('purpose') ? insPurpose(key) : null, on('returns') ? insReturns(key) : null, on('one') || on('blockers') ? h('div', { class: 'ins-stack' }, on('one') ? insOne(key) : null, on('blockers') ? insBlockers(key) : null) : null].filter(Boolean);
   const rowB = [on('dod') ? insDod(key) : null, on('retro') ? insRetro(key) : null].filter(Boolean);
   const any = rowA.length || rowB.length, st = INS[key] || {};
-  const sec = any ? h('div', { class: 'ins-sec' }, h('div', { class: 'ins-div' }, h('span', null, 'Insights'), h('i'), st.busy ? h('span', { class: 'ins-ai' }, 'Writing…') : h('button', { class: 'ins-all', disabled: blocked ? '' : null, onclick: () => insRun(key) }, wsIco('refresh', 13), 'Refresh all')),
+  const sec = any ? h('div', { class: 'ins-sec' }, h('div', { class: 'ins-div' }, h('span', null, 'Insights'), h('i'), st.busy ? h('span', { class: 'ins-ai' }, 'Writing…') : h('button', { class: 'ins-all', disabled: blocked ? '' : null, onclick: () => insRun(key) }, wsIco('refresh', 13), Object.keys(insRes(key)).length ? 'Refresh all' : 'Write insights')),
     rowA.length ? h('div', { class: 'ins-row a n' + rowA.length }, ...rowA) : null, rowB.length ? h('div', { class: 'ins-row b n' + rowB.length }, ...rowB) : null) : null;
   return h('div', { class: 'ins-wrap' }, note, top, el, sec);
 }; }
@@ -15434,6 +15435,181 @@ function weInsights(key) {
   out.push(h('div', { class: 'dd-sep' }), h('div', { class: 'dd-h' }, 'Project insights'), h('div', { class: 'dd-sub' }, 'Summary, priority, blockers and more on each project’s Overview. Turn sections on or off in a project’s Edit window.'),
     h('label', { class: 'dd-row we-tg' }, h('div', null, h('b', null, 'Allow insights on Work projects'), h('span', null, 'Off: nothing from projects in the Work context is sent to Claude.')), cb));
   return out; }; }
+
+/* ===== Release 18 · workspace bars, tags + sort/filter, insights off by default, PARA time ===== */
+
+/* ---- 1 · hide tab bar + breadcrumb bar inside workspaces ---- */
+function wsBarsOff() {
+  if (document.body.classList.contains('nobar') || $('.pv-wrap') || $('.tasksview') || $('.dbfull')) return false;
+  if ($('.dashview')) return hbOpen() === 'ws';
+  return !!(wsUI.boardMode && $('#wsStrip'));
+}
+let WSB_RAF = 0;
+function wsBarsSync() {
+  WSB_RAF = 0; const off = wsBarsOff(), was = document.body.classList.contains('ws-nobars'); if (off === was) return;
+  document.body.classList.toggle('ws-nobars', off);
+  if (off) document.documentElement.style.setProperty('--navtop', '0px');
+  else { const top = $('#topbar'); requestAnimationFrame(() => { if (!document.body.classList.contains('nobar')) document.documentElement.style.setProperty('--navtop', Math.round((top && top.getBoundingClientRect().bottom) || 77) + 'px'); }); }
+  dispatchEvent(new Event('resize'));
+}
+const wsBarsSoon = () => { if (!WSB_RAF) WSB_RAF = requestAnimationFrame(wsBarsSync); };
+try { new MutationObserver(wsBarsSoon).observe(document.body, { childList: true, subtree: false }); new MutationObserver(wsBarsSoon).observe($('#app') || document.body, { childList: true, subtree: true }); } catch (_) { }
+{ const _sync = wsStripSync; wsStripSync = function () { const r = _sync.apply(this, arguments); wsBarsSoon(); return r; }; }
+{ const _hr = hbRender; hbRender = function () { const r = _hr.apply(this, arguments); wsBarsSoon(); return r; }; }
+/* the top bar's tools move into the workspace ⋯ menu */
+function wsLinkCopy(key) {
+  const bid = wsBoardId(key); if (!bid) return toast('This one has no board to link to');
+  const url = location.origin + location.pathname + '#' + bid, done = () => toast('Link copied. It opens this board in Corkboard in this browser.');
+  try { navigator.clipboard.writeText(url).then(done, () => toast('Link: ' + url, 6000)); } catch (_) { toast('Link: ' + url, 6000); }
+}
+{ const _mm = wsMoreMenu; wsMoreMenu = function (btn, key) {
+  const _sm = showMenuAt, mac = /Mac|iP(hone|ad)/.test(navigator.platform), mod = mac ? '⌘' : 'Ctrl ';
+  const tools = [{ label: 'Search…  ' + mod + 'K', fn: () => $('#btnSearch')?.click() }, wsBoardId(key) ? { label: 'Copy link', fn: () => wsLinkCopy(key) } : null,
+    { label: 'Undo  ' + mod + 'Z', fn: () => undo(), disabled: !S.hist.length }, { label: 'Redo', fn: () => redo(), disabled: !S.fut.length }, '-'].filter(Boolean);
+  showMenuAt = (b, items) => _sm(b, [...tools, ...items]);
+  try { return _mm.apply(this, arguments); } finally { showMenuAt = _sm; }
+}; }
+
+/* ---- 2 · tags on projects + areas, sort + filter on their pages ---- */
+const paraTags = key => (paraGet(key).tags || []).filter(id => tagById(id));
+function paraTagChips(key, small) { return paraTags(key).map(id => { const l = tagById(id); return h('span', { class: 'tchip tag pt-chip' + (small ? ' sm' : ''), style: { background: l.color } }, l.name); }); }
+function paraTagField(key) {
+  const box = h('div', { class: 'tm-tags pt-tags' });
+  const set = fn => { checkpoint(); const m = paraSet(key); m.tags = (m.tags || []).filter(id => tagById(id)); fn(m.tags); save(); hbRender(); paint(); };
+  const paint = () => {
+    const tags = paraTags(key); box.replaceChildren();
+    for (const id of tags) { const l = tagById(id); box.append(h('span', { class: 'tchip tag', style: { background: l.color } }, l.name, h('button', { type: 'button', class: 'x', 'aria-label': 'Remove tag ' + l.name, onclick: () => set(T => T.splice(T.indexOf(id), 1)) }, '×'))); }
+    const inp = h('input', { class: 'tm-taginput', placeholder: tags.length ? 'Add tag…' : 'Add a tag…', 'aria-label': 'Add a tag' }), sug = h('div', { class: 'tm-sug' });
+    const add = id => { set(T => { if (!T.includes(id)) T.push(id); }); box.querySelector('input')?.focus(); };
+    const create = () => { const n = inp.value.trim(); if (!n) return; const ex = ST.labels.find(l => l.name.toLowerCase() === n.toLowerCase()); if (ex) return add(ex.id); checkpoint(); const l = { id: uid(), name: n, color: LABEL_COLORS[ST.labels.length % LABEL_COLORS.length] }; ST.labels.push(l); add(l.id); };
+    const show = () => { sug.replaceChildren(); const q = inp.value.trim().toLowerCase(), cur = paraTags(key);
+      for (const l of ST.labels.filter(l => !cur.includes(l.id) && (!q || l.name.toLowerCase().includes(q))).slice(0, 8)) sug.append(h('div', { class: 'sug', onmousedown: e => { e.preventDefault(); add(l.id); } }, h('span', { class: 'dot', style: { background: l.color } }), l.name));
+      if (q && !ST.labels.some(l => l.name.toLowerCase() === q)) sug.append(h('div', { class: 'sug new', onmousedown: e => { e.preventDefault(); create(); } }, '+ Create “' + inp.value.trim() + '”'));
+      sug.style.display = sug.children.length ? 'block' : 'none'; };
+    inp.addEventListener('input', show); inp.addEventListener('focus', show); inp.addEventListener('blur', () => setTimeout(() => { sug.style.display = 'none'; }, 120));
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); const first = sug.querySelector('.sug:not(.new)'); if (first && inp.value.trim()) first.dispatchEvent(new MouseEvent('mousedown')); else create(); }
+      else if (e.key === 'Escape' && sug.style.display === 'block') { e.stopPropagation(); sug.style.display = 'none'; }
+      else if (e.key === 'Backspace' && !inp.value && paraTags(key).length) set(T => T.pop()); });
+    box.append(h('div', { class: 'tm-tagwrap' }, inp, sug));
+  };
+  paint();
+  return h('div', { class: 'src-f we-f pt-field' }, h('span', null, 'Tags'), box);
+}
+{ const _we = wsEdit; wsEdit = function (key) {
+  const r = _we.apply(this, arguments); const m = $$('.pn-modal').at(-1), body = m && m.querySelector('.pn-body'); if (!body) return r;
+  const f = paraTagField(key), ctxF = [...body.querySelectorAll(':scope > .src-f, :scope > label.src-f')].find(x => /^Context/.test((x.firstElementChild || {}).textContent || ''));
+  if (ctxF) ctxF.after(f); else { const top = body.querySelector('.we-top'); if (top) top.after(f); else body.prepend(f); }
+  return r;
+}; }
+{ const _wh = wsHeader; wsHeader = function (key) { const el = _wh.apply(this, arguments); const tags = paraTagChips(key);
+  if (tags.length) { const at = el.querySelector('.wsp-name > div'); if (at) at.append(h('span', { class: 'pt-hdr' }, ...tags)); } return el; }; }
+{ const _hc = hbCard; hbCard = function (key, kind) { const el = _hc.apply(this, arguments);
+  if (kind === 'areas' || kind === 'projects') { const tags = paraTagChips(key, true); if (tags.length) el.querySelector('.hb-name')?.after(h('div', { class: 'pt-row' }, ...tags)); }
+  if (NV_PARA.includes(kind)) { const m = paraTime(key, 'week'); if (m >= 1) el.querySelector('.hb-chips')?.append(h('span', { class: 'hb-chip pt-time', title: 'Time this week, including its boards, pages and tasks' }, wsIco('late', 12), fmtHM(m) + ' this week')); }
+  return el; }; }
+
+const PARA_SORTS = {
+  projects: [['recent', 'Recently updated'], ['name', 'Name'], ['deadline', 'Deadline'], ['status', 'Status'], ['progress', 'Progress'], ['priority', 'Priority'], ['time', 'Most time this week']],
+  areas: [['recent', 'Recently updated'], ['name', 'Name'], ['progress', 'Progress'], ['time', 'Most time this week']]
+};
+function paraFilt(kind) { const s = ST.settings, all = s.paraFilt || (s.paraFilt = {}), f = all[kind] || (all[kind] = { ctx: [], tags: [], sort: 'recent' }); f.ctx = f.ctx || []; f.tags = f.tags || []; if (!PARA_SORTS[kind].some(o => o[0] === f.sort)) f.sort = 'recent'; return f; }
+function paraSortSel(kind) {
+  const f = paraFilt(kind), s = h('select', { class: 'hb-sel', 'aria-label': 'Sort' }, ...PARA_SORTS[kind].map(([a, b]) => h('option', { value: a }, b))); s.value = f.sort;
+  s.onchange = () => { f.sort = s.value; save(); hbGrid(kind); }; return s;
+}
+function paraFilterBar(kind) {
+  const f = paraFilt(kind), items = nvItems(kind), used = new Set(items.flatMap(k => paraTags(k)));
+  f.tags = f.tags.filter(id => tagById(id)); f.ctx = f.ctx.filter(id => ctxById(id));
+  const tog = (arr, id) => { const i = arr.indexOf(id); if (i >= 0) arr.splice(i, 1); else arr.push(id); save(); hbRender(); };
+  const chip = (on, label, color, fn, title) => h('button', { type: 'button', class: 'pt-f' + (on ? ' on' : ''), 'aria-pressed': String(on), title, style: { '--pc': color }, onclick: fn }, h('i'), label);
+  const ctxs = ctxList().map(c => chip(f.ctx.includes(c.id), c.name, c.color, () => tog(f.ctx, c.id), 'Context'));
+  const tags = ST.labels.filter(l => used.has(l.id)).map(l => chip(f.tags.includes(l.id), l.name, l.color, () => tog(f.tags, l.id), 'Tag'));
+  const n = f.ctx.length + f.tags.length;
+  return h('div', { class: 'pt-bar', role: 'group', 'aria-label': 'Filter' }, h('span', { class: 'pt-lab' }, 'Filter'), ...ctxs, tags.length ? h('span', { class: 'pt-sep' }) : null, ...tags,
+    !tags.length ? h('span', { class: 'pt-hint' }, 'Add tags in a ' + HB_ONE[kind] + '’s Edit window') : null,
+    n ? h('button', { type: 'button', class: 'pt-clear', onclick: () => { f.ctx = []; f.tags = []; save(); hbRender(); } }, 'Clear (' + n + ')') : null);
+}
+function paraFilterSort(kind, keys) {
+  const f = paraFilt(kind);
+  if (f.ctx.length || f.tags.length) keys = keys.filter(k => { const c = ctxOf(k); return (c && f.ctx.includes(c)) || paraTags(k).some(id => f.tags.includes(id)); });
+  const title = k => refInfo(k).title, stOrd = { active: 0, new: 1, hold: 2, done: 3 };
+  const by = {
+    recent: (a, b) => hbStats(b).at - hbStats(a).at,
+    name: (a, b) => title(a).localeCompare(title(b)),
+    deadline: (a, b) => (paraGet(a).deadline || '9999') .localeCompare(paraGet(b).deadline || '9999') || title(a).localeCompare(title(b)),
+    status: (a, b) => (stOrd[pjStatus(a)] - stOrd[pjStatus(b)]) || title(a).localeCompare(title(b)),
+    progress: (a, b) => paraProg(b).pct - paraProg(a).pct || title(a).localeCompare(title(b)),
+    priority: (a, b) => (((insRes(b).purpose || {}).score || 0) - ((insRes(a).purpose || {}).score || 0)) || title(a).localeCompare(title(b)),
+    time: (a, b) => paraTime(b, 'week') - paraTime(a, 'week') || title(a).localeCompare(title(b))
+  };
+  return keys.sort(by[f.sort] || by.recent);
+}
+
+/* ---- 3 · insights start off on new projects ---- */
+function insMigrate() {
+  if (ST.settings.r18ins) return; ST.settings.r18ins = 1;
+  const from = ST.settings.paraFrom || {};
+  for (const k of [...nvItems('projects'), ...nvItems('archives').filter(k => from[k] === 'projects')]) { const m = paraSet(k); if (m.ins === undefined) m.ins = {}; }
+  save();
+}
+{ const _pr = paraRelinkCut; paraRelinkCut = function () { const r = _pr.apply(this, arguments); try { insMigrate(); } catch (_) { } return r; }; }
+{ const _nf = nvFile; nvFile = function (bucket, key) {
+  const fresh = bucket === 'projects' && key && ST.settings.r18ins && paraGet(key).ins === undefined;
+  const r = _nf.apply(this, arguments);
+  if (fresh) { const m = paraSet(key); m.ins = { off: Object.fromEntries(INS_DEF.map(d => [d[0], true])), refresh: 'manual' }; save(); }
+  return r;
+}; }
+function insOffLine(key) {
+  return h('div', { class: 'wsp-card ins-offl' }, wsIco('spark', 15), h('span', null, h('b', null, 'Claude insights are off'), ' for this project.'), h('span', { class: 'hb-gap' }),
+    hbBtn('Choose sections', () => wsEdit(key, 'ins')),
+    hbBtn('Turn on', () => { checkpoint(); const m = paraSet(key), i = m.ins = m.ins || {}; i.off = {}; if (!i.refresh) i.refresh = 'manual'; save(); hbRender(); toast(i.refresh === 'manual' ? 'Insights on. Press Write insights when you want Claude to run.' : 'Insights on'); }, 'hb-solid'));
+}
+
+/* ---- 4 · time on projects, areas, resources and archives ---- */
+function trParaCtx() {
+  if ($('.tasksview,.dbfull,.docedit') || !$('.dashview')) return null;
+  const k = hbOpen();
+  if (k === 'ws' && wsUI.key && refExists(wsUI.key)) { const key = wsUI.key, [t, id] = key.split(':'), isA = wsKind(key) === 'areas';
+    return { k: 'para', paraKey: key, boardId: t === 'b' ? id : (wsBoardId(key) || null), pageId: t === 'p' ? id : null, label: (isA ? 'Area · ' : 'Project · ') + refInfo(key).title }; }
+  if (k === 'resources' || k === 'archives') return { k: 'hub', hub: k, label: 'Reviewing ' + NV_NAME[k] };
+  return null;
+}
+const PT = { map: null, at: 0, sums: {} };
+function paraMaps() {
+  if (PT.map && Date.now() - PT.at < 4000) return PT.map;
+  const kind = new Map(), board = new Map(), page = new Map();
+  for (const bk of NV_PARA) for (const k of nvItems(bk)) { if (!refExists(k)) continue; kind.set(k, bk); const [t, id] = k.split(':');
+    if (t === 'p') page.set(id, k); const b = wsBoardId(k); if (b && !board.has(b)) board.set(b, k); }
+  PT.map = { kind, board, page }; PT.at = Date.now(); PT.sums = {}; return PT.map;
+}
+function paraChain(e) {
+  const M = paraMaps(), out = [];
+  if (e.hub) return out;
+  if (e.paraKey && M.kind.has(e.paraKey)) out.push(e.paraKey);
+  const b = eBoard(e); if (b) for (const x of boardPath(b).reverse()) { const k = M.board.get(x.id); if (k && !out.includes(k)) out.push(k); }
+  if (e.pageId && M.page.has(e.pageId) && !out.includes(M.page.get(e.pageId))) out.push(M.page.get(e.pageId));
+  for (const k of [...out]) if (M.kind.get(k) === 'projects') { const a = pjArea(k); if (a && !out.includes(a)) out.push(a); }
+  return out;
+}
+function paraSums(range) {
+  paraMaps(); const t = TT(), sig = t.entries.length + ':' + (t.entries.length ? t.entries[t.entries.length - 1].end : 0) + ':' + FT().sessions.length;
+  const c = PT.sums[range]; if (c && c.sig === sig && Date.now() - c.at < 4000) return c.m;
+  const from = range === 'week' ? tMid(weekStartStr(todayStr())) : 0, m = new Map();
+  for (const e of ttAll(from, Infinity)) { const mins = eMins(e); for (const k of paraChain(e)) m.set(k, (m.get(k) || 0) + mins); }
+  PT.sums[range] = { sig, at: Date.now(), m }; return m;
+}
+const paraTime = (key, range) => paraSums(range || 'week').get(key) || 0;
+function paraOwner(e) {
+  if (e.hub) return { key: 'hub:' + e.hub, label: 'Reviewing ' + NV_NAME[e.hub], color: '#94A3B8' };
+  const k = paraChain(e)[0]; if (!k) return null;
+  const kind = paraMaps().kind.get(k);
+  return { key: k, label: (HB_ONE[kind] ? HB_ONE[kind][0].toUpperCase() + HB_ONE[kind].slice(1) : NV_NAME[kind]) + ' · ' + refInfo(k).title, color: hbColor(k, refInfo(k)) };
+}
+/* Time stat on the Overview */
+{ const _ov = wsOverview; wsOverview = function (key) { const el = _ov.apply(this, arguments);
+  const g = el.querySelector('.wsp-sgrid'); if (g) { const w = paraTime(key, 'week'), all = paraTime(key, 'all');
+    g.append(wsStat('late', '#94A3B8', w >= 1 ? fmtHM(w) : '0m', 'This week' + (all >= 1 ? ' · ' + fmtHM(all) + ' total' : ''))); g.classList.add('pt-sg5'); }
+  return el; }; }
 
 /* one-time: move the old Home "Inbox" checklist and Unsorted tray items into the Inbox board */
 function oneInbox() {
