@@ -4959,3 +4959,8 @@ body.ws-nobars .dashview{top:0!important}
 .wsp-sgrid.pt-sg5{grid-template-columns:repeat(5,minmax(0,1fr))}
 @media (max-width:1100px){.wsp-sgrid.pt-sg5{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media (max-width:760px){.wsp-sgrid.pt-sg5{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* ===== Release 18.1 ===== */
+body.crumb-ovl #barStar,body.crumb-ovl #barActions button[title^="Copy link"]{display:none}
+#crumbs .crumb.ovl{cursor:default}
+#crumbs .crumb.ovl .ci{display:inline-grid;place-items:center;width:16px;height:16px;color:var(--muted)}
+#crumbs .crumb.ovl .ci svg{width:16px;height:16px}

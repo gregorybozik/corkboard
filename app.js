@@ -15611,6 +15611,24 @@ function paraOwner(e) {
     g.append(wsStat('late', '#94A3B8', w >= 1 ? fmtHM(w) : '0m', 'This week' + (all >= 1 ? ' · ' + fmtHM(all) + ' total' : ''))); g.classList.add('pt-sg5'); }
   return el; }; }
 
+/* ===== Release 18.1 · top breadcrumb names the open dashboard ===== */
+function crumbOvl() { return (!$('.pv-wrap') && ($('.dashview') || $('.tasksview'))) ? curOverlay() : null; }
+function crumbOvlPaint(o) {
+  const c = $('#crumbs'); if (!c) return; let lab = null; try { lab = tabLabel({ o }); } catch (_) { }
+  const [label, , icon] = lab || [];
+  c.replaceChildren(h('div', { class: 'crumb cur ovl', 'aria-current': 'page' }, icon ? h('span', { class: 'ci', html: icon }) : null, h('span', null, label || '')));
+}
+let CR_OVL = null;
+function crumbSync() {
+  const o = crumbOvl(); document.body.classList.toggle('crumb-ovl', !!o);
+  if (o) { if (o !== CR_OVL || !$('#crumbs .crumb.ovl')) crumbOvlPaint(o); }
+  else if (CR_OVL) renderCrumbs();
+  CR_OVL = o;
+}
+{ const _rc = renderCrumbs; renderCrumbs = function () { const r = _rc.apply(this, arguments); const o = crumbOvl(); if (o) { CR_OVL = o; crumbOvlPaint(o); document.body.classList.add('crumb-ovl'); } return r; }; }
+{ const _bs = wsBarsSync; wsBarsSync = function () { const r = _bs.apply(this, arguments); try { crumbSync(); } catch (_) { } return r; }; }
+setTimeout(() => { try { crumbSync(); } catch (_) { } }, 0);
+
 /* one-time: move the old Home "Inbox" checklist and Unsorted tray items into the Inbox board */
 function oneInbox() {
   if (ST.settings.oneInbox) return; ST.settings.oneInbox = 1;
