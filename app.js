@@ -14491,7 +14491,7 @@ function wsAddNote(key) {
 function wsOpenPage(pid) { openPage(pid); S.pvReturn = { k: 'ws', pid }; }
 function wsShowCard(c) { closeDashes(); closePageView(); openBoard(c.boardId); requestAnimationFrame(() => centerOn(c.id)); scheduleSidebar(); }
 function wsNewMenu(btn, key) {
-  const isA = wsKind(key) === 'areas', isB = key[0] === 'b', t = refInfo(key).title;
+  const isA = wsKind(key) === 'areas', isB = !!wsBoardId(key), t = refInfo(key).title;
   const ask = (title, fn) => askText(btn, title, '', v => { if (v && v.trim()) fn(v.trim()); });
   showMenuAt(btn, [{ info: 'Add to ' + t },
     isA ? { label: 'Project', fn: () => pnDialog('projects', key) } : null,
@@ -14721,7 +14721,7 @@ function wsNotesTab(key) {
     h('p', { class: 'hb-muted' }, 'Coming next: notes open in an editor right here, next to this list.'));
 }
 function wsResTab(key) {
-  const r = wsRes(key), isB = key[0] === 'b';
+  const r = wsRes(key), isB = !!wsBoardId(key);
   const addLink = hbBtn('+ Add link', e => { e.stopPropagation(); askText(e.currentTarget, 'Paste a link', '', v => { const u = normUrl(v || ''); if (!isUrl(u)) return v && toast('That doesn’t look like a link'); const c = wsAddCard(key, 'link', { url: u, title: hostOf(u) }); if (c) fetchPreview(c.id); hbRender(); }); }, 'hb-solid');
   const linkSrc = hbBtn('Link a Distill source', e => { e.stopPropagation(); const free = sources().filter(s => !((s.projects || []).includes(key) || (s.areas || []).includes(key))); if (!free.length) return toast('No other sources in Distill'); showMenuAt(e.currentTarget, free.slice(0, 40).map(s => ({ label: srcTitle(s), fn: () => { checkpoint(); const f = wsKind(key) === 'areas' ? 'areas' : 'projects'; s[f] = [...(s[f] || []), key]; save(); hbRender(); } }))); });
   const rows = [...r.srcs.map(s => { const [tl, sc] = SRC_TYPES[s.type] || SRC_TYPES.article; return h('button', { class: 'wsp-nrow', onclick: () => srcOpen(s.id) }, h('span', { class: 'wsp-nic', style: { background: sc + '33', color: sc } }, wsIco('res', 16)), h('div', null, h('b', null, srcTitle(s)), h('span', null, `${tl} · ${SRC_STATUS[s.status]} · in Distill`)), h('time', null, '')); }),
@@ -14780,6 +14780,147 @@ function wsRender(ov) {
         h('div', { class: 'hb-row rv-acts' }, done ? h('span', { class: 'hb-chip' }, c.ok ? 'Keeping it' : 'Slipping') : null, hbBtn('Keeping it', () => mark(k, true), done && c.ok ? 'hb-solid' : ''), hbBtn('Slipping', () => mark(k, false), done && !c.ok ? 'hb-solid' : ''), hbBtn('Open', () => wsOpen(k)))); }));
   last.before(sec);
 }; }
+
+/* ========== release15: Board tab (real canvas under a workspace strip) + Notes tab editor ========== */
+Object.assign(wsUI, { boardMode: null, full: false, note: {}, nq: '' });
+function wsBoardId(key) {
+  if (!key) return null; const [k, id] = key.split(':');
+  if (k === 'b') return ST.boards[id] ? id : null;
+  const b = paraGet(key).board; return b && ST.boards[b] && boardIsLive(b) ? b : null;
+}
+function wsMakeBoard(key) {
+  checkpoint(); const inf = refInfo(key), b = createBoardIn(ST.rootId, inf.title); b.color = hbColor(key, inf);
+  paraSet(key).board = b.id; save(); renderBoard(); renderSidebar(); toast('Board created for ' + inf.title); return b.id;
+}
+/* ---- Board tab: leave the hub, open the board, show the workspace strip above the canvas ---- */
+function wsEnterBoard(key) {
+  const bid = wsBoardId(key); if (!bid) { wsTabSet(key, 'board'); if (hbOpen() === 'ws') hbRender(); else openHub('ws'); return; }
+  wsTabSet(key, 'board'); wsUI.key = key; wsUI.boardMode = key; wsUI.full = false;
+  closeDashes(); closePageView(); openBoard(bid); scheduleSidebar(); wsStripSync();
+}
+function wsStripSync() {
+  const key = wsUI.boardMode, bid = key && refExists(key) && wsBoardId(key);
+  const show = !!bid && S.boardId === bid && !hbOpen() && !$('.pv-wrap') && !$('.tasksview') && !$('.dashview') && !$('.dbfull');
+  if (key && bid && S.boardId !== bid) { wsUI.boardMode = null; wsUI.full = false; }
+  document.body.classList.toggle('wsp-boardmode', show && !wsUI.full);
+  $('#wsFullX')?.remove();
+  if (!show) { $('#wsStrip')?.remove(); return; }
+  const strip = wsStrip(key); const old = $('#wsStrip'); if (old) old.replaceWith(strip); else $('#main')?.before(strip);
+  strip.hidden = wsUI.full;
+  if (wsUI.full) $('#main')?.append(h('button', { id: 'wsFullX', class: 'wsp-fullx', onclick: () => { wsUI.full = false; wsStripSync(); dispatchEvent(new Event('resize')); } }, wsIco('back', 14), 'Show ' + refInfo(key).title));
+}
+function wsStrip(key) {
+  const isA = wsKind(key) === 'areas', inf = refInfo(key), col = hbColor(key, inf), list = isA ? WS_TABS_A : WS_TABS_P, parent = !isA && pjArea(key);
+  const newb = h('button', { class: 'wsp-btn wsp-solid', 'aria-label': 'New', onclick: e => { e.stopPropagation(); wsNewMenu(newb, key); } }, wsIco('plus', 14), 'New');
+  const more = h('button', { class: 'wsp-btn wsp-ib', 'aria-label': 'More options', onclick: e => { e.stopPropagation(); wsMoreMenu(more, key); } }, '⋯');
+  const swb = h('button', { class: 'wsp-sw', 'aria-label': 'Switch area or project', onclick: e => { e.stopPropagation(); wsSwitch(swb); } }, inf.title, wsIco('chev', 14));
+  return h('div', { id: 'wsStrip', class: 'wsp-strip', style: { '--wc': col } },
+    h('div', { class: 'wsp-srow' },
+      h('span', { class: 'wsp-icon xs', style: { background: col } }, inf.icon || wsIco(isA ? 'hab' : 'proj', 12)),
+      h('nav', { class: 'wsp-crumb', 'aria-label': 'Breadcrumb' }, h('button', { class: 'wsp-cb', onclick: () => openHub(isA ? 'areas' : 'projects') }, NV_NAME[isA ? 'areas' : 'projects']), h('span', { 'aria-hidden': 'true' }, '›'),
+        parent ? h('button', { class: 'wsp-cb', onclick: () => wsOpen(parent) }, refInfo(parent).title) : null, parent ? h('span', { 'aria-hidden': 'true' }, '›') : null, swb),
+      h('div', { class: 'wsp-tabs', role: 'tablist', 'aria-label': 'Sections' }, ...list.map(([k, l]) => h('button', { role: 'tab', class: k === 'board' ? 'on' : '', 'aria-selected': String(k === 'board'), onclick: () => { if (k !== 'board') { wsUI.boardMode = null; wsOpen(key, null, k); } } }, l))),
+      h('span', { class: 'hb-gap' }), newb, h('button', { class: 'wsp-btn', onclick: () => wsEdit(key) }, wsIco('edit', 14), 'Edit'), more,
+      h('button', { class: 'wsp-btn', title: 'Hide the header and use the whole screen', onclick: () => { wsUI.full = true; wsStripSync(); dispatchEvent(new Event('resize')); } }, h('span', { class: 'wsp-i', html: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>' }), 'Full screen')));
+}
+for (const n of ['openBoard', 'openHub', 'openPage', 'closePageView', 'openTasksView', 'closeDashes', 'renderBoard']) {
+  const f = window[n]; if (typeof f !== 'function') continue;
+  window[n] = function () { const r = f.apply(this, arguments); try { if (wsUI.boardMode || $('#wsStrip')) queueMicrotask(wsStripSync); } catch (_) { } return r; };
+}
+{ const _ta = tabApply; tabApply = function (t) { if (!(t.o && t.o.startsWith('d:ws:'))) { /* leaving a workspace board through the tab bar */ } return _ta.apply(this, arguments); }; }
+/* clicking Board in the hub, or reopening a workspace whose last tab was Board, enters the board */
+{ const _wo = wsOpen; wsOpen = function (key, kind, tab) {
+  if (!key || !refExists(key)) return; const t = tab || wsTabGet(key);
+  if (t === 'board' && wsBoardId(key)) { wsUI.key = key; pushRecent && pushRecent(key); return wsEnterBoard(key); }
+  wsUI.boardMode = null; return _wo.apply(this, arguments);
+}; }
+{ const _tb = wsTabBar; wsTabBar = function (key, tab) { const bar = _tb.apply(this, arguments); const btn = [...bar.querySelectorAll('[role=tab]')].find(b => b.textContent === 'Board'); if (btn) btn.onclick = () => wsEnterBoard(key); return bar; }; }
+wsBoardTab = function (key) {
+  const k = key[0], inf = refInfo(key);
+  if (wsBoardId(key)) { setTimeout(() => wsEnterBoard(key), 0); return h('p', { class: 'hb-muted' }, 'Opening the board…'); }
+  return wsCard('wsp-boardtab', wsHead(`${inf.title} has no board yet`, `It is a ${HB_KIND[k].toLowerCase()}. Create a board to pin notes, links, files and checklists for it.`),
+    h('div', { class: 'hb-row' }, hbBtn('Create a board', () => { wsMakeBoard(key); wsEnterBoard(key); }, 'hb-solid'), hbBtn('Open ' + HB_KIND[k].toLowerCase(), () => openRef(key))));
+};
+
+/* ---- the companion board also counts as this item's board ---- */
+wsAddCard = function (key, type, data) {
+  const bid = wsBoardId(key); if (!bid) return null;
+  checkpoint();
+  const same = hbCards(bid).filter(c => c.type === type && !c.columnId);
+  let p; if (same.length) { const x = Math.min(...same.map(c => c.x)), col = same.filter(c => Math.abs(c.x - x) < 40); p = { x, y: Math.max(...col.map(c => c.y + (c.h || (c.type === 'todo' ? 80 + (c.data.items || []).length * 30 : 200)))) + 24 }; } else p = openSpot(bid);
+  const prev = S.boardId; S.boardId = bid; const c = newCard(type, p.x, p.y, data); S.boardId = prev;
+  save(); renderBoard(); scheduleSidebar(); return c;
+};
+wsNotes = function (key) { const id = wsBoardId(key); if (!id) return []; return hbCards(id).filter(c => c.type === 'page' && ST.pages[c.data.pageId] && !ST.pages[c.data.pageId].trashed).map(c => ({ c, p: ST.pages[c.data.pageId] })).sort((a, b) => (b.p.updatedAt || 0) - (a.p.updatedAt || 0)); };
+wsRes = function (key) {
+  const id = wsBoardId(key), cards = id ? hbCards(id).filter(c => ['links', 'media', 'files'].includes(hbType(c))) : [];
+  const srcs = sources().filter(s => (s.projects || []).includes(key) || (s.areas || []).includes(key));
+  return { cards: cards.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)), srcs };
+};
+{ const _at = wsAddTask; wsAddTask = function (key, text) { const bid = wsBoardId(key); if (bid && key[0] !== 'b') return _at.call(this, 'b:' + bid, text); return _at.apply(this, arguments); }; }
+{ const _af = wsAddFiles; wsAddFiles = function (key, files) { const bid = wsBoardId(key); return _af.call(this, bid ? 'b:' + bid : key, files); }; }
+
+/* ---- Notes tab: list + editor ---- */
+function wsNoteSel(key) { const n = wsNotes(key), cur = wsUI.note[key]; return (n.find(x => x.p.id === cur) || n[0] || null); }
+wsAddNote = function (key) {
+  let bid = wsBoardId(key); if (!bid) bid = wsMakeBoard(key);
+  const c = wsAddCard(key, 'page'); if (!c) return;
+  wsUI.note[key] = c.data.pageId; wsUI.newNote = c.data.pageId;
+  if (hbOpen() === 'ws' || wsUI.boardMode) { wsUI.boardMode = null; wsTabSet(key, 'notes'); if (hbOpen() === 'ws') hbRender(); else openHub('ws'); }
+  else { wsOpenPage(c.data.pageId); }
+};
+let wsNT = 0;
+wsNotesTab = function (key) {
+  const bid = wsBoardId(key), all = wsNotes(key), q = (wsUI.nq || '').trim().toLowerCase();
+  if (!bid) return h('div', { class: 'wsp-stack' }, wsCard('wsp-boardtab', wsHead('No board yet', 'Notes live as pages on this item’s board.'), hbBtn('Create a board', () => { wsMakeBoard(key); hbRender(); }, 'hb-solid')));
+  const list = all.filter(x => !q || (x.p.title || '').toLowerCase().includes(q) || jn3Text(x.p).toLowerCase().includes(q)), sel = wsNoteSel(key);
+  const s = h('input', { class: 'wsp-nq', type: 'search', placeholder: 'Search notes', 'aria-label': 'Search notes', value: wsUI.nq || '' });
+  s.addEventListener('input', () => { wsUI.nq = s.value; wsNotesListRefresh(key); });
+  const linkable = () => Object.values(ST.pages).filter(p => !p.journal && pageIsLive(p.id) && !all.some(x => x.p.id === p.id)).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 30);
+  const linkBtn = h('button', { class: 'wsp-nlink', onclick: e => { e.stopPropagation(); const ps = linkable(); if (!ps.length) return toast('No other pages to link'); showMenuAt(linkBtn, ps.map(p => ({ label: p.title || 'Untitled', fn: () => { const c = wsAddCard(key, 'page', { pageId: p.id, linked: true }); if (c) { wsUI.note[key] = p.id; hbRender(); } } }))); } }, 'Link an existing page');
+  const side = h('aside', { class: 'wsp-nside' },
+    h('div', { class: 'wsp-nhead' }, h('b', null, 'Notes'), h('span', null, String(all.length)), h('span', { class: 'hb-gap' }), h('button', { class: 'wsp-nplus', title: 'New note', 'aria-label': 'New note', onclick: () => wsAddNote(key) }, wsIco('plus', 14))),
+    s, wsNotesList(key, list, sel), linkBtn);
+  let main;
+  if (!sel) main = h('article', { class: 'wsp-ned empty' }, h('p', null, 'No notes yet.'), hbBtn('+ New note', () => wsAddNote(key), 'hb-solid'));
+  else {
+    const p = sel.p, title = h('div', { class: 'wsp-ntitle', 'data-ph': 'Untitled note', spellcheck: 'true' }, p.title || '');
+    title.contentEditable = 'plaintext-only'; if (title.contentEditable !== 'plaintext-only') title.contentEditable = 'true';
+    title.addEventListener('input', () => { pageTouch(p); p.title = title.textContent.replace(/\n/g, ' ').trim(); scheduleTitleSync(p.id); clearTimeout(wsNT); wsNT = setTimeout(() => wsNotesListRefresh(key), 500); });
+    title.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === 'ArrowDown') { e.preventDefault(); const f = p.blocks[0]; if (f) focusBlock(f.id, 0); } });
+    const body = h('div', { class: 'pv-body wsp-nbody' }); renderBlocksInto(p, body);
+    body.addEventListener('input', () => { clearTimeout(wsNT); wsNT = setTimeout(() => wsNotesListRefresh(key), 700); });
+    main = h('article', { class: 'wsp-ned', 'data-pid': p.id },
+      h('div', { class: 'wsp-nmeta' }, h('span', null, (sel.c.data.linked ? 'Linked page' : 'Page') + ' · on the board · edited ' + (p.updatedAt ? wsWhen(p.updatedAt) : '')), h('span', { class: 'hb-gap' }),
+        hbBtn('Show on board', () => wsShowCard(sel.c)), hbBtn('Open full page', () => wsOpenPage(p.id))),
+      title, body);
+    if (wsUI.newNote === p.id) { wsUI.newNote = null; setTimeout(() => title.focus(), 0); }
+  }
+  return h('div', { class: 'wsp-notes2' }, side, main);
+};
+function wsNotesList(key, list, sel) {
+  return h('div', { class: 'wsp-nl' }, ...(list.length ? list.map(({ c, p }) => h('button', { class: 'wsp-nli' + (sel && sel.p.id === p.id ? ' on' : ''), 'aria-current': sel && sel.p.id === p.id ? 'true' : null, onclick: () => { wsUI.note[key] = p.id; hbRender(); } },
+    h('b', null, (p.icon ? p.icon + ' ' : '') + (p.title || 'Untitled note')), h('span', null, (jn3Text(p).slice(0, 70) || 'Empty page')), h('time', null, (c.data.linked ? 'Linked · ' : '') + (p.updatedAt ? wsWhen(p.updatedAt) : '')))) : [h('p', { class: 'wsp-none' }, wsUI.nq ? 'No notes match.' : 'No notes yet.')]));
+}
+function wsNotesListRefresh(key) {
+  const box = $('.wsp-notes2 .wsp-nl'); if (!box || wsUI.key !== key) return;
+  const q = (wsUI.nq || '').trim().toLowerCase(), list = wsNotes(key).filter(x => !q || (x.p.title || '').toLowerCase().includes(q) || jn3Text(x.p).toLowerCase().includes(q));
+  box.replaceWith(wsNotesList(key, list, wsNoteSel(key)));
+  const m = $('.wsp-ned .wsp-nmeta > span'), p = wsNoteSel(key)?.p; if (m && p) m.textContent = m.textContent.replace(/edited .*$/, 'edited ' + wsWhen(p.updatedAt || now()));
+}
+/* typing in the note editor: keep it, only refresh the list (unless the data was swapped by undo) */
+{ const _wr = wsRender; wsRender = function (ov) {
+  const ed = ov && ov.querySelector('.wsp-ned[data-pid]'), a = document.activeElement;
+  if (ed && a && ed.contains(a) && wsTabGet(wsUI.key) === 'notes' && ov.querySelector('.hb-scroll.ws')?.dataset.key === wsUI.key) {
+    const p = ST.pages[ed.dataset.pid], body = ed.querySelector('.wsp-nbody');
+    if (p && (!a.closest('.wsp-nbody') || (PE.page === p && PE.body === body)) && wsNoteSel(wsUI.key)?.p === p) { wsNotesListRefresh(wsUI.key); return; }
+  }
+  return _wr.apply(this, arguments);
+}; }
+{ const _ar = afterRestore; afterRestore = function () { const r = _ar.apply(this, arguments); if (hbOpen() === 'ws') { const a = document.activeElement; if (a && a.closest && a.closest('.wsp-ned')) a.blur(); hbRender(); } wsStripSync(); return r; }; }
+/* the hub's notes link and side panel open notes in the tab instead of the page view */
+{ const _op = wsOpenPage; wsOpenPage = function (pid) { const key = wsUI.key; if (hbOpen() === 'ws' && key && wsNotes(key).some(x => x.p.id === pid) && !wsUI.forcePage) { wsUI.note[key] = pid; wsTabSet(key, 'notes'); hbRender(); return; } wsUI.forcePage = false; return _op.apply(this, arguments); }; }
+{ const _nt = wsNotesTab; wsNotesTab = function (key) { const el = _nt.apply(this, arguments); const b = [...el.querySelectorAll('.hb-btn')].find(x => x.textContent === 'Open full page'); if (b) { const pid = el.querySelector('.wsp-ned')?.dataset.pid; b.onclick = () => { wsUI.forcePage = true; wsOpenPage(pid); }; } return el; }; }
 
 /* one-time: move the old Home "Inbox" checklist and Unsorted tray items into the Inbox board */
 function oneInbox() {

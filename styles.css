@@ -4674,3 +4674,47 @@ body:has(.dashview.hub-today) #mhFab{display:none!important}
   .wsp-dots{gap:5px}
   .wsp-notes .hb-search{width:100%}
 }
+/* ---- release15: workspace strip over the board, notes editor ---- */
+.wsp-strip{flex:none;position:relative;z-index:40;color:#fff;background:linear-gradient(90deg,color-mix(in srgb,var(--wc) 55%,#111214),#16171a 70%);border-bottom:1px solid rgba(255,255,255,.08)}
+.wsp-strip[hidden]{display:none}
+.wsp-srow{display:flex;align-items:center;gap:10px;padding:8px 16px;flex-wrap:wrap;min-height:52px;box-sizing:border-box}
+.wsp-strip .wsp-tabs{background:rgba(0,0,0,.25);border-color:rgba(255,255,255,.12)}
+.wsp-strip .wsp-tabs button{color:rgba(255,255,255,.7);height:30px;padding:0 12px}
+.wsp-strip .wsp-tabs button:hover{color:#fff;background:rgba(255,255,255,.08)}
+.wsp-strip .wsp-tabs button.on{color:#fff;background:rgba(255,255,255,.16);box-shadow:none}
+.wsp-strip .wsp-btn{height:32px;padding:0 12px}
+.wsp-strip .wsp-ib{width:32px;padding:0}
+.wsp-fullx{position:absolute;top:10px;right:14px;z-index:60;display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:color-mix(in srgb,var(--card) 88%,transparent);backdrop-filter:blur(10px);color:var(--text);font:600 12px var(--sans,Inter),system-ui,sans-serif;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.25)}
+.wsp-fullx:hover{background:var(--card)}
+body.nobar .wsp-strip .wsp-srow{padding-top:60px}
+.wsp-notes2{display:grid;grid-template-columns:290px minmax(0,1fr);border:1px solid var(--line);border-radius:16px;overflow:hidden;min-height:calc(100vh - 330px);background:var(--card)}
+.wsp-nside{display:flex;flex-direction:column;gap:8px;padding:12px;border-right:1px solid var(--line);background:color-mix(in srgb,var(--card) 70%,var(--canvas));min-width:0}
+.wsp-nhead{display:flex;align-items:center;gap:8px;padding:2px 4px}
+.wsp-nhead>span:not(.hb-gap){font-size:12px;color:var(--muted)}
+.wsp-nplus{width:30px;height:30px;border-radius:8px;border:1px solid var(--line);background:none;color:var(--text);display:grid;place-items:center;cursor:pointer}
+.wsp-nplus:hover{background:var(--hover)}
+.wsp-nq{height:34px;border-radius:9px;border:1px solid var(--line);background:var(--canvas);color:var(--text);padding:0 10px;font:13px var(--sans,Inter),system-ui,sans-serif}
+.wsp-nl{display:flex;flex-direction:column;gap:2px;overflow:auto;flex:1;min-height:120px}
+.wsp-nli{display:flex;flex-direction:column;gap:2px;width:100%;text-align:left;padding:9px 10px;border:0;border-radius:10px;background:none;color:var(--text);cursor:pointer;font:inherit;min-width:0}
+.wsp-nli:hover{background:var(--hover)}
+.wsp-nli.on{background:var(--hover);box-shadow:inset 3px 0 0 var(--wc,var(--sel))}
+.wsp-nli b{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wsp-nli span,.wsp-nli time{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wsp-nli time{font-size:11px}
+.wsp-nlink{height:32px;border:1px dashed var(--line);border-radius:9px;background:none;color:var(--muted);font:12px var(--sans,Inter),system-ui,sans-serif;cursor:pointer}
+.wsp-nlink:hover{color:var(--text)}
+.wsp-ned{padding:24px 44px 60px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.wsp-ned.empty{align-items:flex-start;justify-content:center}
+.wsp-nmeta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+.wsp-ntitle{font:800 30px/1.2 var(--sans,Inter),system-ui,sans-serif;outline:none;margin:6px 0 4px;overflow-wrap:anywhere}
+.wsp-ntitle:empty::before{content:attr(data-ph);color:var(--phc)}
+.wsp-nbody{min-height:260px;padding-left:28px;margin-left:-28px}
+@media (max-width:1000px){.wsp-notes2{grid-template-columns:minmax(0,1fr)}.wsp-nside{border-right:0;border-bottom:1px solid var(--line)}.wsp-nl{max-height:260px}}
+@media (max-width:760px),(max-width:1024px) and (orientation:portrait){
+  .wsp-srow{gap:8px;padding:8px 10px}
+  .wsp-strip .wsp-tabs{order:5;flex:1 1 100%}
+  .wsp-strip .wsp-btn:not(.wsp-solid):not(.wsp-ib){width:32px;padding:0;justify-content:center;font-size:0;gap:0}
+  .wsp-ned{padding:16px 16px 40px}
+  .wsp-ntitle{font-size:24px}
+}
+@media (max-width:760px),(max-width:1024px) and (orientation:portrait){.wsp-strip .wsp-icon{display:none}}
