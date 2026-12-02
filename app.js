@@ -12129,15 +12129,16 @@ function nvRow(b) {
   btn.addEventListener('drop', e => { const d = S.fdDrag; btn.classList.remove('fd-over'); if (!d || !d.item) return; e.preventDefault(); S.fdDrag = null; nvFile(b, d.item); });
   const chev = h('button', { class: 'hb-chev' + (open ? ' open' : ''), title: (open ? 'Collapse ' : 'Expand ') + NV_NAME[b], 'aria-label': (open ? 'Collapse ' : 'Expand ') + NV_NAME[b], 'aria-expanded': String(open), onclick: () => { const o = ST.settings.nvOpen || (ST.settings.nvOpen = {}); o[b] = !open; save(); renderSidebar(); } }, '›');
   const row = h('div', { class: 'hb-sbrow' }, btn, chev);
-  if (!open) return [row];
-  const kids = items.map(key => {
+  const isWs = b === 'areas' || b === 'projects', list = open ? items : isWs ? items.filter(isFav) : [];
+  if (!open && !list.length) return [row];
+  const kids = list.map(key => {
     const inf = refInfo(key);
-    return h('div', { class: 'nv-kid' },
-      h('button', { class: 'nv-open', title: inf.title, onclick: e => openRef(key, e) }, inf.title),
+    return h('div', { class: 'nv-kid', 'data-key': key },
+      h('button', { class: 'nv-open', title: inf.title, onclick: e => { if (isWs && !(e.metaKey || e.ctrlKey || e.shiftKey)) { wsOpen(key); if (isMobileSb()) toggleSidebar(false); } else openRef(key, e); } }, inf.title),
       h('button', { class: 'nv-x', title: `Remove from ${NV_NAME[b]}`, 'aria-label': `Remove ${inf.title} from ${NV_NAME[b]}`, onclick: () => nvUnfile(b, key) }, '×'));
   });
   const add = h('button', { class: 'nv-add', onclick: () => nvFile(b, nvCurrent()) }, '+ File what’s open');
-  return [row, h('div', { class: 'nv-kids' }, ...kids, add)];
+  return [row, h('div', { class: 'nv-kids' + (open ? '' : ' nv-pinned') }, ...kids, open ? add : null)];
 }
 const nvMode = () => ST.settings.sbMode || 'static';
 function nvSetMode(m) { ST.settings.sbMode = m; save(); document.body.classList.remove('sb-peek'); applySidebar(); renderSidebar(); dispatchEvent(new Event('resize')); requestAnimationFrame(scheduleLines); }
@@ -14385,6 +14386,400 @@ jnRender = function (ov) {
 };
 { const _ar = afterRestore; afterRestore = function () { const r = _ar.apply(this, arguments); if (hbOpen() === 'journal') { const a = document.activeElement; if (a && a.closest && a.closest('.jn3-body')) a.blur(); hbRender(); } return r; }; }
 { const _oh = openHub; openHub = function (kind) { if (kind === 'journal' && hbOpen() !== 'journal') { jnUI.q = ''; if (!jnUI.sel || !jnEntry(jnUI.sel)) jnUI.sel = todayStr(); } return _oh.apply(this, arguments); }; }
+
+/* ========== release14: Area & Project workspace (full page) ========== */
+const wsUI = { key: null, focusGoal: false, gf: 'all' };
+HB_KINDS.push('ws'); NV_NAME.ws = 'Workspace';
+const WS_TABS_A = [['overview', 'Overview'], ['board', 'Board'], ['projects', 'Projects'], ['goals', 'Goals'], ['habits', 'Habits'], ['notes', 'Notes'], ['resources', 'Resources']];
+const WS_TABS_P = [['overview', 'Overview'], ['board', 'Board'], ['tasks', 'Tasks'], ['goals', 'Goals'], ['notes', 'Notes'], ['resources', 'Resources']];
+const WS_SV = { plus: '<path d="M12 5v14M5 12h14"/>', edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>', back: '<path d="M15 18l-6-6 6-6"/>', chev: '<path d="M6 9l6 6 6-6"/>', focus: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/>', hab: '<path d="M12 3c2 4 6 6 6 11a6 6 0 0 1-12 0c0-3 2-5 3-6 0 2 1 3 2 3 0-3 0-5 1-8z"/>', plan: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>', proj: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/>', task: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/>', note: '<path d="M6 3h9l5 5v13H6z"/><path d="M14 3v6h6"/>', res: '<path d="M4 4h4v16H4zM10 4h4v16h-4zM16 5l4 1-3 14-4-1z"/>', board: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M3 9h6"/>', goal: '<path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.5 6.7 19.4l1.2-6L3.4 9.3l6-.7z"/>', late: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/>' };
+const wsIco = (k, s) => h('span', { class: 'wsp-i', html: `<svg width="${s || 16}" height="${s || 16}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${WS_SV[k]}</svg>` });
+const wsKind = key => nvItems('areas').includes(key) ? 'areas' : 'projects';
+function wsTabGet(key) { return ((ST.settings.wsTab || {})[key]) || 'overview'; }
+function wsTabSet(key, t) { (ST.settings.wsTab = ST.settings.wsTab || {})[key] = t; save(); }
+function wsOpen(key, kind, tab) {
+  if (!key || !refExists(key)) return;
+  closeTransient(); wsUI.key = key; if (tab) wsTabSet(key, tab);
+  if (hbOpen() === 'ws') { hbRender(); scheduleSidebar(); tabSyncSoon(); } else openHub('ws');
+  pushRecent && pushRecent(key);
+  const sc = $('.dashview.hub-ws .hb-scroll'); if (sc) sc.scrollTop = 0;
+}
+pdOpen = function (key, kind) { wsOpen(key, kind); };
+/* tabs in the tab bar */
+{ const _co = curOverlay; curOverlay = function () { if (hbOpen() === 'ws' && wsUI.key && !$('.pv-wrap')) return 'd:ws:' + wsUI.key; return _co.apply(this, arguments); }; }
+{ const _tl = tabLabel; tabLabel = function (t) { if (t.o && t.o.startsWith('d:ws:')) { const k = t.o.slice(5); return refExists(k) ? [refInfo(k).title, null, nvIcon(wsKind(k))] : ['Workspace', null, nvIcon('areas')]; } return _tl.apply(this, arguments); }; }
+{ const _ta = tabApply; tabApply = function (t) { const o = t.o; _ta.apply(this, arguments); if (o && o.startsWith('d:ws:') && refExists(o.slice(5))) wsOpen(o.slice(5)); }; }
+/* project dialog can start with a parent area */
+{ const _pn = pnDialog; pnDialog = function (kind, preArea) { _pn.call(this, kind); if (preArea) { const sel = $('.pn-modal select[aria-label="Parent area"]'); if (sel) { sel.value = preArea; sel.dispatchEvent(new Event('change')); } } }; }
+
+/* ---- data helpers ---- */
+function wsWeek() { const b = parseYmd(todayStr()); b.setDate(b.getDate() - b.getDay()); const f = ymd(b); return [...Array(7)].map((_, i) => addDays(f, i)); }
+function wsScope(key) { const ks = [key, ...(wsKind(key) === 'areas' ? areaProjects(key) : [])]; return ks; }
+function wsTasks(key) { const seen = new Set(), out = []; for (const k of wsScope(key)) for (const e of pdTasks(k)) if (!seen.has(e.key)) { seen.add(e.key); out.push(e); } return out; }
+function wsCheckins(key) { const hs = areaHabits(key).filter(hb => !hb.paused), t = todayStr(); let due = 0, done = 0, missed = 0; for (const d of wsWeek()) for (const hb of td3Due(hs, d)) { due++; if (hb.done[d]) done++; else if (d < t) missed++; } return { due, done, missed }; }
+function wsGoalsAll(key) { const out = paraGoals(key).map(g => ({ g, owner: key })); if (wsKind(key) === 'areas') for (const p of areaProjects(key)) for (const g of paraGoals(p)) out.push({ g, owner: p }); return out; }
+function wsFocusWeek(key) {
+  const ws = wsWeek()[0], keys = new Set(wsTasks(key).map(e => e.key)), boards = new Set(wsScope(key).filter(k => k[0] === 'b').map(k => k.slice(2)));
+  return FT().sessions.filter(s => s.date >= ws && ((s.taskId && keys.has(s.taskId)) || (s.boardId && boards.has(s.boardId)))).reduce((a, s) => a + s.actual, 0);
+}
+function wsNext(key) {
+  const t = todayStr(), open = wsTasks(key).filter(e => e.col !== 'done' && e.col !== 'backlog');
+  open.sort((a, b) => (entryLate(b) - entryLate(a)) || ((a.due || '9') < (b.due || '9') ? -1 : (a.due || '9') > (b.due || '9') ? 1 : 0) || ((b.col === 'doing') - (a.col === 'doing')));
+  return open[0] || null;
+}
+function wsPlansWeek(key) { const wk = wsWeek(), out = []; for (const e of wsTasks(key)) if (e.it && e.it.block && wk.includes(e.it.block.date)) out.push(e); return out.sort((a, b) => (a.it.block.date + (a.it.block.start || '')).localeCompare(b.it.block.date + (b.it.block.start || ''))); }
+function wsNotes(key) { const [k, id] = key.split(':'); if (k !== 'b') return []; return hbCards(id).filter(c => c.type === 'page' && ST.pages[c.data.pageId]).map(c => ({ c, p: ST.pages[c.data.pageId] })).sort((a, b) => (b.p.updatedAt || 0) - (a.p.updatedAt || 0)); }
+function wsRes(key) {
+  const [k, id] = key.split(':'), cards = k === 'b' ? hbCards(id).filter(c => ['links', 'media', 'files'].includes(hbType(c))) : [];
+  const srcs = sources().filter(s => (s.projects || []).includes(key) || (s.areas || []).includes(key));
+  return { cards: cards.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)), srcs };
+}
+function wsStatus(key) {
+  const isA = wsKind(key) === 'areas', t = todayStr(), late = wsTasks(key).filter(entryLate), issues = [];
+  if (late.length) issues.push([`${late.length} overdue task${late.length === 1 ? '' : 's'}`, 'bad']);
+  if (isA) { const c = wsCheckins(key); if (c.missed) issues.push([`${c.missed} missed check-in${c.missed === 1 ? '' : 's'} this week`, 'warn']); }
+  const noDl = (isA ? areaProjects(key) : [key]).filter(p => pjStatus(p) !== 'done' && !paraGet(p).deadline);
+  if (!isA && noDl.length) issues.push(['no deadline set', 'warn']); else if (isA && noDl.length) issues.push([`${noDl.length} project${noDl.length === 1 ? '' : 's'} without a deadline`, 'warn']);
+  const at = Math.max(hbStats(key).at || 0, ...wsActivity(key, 1).map(a => a.at));
+  if (at && Date.now() - at > 14 * 864e5) issues.push(['nothing touched in 14 days', 'warn']);
+  if (!isA && pjDue(key) && pjDue(key).late) issues.unshift(['past its deadline', 'bad']);
+  const level = issues.some(i => i[1] === 'bad') ? 'bad' : issues.length ? 'warn' : 'ok';
+  return { level, text: level === 'ok' ? 'On track' : level === 'bad' ? 'Needs attention' : 'Needs a little attention', issues: issues.map(i => i[0]) };
+}
+function wsActivity(key, max) {
+  const out = [], push = (at, text) => { if (at) out.push({ at, text }); };
+  for (const k of wsScope(key)) {
+    const [kk, id] = k.split(':'), tag = k === key ? '' : ' · ' + refInfo(k).title;
+    if (kk === 'b') for (const c of hbCards(id)) { const pg = c.type === 'page' && ST.pages[c.data.pageId]; const at = pg ? pg.updatedAt : c.updatedAt; push(at, `${pg ? 'Note edited' : (c.createdAt && Math.abs((c.updatedAt || 0) - c.createdAt) < 2000 ? 'Added' : 'Edited')} · ${pg ? (pg.title || 'Untitled note') : hbTitle(c)}${tag}`); }
+    else if (kk === 'p' && ST.pages[id]) push(ST.pages[id].updatedAt, 'Page edited · ' + (ST.pages[id].title || 'Untitled') + tag);
+    for (const g of paraGoals(k)) { push(g.createdAt, 'Goal added · ' + g.title + tag); if (g.doneAt) push(g.doneAt, 'Goal achieved · ' + g.title + tag); }
+  }
+  if (wsKind(key) === 'areas') for (const hb of areaHabits(key)) for (const d of Object.keys(hb.done || {}).sort().slice(-10)) push(parseYmd(d).getTime() + 12 * 36e5, 'Checked in · ' + hb.name);
+  return out.sort((a, b) => b.at - a.at).slice(0, max || 8);
+}
+function wsWhen(at) { const d = new Date(at), t = todayStr(), dd = ymd(d); return dd === t ? d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : dd === addDays(t, -1) ? 'Yesterday' : d.toLocaleDateString(undefined, dd > addDays(t, -7) ? { weekday: 'short' } : { month: 'short', day: 'numeric' }); }
+
+/* ---- creating things inside the workspace ---- */
+function wsAddCard(key, type, data) {
+  const [k, bid] = key.split(':'); if (k !== 'b') return null;
+  checkpoint();
+  const same = hbCards(bid).filter(c => c.type === type && !c.columnId);
+  let p; if (same.length) { const x = Math.min(...same.map(c => c.x)), col = same.filter(c => Math.abs(c.x - x) < 40); p = { x, y: Math.max(...col.map(c => c.y + (c.h || (c.type === 'todo' ? 80 + (c.data.items || []).length * 30 : 200)))) + 24 }; } else p = openSpot(bid);
+  const prev = S.boardId; S.boardId = bid; const c = newCard(type, p.x, p.y, data); S.boardId = prev;
+  save(); renderBoard(); scheduleSidebar(); return c;
+}
+function wsAddTask(key, text) {
+  text = (text || '').trim(); if (!text) return null; const [k, id] = key.split(':');
+  if (k === 'b') {
+    checkpoint(); let list = hbCards(id).find(c => c.type === 'todo' && (c.data.title || '') === 'Tasks');
+    if (!list) { list = createList(id); list.data.title = 'Tasks'; }
+    const it = newTask(text); list.data.items.push(it); list.updatedAt = now(); save(); renderBoard(); scheduleSidebar(); return it;
+  }
+  if (k === 'p') { const p = ST.pages[id]; checkpoint(); const b = nb('todo', esc(text)); p.blocks.push(b); p.updatedAt = now(); save(); return b; }
+  toast('Add tasks to this database from its own view'); return null;
+}
+async function wsAddFiles(key, files) {
+  const [k] = key.split(':'); if (k !== 'b' || !files.length) return;
+  for (const f of files) { const type = kindOf(f.type), blob = type === 'image' ? await resizeImage(f, 1600) : f, bid = await Blobs.put(blob), th = type === 'image' ? await makeThumbFor(blob) : null;
+    wsAddCard(key, type, { blobId: bid, name: f.name || type, size: blob.size, mime: blob.type, thumbId: th || undefined, thumbFor: th ? bid : undefined }); }
+  toast(files.length === 1 ? 'Added to the board' : files.length + ' files added to the board'); hbRender();
+}
+function wsAddNote(key) {
+  const c = wsAddCard(key, 'page'); if (!c) return toast('Notes need a board. Open the board to add pages.');
+  const pid = c.data.pageId; openPage(pid); S.pvReturn = { k: 'ws', pid };
+}
+function wsOpenPage(pid) { openPage(pid); S.pvReturn = { k: 'ws', pid }; }
+function wsShowCard(c) { closeDashes(); closePageView(); openBoard(c.boardId); requestAnimationFrame(() => centerOn(c.id)); scheduleSidebar(); }
+function wsNewMenu(btn, key) {
+  const isA = wsKind(key) === 'areas', isB = key[0] === 'b', t = refInfo(key).title;
+  const ask = (title, fn) => askText(btn, title, '', v => { if (v && v.trim()) fn(v.trim()); });
+  showMenuAt(btn, [{ info: 'Add to ' + t },
+    isA ? { label: 'Project', fn: () => pnDialog('projects', key) } : null,
+    { label: 'Goal', fn: () => { wsTabSet(key, 'goals'); wsUI.focusGoal = true; hbRender(); } },
+    { label: 'Task', disabled: key[0] === 'd', fn: () => ask('New task', v => { if (wsAddTask(key, v)) { toast('Task added'); hbRender(); } }) },
+    isA ? { label: 'Habit', fn: () => habDialog(null, key) } : null,
+    { label: 'Plan · time block', disabled: key[0] === 'd', fn: () => ask('What will you work on?', v => { if (wsAddTask(key, v)) { plUI.q = v; openHub('plan'); toast('Drag it onto the calendar to block the time'); } }) },
+    { label: 'Note', disabled: !isB, fn: () => wsAddNote(key) },
+    { label: 'Resource / link', disabled: !isB, fn: () => ask('Paste a link', v => { const u = normUrl(v); if (!isUrl(u)) return toast('That doesn’t look like a link'); const c = wsAddCard(key, 'link', { url: u, title: hostOf(u) }); if (c) fetchPreview(c.id); toast('Link added to the board'); hbRender(); }) },
+    '-', { info: isB ? 'On the board' : 'Board items need a board' },
+    { label: 'Image or file', disabled: !isB, fn: () => pickFiles('', f => wsAddFiles(key, f)) },
+    { label: 'Checklist', disabled: !isB, fn: () => { wsAddCard(key, 'todo', { title: 'Checklist', items: [] }); toast('Checklist added to the board'); hbRender(); } }]);
+}
+function wsMoreMenu(btn, key) {
+  const kind = wsKind(key), [k, id] = key.split(':'), fav = isFav(key);
+  showMenuAt(btn, [
+    { label: k === 'b' ? 'Open board' : k === 'p' ? 'Open page' : 'Open database', fn: () => { openRef(key); scheduleSidebar(); } },
+    k !== 'd' ? { label: 'Open in new tab', fn: () => openInNewTab(k === 'b' ? { t: 'board', id } : { t: 'page', id }) } : null,
+    { label: fav ? 'Unpin from sidebar' : 'Pin to sidebar (star)', fn: () => { toggleFav(key); renderSidebar(); hbRender(); } },
+    k !== 'd' ? { label: 'Change cover', fn: () => paraCoverPop(btn, key) } : null,
+    kind === 'projects' ? { label: pjStatus(key) === 'done' ? 'Reopen project' : 'Mark project done', fn: () => { checkpoint(); const m = paraSet(key); m.status = pjStatus(key) === 'done' ? 'active' : 'done'; save(); toast(m.status === 'done' ? 'Project marked done' : 'Project reopened'); hbRender(); } } : null,
+    '-', { label: `Remove from ${NV_NAME[kind]}`, danger: true, fn: () => { nvUnfile(kind, key); openHub(kind); toast(`Removed from ${NV_NAME[kind]}. The ${HB_KIND[k].toLowerCase()} itself is kept.`); } }]);
+}
+function wsSwitch(btn) {
+  const cur = wsUI.key, a = nvItems('areas'), p = nvItems('projects');
+  showMenuAt(btn, [a.length ? { info: 'Areas' } : null, ...a.map(k => ({ label: refInfo(k).title, check: k === cur, fn: () => wsOpen(k) })), p.length ? '-' : null, p.length ? { info: 'Projects' } : null, ...p.map(k => ({ label: refInfo(k).title, check: k === cur, fn: () => wsOpen(k) }))]);
+}
+function wsEdit(key, focus) {
+  closeTransient(); const isA = wsKind(key) === 'areas', [k, id] = key.split(':'), m = paraGet(key), inf = refInfo(key);
+  const field = (label, el) => h('label', { class: 'src-f' }, h('span', null, label), el);
+  const name = h('input', { class: 'tm-input', value: inf.title, 'aria-label': 'Name' });
+  const line = h('textarea', { class: 'tm-input', rows: '2', placeholder: isA ? 'The bar you hold for this part of life. e.g. Avoid fast food for six months.' : 'What does done look like?', 'aria-label': isA ? 'Standard' : 'Outcome' }); line.value = (isA ? m.standard : m.desc) || '';
+  const st = { status: pjStatus(key), start: m.start || '', deadline: m.deadline || '', area: pjArea(key) };
+  const seg = h('div', { class: 'hb-tabs pd-status' }); const paintSeg = () => seg.replaceChildren(...Object.entries(PJ_STATUS).map(([s, l]) => h('button', { type: 'button', class: st.status === s ? 'on' : '', 'aria-pressed': String(st.status === s), onclick: () => { st.status = s; paintSeg(); } }, l))); paintSeg();
+  const date = (v, label, f) => { const i = h('input', { type: 'date', class: 'tm-input', 'aria-label': label }); i.value = v; i.addEventListener('change', () => { st[f] = i.value; }); return i; };
+  const asel = h('select', { class: 'tm-input', 'aria-label': 'Parent area' }, h('option', { value: '' }, 'No area'), ...nvItems('areas').map(a => h('option', { value: a }, refInfo(a).title))); asel.value = st.area; asel.addEventListener('change', () => { st.area = asel.value; });
+  const fields = [field('Name', name), field(isA ? 'Standard' : 'Outcome', line)];
+  if (!isA) fields.push(field('Status', seg), h('div', { class: 'src-2' }, field('Start', date(st.start, 'Start date', 'start')), field('Deadline', date(st.deadline, 'Deadline', 'deadline'))), field('Parent area', asel));
+  let bg; const close = () => { bg.remove(); document.removeEventListener('keydown', onKey, true); };
+  const ok = () => {
+    checkpoint(); const nm = name.value.trim(); if (nm) { if (k === 'b') ST.boards[id].title = nm; else if (k === 'p') ST.pages[id].title = nm; else ST.dbs[id].title = nm; }
+    const x = paraSet(key); if (isA) x.standard = line.value.trim(); else { x.desc = line.value.trim(); if (st.status === 'active' && x.status !== 'active' && !st.start) st.start = todayStr(); x.status = st.status; x.start = st.start; x.deadline = st.deadline; x.area = st.area || undefined; }
+    save(); close(); renderBoard(); renderSidebar(); tabSyncSoon(); hbRender(); toast('Saved');
+  };
+  const onKey = e => { if ($$('.modal-bg').at(-1) !== bg) return; if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); ok(); } };
+  bg = h('div', { class: 'modal-bg src-bg' }, h('div', { class: 'src-modal pn-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Edit ' + inf.title },
+    h('div', { class: 'src-head' }, h('div', null, h('b', null, 'Edit ' + (isA ? 'area' : 'project')), h('span', { class: 'hb-muted' }, inf.title)), h('span', { class: 'hb-gap' }), h('button', { class: 'hb-more', 'aria-label': 'Close', onclick: close }, '×')),
+    h('div', { class: 'pn-body' }, ...fields, k !== 'd' ? hbBtn('Change cover', e => { e.stopPropagation(); paraCoverPop(e.currentTarget, key); }) : null),
+    h('div', { class: 'src-foot' }, h('span', { class: 'hb-gap' }), hbBtn('Cancel', close), hbBtn('Save', ok, 'hb-solid'))));
+  bg.addEventListener('pointerdown', e => { if (e.target === bg) close(); });
+  document.addEventListener('keydown', onKey, true); document.body.append(bg); setTimeout(() => (focus === 'line' ? line : name).focus(), 0);
+}
+
+/* ---- header ---- */
+function wsRing(n, total, col) { const r = 21, C = 2 * Math.PI * r, f = total ? Math.min(1, n / total) : 0; return h('span', { class: 'wsp-ring', html: `<svg viewBox="0 0 52 52" aria-hidden="true"><circle cx="26" cy="26" r="${r}" fill="none" stroke="rgba(255,255,255,.16)" stroke-width="5"/><circle cx="26" cy="26" r="${r}" fill="none" stroke="${col}" stroke-width="5" stroke-linecap="round" stroke-dasharray="${(C * f).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 26 26)"/></svg>` }); }
+function wsHeader(key, tab) {
+  const isA = wsKind(key) === 'areas', inf = refInfo(key), col = hbColor(key, inf), css = paraCoverCss(key), m = paraGet(key), compact = tab !== 'overview';
+  const chips = [];
+  if (isA) { const c = wsCheckins(key), g = wsGoalsAll(key), gd = g.filter(x => x.g.done).length; chips.push([c.due ? `${c.done}/${c.due}` : '—', 'check-ins this week'], [String(areaProjects(key).filter(p => pjStatus(p) !== 'done').length), 'projects'], [g.length ? Math.round(gd / g.length * 100) + '%' : '—', 'goal progress']); }
+  else { const ts = pdTasks(key), g = paraGoals(key), du = pjDue(key); chips.push([`${ts.filter(e => e.col === 'done').length}/${ts.length}`, 'tasks'], [`${g.filter(x => x.done).length}/${g.length}`, 'goals'], [du ? du.text : '—', du ? 'deadline' : 'no deadline']); }
+  const lineTxt = isA ? m.standard : m.desc;
+  const line = h('button', { class: 'wsp-std' + (lineTxt ? '' : ' empty'), onclick: () => wsEdit(key, 'line'), title: 'Edit' }, h('em', null, isA ? 'STANDARD' : 'OUTCOME'), lineTxt || (isA ? 'Add the standard you hold for this area' : 'Describe what done looks like'));
+  const swb = h('button', { class: 'wsp-sw', 'aria-label': 'Switch area or project', onclick: e => { e.stopPropagation(); wsSwitch(swb); } }, h('i', { style: { background: col } }), inf.title, wsIco('chev', 14));
+  const newb = h('button', { class: 'wsp-btn wsp-solid', 'aria-label': 'New', onclick: e => { e.stopPropagation(); wsNewMenu(newb, key); } }, wsIco('plus', 14), 'New');
+  const more = h('button', { class: 'wsp-btn wsp-ib', 'aria-label': 'More options', onclick: e => { e.stopPropagation(); wsMoreMenu(more, key); } }, '⋯');
+  const parent = !isA && pjArea(key);
+  return h('header', { class: 'wsp-hero' + (compact ? ' compact' : '') + (css ? ' img' : ''), style: Object.assign({ '--wc': col }, css || {}) },
+    h('div', { class: 'wsp-shade' }),
+    h('div', { class: 'wsp-hin' },
+      h('div', { class: 'wsp-top' },
+        h('nav', { class: 'wsp-crumb', 'aria-label': 'Breadcrumb' }, h('button', { class: 'wsp-cb', 'aria-label': 'Back to ' + NV_NAME[isA ? 'areas' : 'projects'], onclick: () => openHub(isA ? 'areas' : 'projects') }, wsIco('back', 14), NV_NAME[isA ? 'areas' : 'projects']), h('span', { 'aria-hidden': 'true' }, '›'),
+          parent ? h('button', { class: 'wsp-cb', onclick: () => wsOpen(parent) }, refInfo(parent).title) : null, parent ? h('span', { 'aria-hidden': 'true' }, '›') : null, swb),
+        h('span', { class: 'hb-gap' }), newb, h('button', { class: 'wsp-btn', onclick: () => wsEdit(key) }, wsIco('edit', 14), 'Edit'), more),
+      h('div', { class: 'wsp-id' },
+        h('div', { class: 'wsp-name' }, h('span', { class: 'wsp-icon', style: { background: col } }, inf.icon ? inf.icon : wsIco(isA ? 'hab' : 'proj', compact ? 18 : 22)), h('div', null, h('h1', null, inf.title), line)),
+        h('div', { class: 'wsp-chips' }, ...chips.map(([n, l]) => h('div', { class: 'wsp-chip' }, h('b', null, n), h('span', null, l)))))));
+}
+function wsTabBar(key, tab) {
+  const list = wsKind(key) === 'areas' ? WS_TABS_A : WS_TABS_P;
+  return h('div', { class: 'wsp-tabbar' }, h('div', { class: 'wsp-tabs', role: 'tablist', 'aria-label': 'Sections' }, ...list.map(([k, l]) => h('button', { role: 'tab', class: k === tab ? 'on' : '', 'aria-selected': String(k === tab), onclick: () => { wsTabSet(key, k); hbRender(); $('.dashview.hub-ws .hb-scroll')?.scrollTo?.({ top: 0 }); } }, l))));
+}
+
+/* ---- sections ---- */
+const wsCard = (cls, ...kids) => h('section', { class: 'wsp-card' + (cls ? ' ' + cls : '') }, ...kids);
+const wsHead = (title, sub, right) => h('header', { class: 'wsp-ch' }, h('div', null, h('b', null, title), sub ? h('span', null, sub) : null), h('span', { class: 'hb-gap' }), right || null);
+const wsLink = (label, fn) => h('button', { class: 'wsp-link', onclick: fn }, label + ' →');
+function wsStatusLine(key) { const s = wsStatus(key); return h('div', { class: 'wsp-status ' + s.level }, h('i'), h('b', null, s.text), s.issues.length ? h('span', null, ' · ' + s.issues.join(' · ')) : h('span', null, ' · nothing overdue, habits on track')); }
+function wsStat(icon, col, n, l) { return h('div', { class: 'wsp-stat' }, h('span', { class: 'wsp-sti', style: { background: col + '22', color: col } }, wsIco(icon, 18)), h('span', null, h('b', null, n), h('span', null, l))); }
+function wsNextCard(key) {
+  const e = wsNext(key), mins = Math.round(wsFocusWeek(key)), a = FT().active;
+  const start = () => { if (FT().active) return toast('A timer is already running'); fx.mode = 'focus'; fx.task = e && e.kind === 'list' ? e.key : null; fxStart(); hbRender(); toast('Focus started'); };
+  return wsCard('wsp-next', h('span', { class: 'wsp-sti big' }, wsIco('focus', 20)),
+    h('div', { class: 'wsp-nt' }, h('span', null, e ? 'Next up' + (e.boardId && wsKind(wsUI.key) === 'areas' && e.boardId !== key.slice(2) ? ' · ' + boardName(e.boardId) : '') + (e.due ? ' · ' + dueLabel(e.due, todayStr()) : '') : 'Next up'), e ? h('button', { class: 'wsp-ntt', onclick: () => entryOpen(e) }, e.text) : h('b', null, 'No open tasks. Add one with + New.')),
+    h('div', { class: 'wsp-fw' }, h('span', null, 'Focused this week'), h('b', null, mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`)),
+    a ? h('button', { class: 'wsp-btn', onclick: () => openFocusView() }, 'Timer running') : h('button', { class: 'wsp-btn wsp-solid', onclick: start, disabled: e ? null : '' }, 'Start focus'));
+}
+function wsWeekDots(hb) {
+  const t = todayStr();
+  return h('div', { class: 'wsp-dots' }, ...wsWeek().map(d => { const due = td3Due([hb], d).length, done = !!hb.done[d], st = d > t ? 'fut' : d === t ? (done ? 'g' : 'now') : !due ? 'rest' : done ? 'g' : 'r';
+    return h('button', { class: 'wsp-dot ' + st, title: `${DOW[parseYmd(d).getDay()]}: ${done ? 'done' : d > t ? 'upcoming' : due ? (d === t ? 'not yet' : 'missed') : 'not due'}`, disabled: d > t ? '' : null, onclick: () => habToggle(hb, d) }, h('span', null, DOW[parseYmd(d).getDay()][0]), h('i')); }));
+}
+function wsProjRow(p) {
+  const inf = refInfo(p), pr = paraProg(p), du = pjDue(p), col = hbColor(p, inf), ts = pdTasks(p);
+  return h('button', { class: 'wsp-prow', onclick: () => wsOpen(p) }, h('span', { class: 'wsp-icon sm', style: { background: col } }, inf.icon || wsIco('proj', 15)),
+    h('div', { class: 'wsp-pmid' }, h('div', null, h('b', null, inf.title), h('span', { class: 'wsp-pill s-' + pjStatus(p) }, PJ_STATUS[pjStatus(p)])), h('div', { class: 'wsp-bar' }, h('i', { style: { width: pr.pct + '%', background: col } }))),
+    h('div', { class: 'wsp-pr' }, h('span', { class: du && du.late ? 'late' : '' }, du ? du.text : 'No deadline'), h('b', null, `${ts.filter(e => e.col === 'done').length} of ${ts.length} tasks`)));
+}
+function wsGoalsSide(key) {
+  const all = wsGoalsAll(key).filter(x => !x.g.cancelled), open = all.filter(x => !x.g.done);
+  return wsCard('', wsHead('Goals', all.length ? `${all.length - open.length} of ${all.length} achieved` : 'Milestones for this ' + (wsKind(key) === 'areas' ? 'area and its projects' : 'project'), wsLink('Open', () => { wsTabSet(key, 'goals'); hbRender(); })),
+    ...(open.slice(0, 4).map(x => h('div', { class: 'wsp-gmini' }, h('i'), h('span', null, x.g.title, x.owner !== key ? h('em', null, ' · ' + refInfo(x.owner).title) : null), x.g.date ? h('time', null, parseYmd(x.g.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })) : null))),
+    !open.length ? h('p', { class: 'wsp-none' }, all.length ? 'Every goal is achieved.' : 'No goals yet.') : null,
+    hbBtn('+ Add goal', () => { wsTabSet(key, 'goals'); wsUI.focusGoal = true; hbRender(); }));
+}
+function wsNotesSide(key) {
+  const n = wsNotes(key);
+  return wsCard('', wsHead('Notes', 'Pages on this ' + (key[0] === 'b' ? 'board' : 'item'), wsLink('Open', () => { wsTabSet(key, 'notes'); hbRender(); })),
+    ...n.slice(0, 3).map(({ p }) => h('button', { class: 'wsp-li', onclick: () => wsOpenPage(p.id) }, wsIco('note', 15), h('span', null, p.title || 'Untitled note'), h('time', null, p.updatedAt ? wsWhen(p.updatedAt) : ''))),
+    !n.length ? h('p', { class: 'wsp-none' }, 'No notes yet.') : null, key[0] === 'b' ? hbBtn('+ New note', () => wsAddNote(key)) : null);
+}
+function wsResSide(key) {
+  const r = wsRes(key), n = r.cards.length + r.srcs.length;
+  return wsCard('', wsHead('Resources', 'Links, files and Distill sources', wsLink('Open', () => { wsTabSet(key, 'resources'); hbRender(); })),
+    ...r.srcs.slice(0, 2).map(s => h('button', { class: 'wsp-li', onclick: () => srcOpen(s.id) }, wsIco('res', 15), h('span', null, srcTitle(s)), h('time', null, 'Distill'))),
+    ...r.cards.slice(0, Math.max(0, 3 - Math.min(2, r.srcs.length))).map(c => h('button', { class: 'wsp-li', onclick: () => wsShowCard(c) }, wsIco(hbType(c) === 'links' ? 'res' : 'board', 15), h('span', null, hbTitle(c)), h('time', null, c.type))),
+    !n ? h('p', { class: 'wsp-none' }, 'Nothing here yet.') : null);
+}
+function wsActSide(key) {
+  const a = wsActivity(key, 6);
+  return wsCard('', wsHead('Activity', 'Recent changes'), ...(a.length ? a.map(x => h('div', { class: 'wsp-act' }, h('time', null, wsWhen(x.at)), h('span', null, x.text))) : [h('p', { class: 'wsp-none' }, 'Nothing yet.')]));
+}
+function wsOverview(key) {
+  const isA = wsKind(key) === 'areas', t = todayStr();
+  const main = [];
+  if (isA) {
+    const c = wsCheckins(key), plans = wsPlansWeek(key), act = areaProjects(key).filter(p => pjStatus(p) === 'active' || pjStatus(p) === 'new'), late = wsTasks(key).filter(entryLate);
+    main.push(wsCard('wsp-stats', h('div', { class: 'wsp-sgrid' }, wsStat('hab', '#22C55E', c.due ? `${c.done}/${c.due}` : '0', c.due ? 'Check-ins this week' : 'No habits yet'), wsStat('plan', '#A78BFA', String(plans.length), plans.length === 1 ? 'Plan this week' : 'Plans this week'), wsStat('proj', '#4F7CF0', String(act.length), act.length === 1 ? 'Project in motion' : 'Projects in motion'), wsStat('late', '#F59E0B', String(late.length), late.length ? 'Overdue' : 'Nothing overdue')), wsStatusLine(key)));
+    main.push(wsNextCard(key));
+    const hs = areaHabits(key).filter(hb => !hb.paused);
+    main.push(wsCard('', wsHead('This week', 'Habits and time blocks that keep this area going', wsLink('Habits', () => { wsTabSet(key, 'habits'); hbRender(); })),
+      ...(hs.length ? hs.map(hb => h('div', { class: 'wsp-hrow' }, h('div', null, h('b', null, hb.name), h('span', null, `${td3DaysText(hb.days)} · ${habStreaks(hb).cur}-day streak`)), wsWeekDots(hb))) : [h('div', { class: 'wsp-empty' }, h('span', null, 'No habits yet. A habit keeps this area alive between projects.'), hbBtn('+ Add habit', () => habDialog(null, key)))]),
+      h('div', { class: 'wsp-plans' }, h('b', null, 'Plans'), plans.length ? h('span', null, plans.slice(0, 3).map(e => `${parseYmd(e.it.block.date).toLocaleDateString(undefined, { weekday: 'short' })} ${e.it.block.start || ''} · ${e.text}`).join('   ·   ')) : h('span', null, 'Nothing scheduled this week.'), h('span', { class: 'hb-gap' }), hbBtn('Schedule', () => openHub('plan')))));
+    main.push(wsCard('', wsHead('Projects in motion', act.length ? `${act.length} project${act.length === 1 ? '' : 's'}, what needs attention first` : 'No active projects', wsLink('View all', () => { wsTabSet(key, 'projects'); hbRender(); })),
+      ...act.sort((a, b) => ((pjDue(a) || {}).n ?? 999) - ((pjDue(b) || {}).n ?? 999)).slice(0, 5).map(wsProjRow), !act.length ? hbBtn('+ New project', () => pnDialog('projects', key)) : null));
+  } else {
+    const ts = pdTasks(key), done = ts.filter(e => e.col === 'done').length, du = pjDue(key), r = wsRes(key);
+    main.push(wsCard('wsp-stats', h('div', { class: 'wsp-sgrid' }, wsStat('task', '#22C55E', `${done}/${ts.length}`, 'Tasks completed'), wsStat('late', du && du.late ? '#EF4444' : '#F59E0B', du ? du.text : '—', du ? 'Deadline' : 'No deadline'), wsStat('note', '#A78BFA', String(wsNotes(key).length), 'Notes'), wsStat('res', '#14B8A6', String(r.cards.length + r.srcs.length), 'Resources')), wsStatusLine(key)));
+    main.push(wsNextCard(key));
+    const cnt = Object.fromEntries(KB_COLS.map(([c]) => [c, ts.filter(e => e.col === c).length]));
+    main.push(wsCard('', wsHead('Task breakdown', ts.length ? `${done} of ${ts.length} done` : 'Nothing planned yet', wsLink('Open Tasks', () => { wsTabSet(key, 'tasks'); hbRender(); })),
+      h('div', { class: 'wsp-bar big' }, ...KB_COLS.map(([c]) => h('i', { class: 'k-' + c, style: { width: (ts.length ? cnt[c] / ts.length * 100 : 0) + '%' } }))),
+      h('div', { class: 'wsp-kc' }, ...KB_COLS.map(([c, l]) => h('div', null, h('span', null, h('i', { class: 'k-' + c }), l), h('b', null, String(cnt[c])))))));
+    const m = paraGet(key);
+    main.push(wsCard('', wsHead('About this project', 'Scope, outcome and dates', hbBtn('Edit', () => wsEdit(key))),
+      h('p', { class: m.desc ? 'wsp-about' : 'wsp-none' }, m.desc || 'No outcome yet. Describe what done looks like so it is clear when this project is finished.'),
+      h('div', { class: 'wsp-meta' }, ...[['Status', PJ_STATUS[pjStatus(key)]], ['Started', m.start ? parseYmd(m.start).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : 'Not set'], ['Deadline', m.deadline ? parseYmd(m.deadline).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : 'Not set'], ['Area', pjArea(key) ? refInfo(pjArea(key)).title : 'None']].map(([a, b]) => h('div', null, h('span', null, a), h('b', null, b))))));
+  }
+  return h('div', { class: 'wsp-ov' }, h('div', { class: 'wsp-col' }, ...main), h('div', { class: 'wsp-col wsp-side' }, wsGoalsSide(key), wsNotesSide(key), wsResSide(key), wsActSide(key)));
+}
+function wsBoardTab(key) {
+  const [k, id] = key.split(':'), inf = refInfo(key), s = hbStats(key), css = paraCoverCss(key);
+  if (k !== 'b') return wsCard('wsp-boardtab', wsHead(`This ${HB_KIND[k].toLowerCase()} has no board`, 'A board for this area arrives in the next release'), hbBtn('Open ' + HB_KIND[k].toLowerCase(), () => openRef(key), 'hb-solid'));
+  const cards = hbCards(id), by = t => cards.filter(c => c.type === t).length;
+  return wsCard('wsp-boardtab', h('div', { class: 'wsp-bprev board-cover ' + (css ? 'img' : 'gen'), style: Object.assign({ '--bc': hbColor(key, inf) }, css || {}) }),
+    h('div', null, h('b', null, inf.title + ' board'), h('span', { class: 'hb-muted' }, `${cards.length} card${cards.length === 1 ? '' : 's'} · ${by('page')} pages · ${by('todo')} checklists · ${by('link')} links · updated ${s.at ? timeAgo(s.at) : 'never'}`)),
+    h('div', { class: 'hb-row' }, hbBtn('Open board', () => { openRef(key); scheduleSidebar(); }, 'hb-solid'), hbBtn('Open in new tab', () => openInNewTab({ t: 'board', id }))),
+    h('p', { class: 'hb-muted' }, 'Coming next: the board opens right here under this header, with a full-screen button.'));
+}
+function wsProjectsTab(key) {
+  const list = areaProjects(key), free = nvItems('projects').filter(p => !pjArea(p));
+  const link = hbBtn('Link existing', e => { e.stopPropagation(); if (!free.length) return toast('Every project already has an area'); showMenuAt(e.currentTarget, free.map(p => ({ label: refInfo(p).title, fn: () => { checkpoint(); paraSet(p).area = key; save(); hbRender(); } }))); });
+  return h('div', { class: 'wsp-stack' }, wsHead('Projects', list.length ? `${list.length} project${list.length === 1 ? '' : 's'} that move this area forward` : 'Projects that move this area forward', h('div', { class: 'hb-row' }, hbBtn('+ New project', () => pnDialog('projects', key), 'hb-solid'), link)),
+    list.length ? h('div', { class: 'wsp-pgrid' }, ...list.map(p => hbCard(p, 'projects'))) : wsCard('', h('p', { class: 'wsp-none' }, 'No projects yet. A project is a short push with an end, like “Build a workout routine”.')));
+}
+function wsGoalRow(x, ownerKey) {
+  const t = todayStr(), late = x.date && !x.done && !x.cancelled && x.date < t;
+  const edit = fn => { checkpoint(); const y = (paraSet(ownerKey).goals || []).find(z => z.id === x.id); if (y) fn(y); save(); hbRender(); };
+  const ti = h('input', { class: 'wsp-gt', value: x.title, 'aria-label': 'Goal' });
+  ti.addEventListener('change', () => edit(y => { y.title = ti.value.trim() || y.title; })); ti.addEventListener('keydown', e => { if (e.key === 'Enter') ti.blur(); });
+  const di = h('input', { type: 'date', class: 'wsp-gd' + (late ? ' late' : ''), 'aria-label': 'Target date for ' + x.title }); di.value = x.date || ''; di.addEventListener('change', () => edit(y => { y.date = di.value; }));
+  const more = h('button', { class: 'hb-more', 'aria-label': 'Options for ' + x.title, onclick: e => { e.stopPropagation(); showMenuAt(more, [{ label: x.cancelled ? 'Restore goal' : 'Cancel goal', fn: () => edit(y => { y.cancelled = !y.cancelled; if (y.cancelled) y.done = false; }) }, { label: 'Delete goal', danger: true, fn: () => { checkpoint(); const m = paraSet(ownerKey); m.goals = (m.goals || []).filter(z => z.id !== x.id); save(); hbRender(); } }]); } }, '⋯');
+  return h('div', { class: 'wsp-goal' + (x.done ? ' done' : '') + (x.cancelled ? ' cancelled' : '') },
+    h('button', { class: 'wsp-gchk' + (x.done ? ' on' : ''), disabled: x.cancelled ? '' : null, 'aria-pressed': String(!!x.done), 'aria-label': (x.done ? 'Mark not achieved: ' : 'Mark achieved: ') + x.title, onclick: () => edit(y => { y.done = !y.done; y.doneAt = y.done ? now() : undefined; }) }, x.done ? '✓' : ''), ti, di, more);
+}
+function wsGoalsTab(key) {
+  const isA = wsKind(key) === 'areas', all = wsGoalsAll(key), f = wsUI.gf;
+  const n = { all: all.length, active: all.filter(x => !x.g.done && !x.g.cancelled).length, done: all.filter(x => x.g.done).length, cancelled: all.filter(x => x.g.cancelled).length };
+  const keep = x => f === 'all' ? true : f === 'active' ? !x.g.done && !x.g.cancelled : f === 'done' ? x.g.done : x.g.cancelled;
+  const ni = h('input', { class: 'tm-input', placeholder: 'Add a goal and press Enter', 'aria-label': 'New goal' }), nd = h('input', { type: 'date', class: 'tm-input', 'aria-label': 'New goal target date' });
+  const add = () => { const v = ni.value.trim(); if (!v) return ni.focus(); checkpoint(); const m = paraSet(key); (m.goals = m.goals || []).push({ id: uid(), title: v, date: nd.value || '', done: false, createdAt: now() }); save(); wsUI.focusGoal = true; hbRender(); };
+  ni.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
+  const pct = n.all - n.cancelled ? Math.round(n.done / (n.all - n.cancelled) * 100) : 0;
+  const sec = (owner, title, sub, items, extra) => wsCard('wsp-gsec', h('header', { class: 'wsp-gh' }, h('span', { class: 'wsp-icon xs', style: { background: hbColor(owner, refInfo(owner)) } }, wsIco(owner === key && isA ? 'hab' : 'proj', 12)), h('b', null, title), h('span', null, sub), h('span', { class: 'hb-gap' }), owner !== key ? wsLink('Open project', () => wsOpen(owner)) : null),
+    ...items.map(x => wsGoalRow(x.g, owner)), !items.length ? h('p', { class: 'wsp-none' }, f === 'all' ? 'No goals yet.' : 'None in this filter.') : null, extra || null);
+  const projs = isA ? areaProjects(key) : [];
+  const out = h('div', { class: 'wsp-stack' },
+    wsCard('wsp-gsum', h('div', { class: 'wsp-bigring', style: { background: `conic-gradient(#22C55E ${pct * 3.6}deg, rgba(255,255,255,.1) 0)` } }, h('b', null, pct + '%')),
+      h('div', { class: 'wsp-gst' }, h('b', null, `${n.done} of ${n.all - n.cancelled} goal${n.all - n.cancelled === 1 ? '' : 's'} achieved`), h('span', null, isA ? 'Area goals and the goals of its projects' : 'Milestones for this project')),
+      h('div', { class: 'wsp-gnums' }, ...[['Active', n.active, '#93C5FD'], ['Achieved', n.done, '#4ADE80'], ['Cancelled', n.cancelled, '']].map(([l, v, c]) => h('div', null, h('span', null, l), h('b', { style: c ? { color: c } : null }, String(v)))))),
+    h('div', { class: 'hb-tabs wsp-gf', role: 'group', 'aria-label': 'Filter goals' }, ...[['all', 'All'], ['active', 'Active'], ['done', 'Achieved'], ['cancelled', 'Cancelled']].map(([k, l]) => h('button', { class: f === k ? 'on' : '', 'aria-pressed': String(f === k), onclick: () => { wsUI.gf = k; hbRender(); } }, `${l} ${n[k]}`))),
+    sec(key, isA ? 'Area goals' : 'Project goals', refInfo(key).title, all.filter(x => x.owner === key && keep(x)), h('div', { class: 'wsp-gadd' }, ni, nd, hbBtn('Add goal', add, 'hb-solid'))),
+    ...projs.map(p => sec(p, refInfo(p).title, 'Project', all.filter(x => x.owner === p && keep(x)))));
+  if (wsUI.focusGoal) { wsUI.focusGoal = false; setTimeout(() => ni.focus(), 0); }
+  return out;
+}
+function wsHabitsTab(key) {
+  const hs = areaHabits(key), t = todayStr(), free = habits().filter(hb => hb.area !== key);
+  const link = hbBtn('Link existing', e => { e.stopPropagation(); if (!free.length) return toast('No other habits to link'); showMenuAt(e.currentTarget, free.map(hb => ({ label: hb.name + (hb.area && refExists(hb.area) ? ' · ' + refInfo(hb.area).title : ''), fn: () => { checkpoint(); hb.area = key; save(); hbRender(); } }))); });
+  const head = wsHead('Habits', 'Small, repeatable actions that keep this area healthy', h('div', { class: 'hb-row' }, link, hbBtn('+ Add habit', () => habDialog(null, key), 'hb-solid')));
+  if (!hs.length) return h('div', { class: 'wsp-stack' }, head, wsCard('', h('p', { class: 'wsp-none' }, 'No habits linked to this area yet.')));
+  const c = wsCheckins(key), live = hs.filter(hb => !hb.paused), dt = parseYmd(t), first = new Date(dt.getFullYear(), dt.getMonth(), 1), nDays = new Date(dt.getFullYear(), dt.getMonth() + 1, 0).getDate(), days = [...Array(nDays)].map((_, i) => addDays(ymd(first), i));
+  const cal = h('div', { class: 'td3-calw' }, h('div', { class: 'td3-cal' }, ...DOW.map(x => h('span', { class: 'td3-dow', 'aria-hidden': 'true' }, x[0])), ...[...Array(first.getDay())].map(() => h('span')), ...days.map(d => td3Ring(d, t, live))),
+    h('div', { class: 'td3-legend' }, ...[['g', 'All done'], ['s', 'Some done'], ['r', 'Missed']].map(([k, l]) => h('span', null, h('i', { class: 'td3-lg ' + k }), l))));
+  const rows = hs.map(hb => { const st = habStreaks(hb);
+    return wsCard('wsp-hcard' + (hb.paused ? ' paused' : ''), h('div', { class: 'wsp-hct' }, h('div', null, h('b', null, hb.name), h('span', null, hb.paused ? 'Paused' : `${td3DaysText(hb.days)} · ${st.cur}-day streak · best ${st.best}`)), h('span', { class: 'hb-gap' }),
+      h('button', { class: 'td3-chk wsp-today' + (hb.done[t] ? ' on' : ''), disabled: hb.paused || !hb.days.includes(dt.getDay()) ? '' : null, 'aria-pressed': String(!!hb.done[t]), 'aria-label': 'Check in today: ' + hb.name, onclick: () => habToggle(hb, t) }, h('span', { class: 'td3-dot', 'aria-hidden': 'true' }, hb.done[t] ? '✓' : ''), h('span', { class: 'td3-ct' }, h('b', null, hb.done[t] ? 'Done today' : hb.days.includes(dt.getDay()) ? 'Check in' : 'Not due today'))),
+      h('button', { class: 'hb-more', 'aria-label': 'Options for ' + hb.name, onclick: e => { e.stopPropagation(); showMenuAt(e.currentTarget, [{ label: 'Edit', fn: () => habDialog(hb) }, { label: hb.paused ? 'Resume' : 'Pause', fn: () => { checkpoint(); hb.paused = !hb.paused; save(); hbRender(); } }, { label: 'Unlink from this area', fn: () => { checkpoint(); hb.area = ''; save(); hbRender(); } }]); } }, '⋯')), wsWeekDots(hb)); });
+  return h('div', { class: 'wsp-stack' }, head, h('div', { class: 'wsp-hgrid' }, wsCard('wsp-hsum', wsHead(dt.toLocaleDateString(undefined, { month: 'long' }), c.due ? `${c.done} of ${c.due} check-ins this week` : 'Nothing due this week'), cal), h('div', { class: 'wsp-stack' }, ...rows)));
+}
+function wsNotesTab(key) {
+  const n = wsNotes(key), q = (wsUI.nq || '').toLowerCase(), list = n.filter(x => !q || (x.p.title || '').toLowerCase().includes(q));
+  const s = h('input', { class: 'hb-search', type: 'search', placeholder: 'Search notes', 'aria-label': 'Search notes', value: wsUI.nq || '' });
+  s.addEventListener('input', () => { wsUI.nq = s.value; const pos = s.selectionStart; hbRender(); const ns = $('.wsp-notes .hb-search'); if (ns) { ns.focus(); ns.setSelectionRange(pos, pos); } });
+  return h('div', { class: 'wsp-stack wsp-notes' }, wsHead('Notes', key[0] === 'b' ? 'Pages on this board. New notes are added to the board too.' : 'Notes need a board', h('div', { class: 'hb-row' }, s, key[0] === 'b' ? hbBtn('+ New note', () => wsAddNote(key), 'hb-solid') : null)),
+    list.length ? wsCard('wsp-nlist', ...list.map(({ p }) => h('button', { class: 'wsp-nrow', onclick: () => wsOpenPage(p.id) }, h('span', { class: 'wsp-nic' }, p.icon || wsIco('note', 16)), h('div', null, h('b', null, p.title || 'Untitled note'), h('span', null, (jn3Text(p).slice(0, 120) || 'Empty page'))), h('time', null, p.updatedAt ? wsWhen(p.updatedAt) : ''))))
+      : wsCard('', h('p', { class: 'wsp-none' }, q ? 'No notes match.' : 'No notes yet.')),
+    h('p', { class: 'hb-muted' }, 'Coming next: notes open in an editor right here, next to this list.'));
+}
+function wsResTab(key) {
+  const r = wsRes(key), isB = key[0] === 'b';
+  const addLink = hbBtn('+ Add link', e => { e.stopPropagation(); askText(e.currentTarget, 'Paste a link', '', v => { const u = normUrl(v || ''); if (!isUrl(u)) return v && toast('That doesn’t look like a link'); const c = wsAddCard(key, 'link', { url: u, title: hostOf(u) }); if (c) fetchPreview(c.id); hbRender(); }); }, 'hb-solid');
+  const linkSrc = hbBtn('Link a Distill source', e => { e.stopPropagation(); const free = sources().filter(s => !((s.projects || []).includes(key) || (s.areas || []).includes(key))); if (!free.length) return toast('No other sources in Distill'); showMenuAt(e.currentTarget, free.slice(0, 40).map(s => ({ label: srcTitle(s), fn: () => { checkpoint(); const f = wsKind(key) === 'areas' ? 'areas' : 'projects'; s[f] = [...(s[f] || []), key]; save(); hbRender(); } }))); });
+  const rows = [...r.srcs.map(s => { const [tl, sc] = SRC_TYPES[s.type] || SRC_TYPES.article; return h('button', { class: 'wsp-nrow', onclick: () => srcOpen(s.id) }, h('span', { class: 'wsp-nic', style: { background: sc + '33', color: sc } }, wsIco('res', 16)), h('div', null, h('b', null, srcTitle(s)), h('span', null, `${tl} · ${SRC_STATUS[s.status]} · in Distill`)), h('time', null, '')); }),
+    ...r.cards.map(c => h('button', { class: 'wsp-nrow', onclick: () => wsShowCard(c) }, c.type === 'image' && c.data.blobId ? h('span', { class: 'wsp-nic img', style: { backgroundImage: `url("${Blobs.url(c.data.thumbId || c.data.blobId) || ''}")` } }) : h('span', { class: 'wsp-nic' }, wsIco(hbType(c) === 'links' ? 'res' : 'board', 16)), h('div', null, h('b', null, hbTitle(c)), h('span', null, `${c.type[0].toUpperCase() + c.type.slice(1)} · on the board${c.data.url ? ' · ' + hostOf(c.data.url) : ''}`)), h('time', null, c.updatedAt ? wsWhen(c.updatedAt) : '')))];
+  return h('div', { class: 'wsp-stack' }, wsHead('Resources', 'Links, files and sources that support this ' + (wsKind(key) === 'areas' ? 'area' : 'project'), h('div', { class: 'hb-row' }, linkSrc, isB ? hbBtn('Add file', () => pickFiles('', f => wsAddFiles(key, f))) : null, isB ? addLink : null)),
+    rows.length ? wsCard('wsp-nlist', ...rows) : wsCard('', h('p', { class: 'wsp-none' }, 'No resources yet.')));
+}
+function wsTasksTab(key) {
+  const ts = pdTasks(key), done = ts.filter(e => e.col === 'done').length, pct = ts.length ? Math.round(done / ts.length * 100) : 0, du = pjDue(key);
+  const colEl = ([c, l]) => {
+    const items = ts.filter(e => e.col === c).sort((a, b) => (a.due || '9').localeCompare(b.due || '9'));
+    const box = h('div', { class: 'wsp-kcol', 'data-col': c }, h('header', null, h('i', { class: 'k-' + c }), h('b', null, l), h('span', null, String(items.length))),
+      ...items.map(e => { const el = h('div', { class: 'wsp-kcard' + (entryLate(e) ? ' late' : ''), draggable: 'true', 'data-key': e.key },
+        h('button', { class: 'wsp-kchk' + (c === 'done' ? ' on' : ''), 'aria-label': (c === 'done' ? 'Mark not done: ' : 'Mark done: ') + e.text, onclick: () => { entryMove(e.key, c === 'done' ? 'todo' : 'done'); hbRender(); } }, c === 'done' ? '✓' : ''),
+        h('button', { class: 'wsp-ktx', onclick: () => entryOpen(e) }, h('span', null, e.text), e.due ? h('em', null, dueLabel(e.due, todayStr())) : null));
+        el.addEventListener('dragstart', ev => { ev.dataTransfer.setData('text/ws-task', e.key); ev.dataTransfer.effectAllowed = 'move'; el.classList.add('drag'); });
+        el.addEventListener('dragend', () => el.classList.remove('drag')); return el; }));
+    if (c !== 'done' && key[0] !== 'd') { const inp = h('input', { class: 'wsp-kadd', placeholder: '+ Add task', 'aria-label': 'Add task to ' + l }); inp.addEventListener('keydown', ev => { if (ev.key === 'Enter' && inp.value.trim()) { const it = wsAddTask(key, inp.value); if (it && c !== 'todo') { const e = pdTasks(key).find(x => x.key === it.id || x.bid === it.id); if (e) entryMove(e.key, c); } wsUI.kfocus = c; hbRender(); } }); box.append(inp); if (wsUI.kfocus === c) { wsUI.kfocus = null; setTimeout(() => inp.focus(), 0); } }
+    box.addEventListener('dragover', ev => { if (ev.dataTransfer.types.includes('text/ws-task')) { ev.preventDefault(); box.classList.add('over'); } });
+    box.addEventListener('dragleave', () => box.classList.remove('over'));
+    box.addEventListener('drop', ev => { box.classList.remove('over'); const k = ev.dataTransfer.getData('text/ws-task'); if (!k) return; ev.preventDefault(); entryMove(k, c); hbRender(); });
+    return box;
+  };
+  const isDone = pjStatus(key) === 'done';
+  return h('div', { class: 'wsp-stack' },
+    h('div', { class: 'wsp-krow' }, wsCard('wsp-kprog', h('b', null, `${done} of ${ts.length} done`), h('div', { class: 'wsp-bar' }, h('i', { style: { width: pct + '%', background: hbColor(key, refInfo(key)) } })), h('span', { class: du && du.late ? 'late' : '' }, du ? du.text : 'No deadline'), du ? null : h('button', { class: 'wsp-link', onclick: () => wsEdit(key) }, 'Set deadline')),
+      hbBtn(isDone ? 'Reopen project' : 'Mark project done', () => { checkpoint(); paraSet(key).status = isDone ? 'active' : 'done'; save(); toast(isDone ? 'Project reopened' : 'Project marked done'); hbRender(); })),
+    h('div', { class: 'wsp-kgrid' }, ...KB_COLS.map(colEl)),
+    h('p', { class: 'hb-muted' }, 'Tasks are the checkboxes on this project’s board and pages. Drag a card between columns to move it; it updates everywhere.'));
+}
+function wsRender(ov) {
+  const key = wsUI.key;
+  if (!key || !refExists(key)) { ov.replaceChildren(h('div', { class: 'hb-page' }, h('p', { class: 'hb-muted' }, 'This area or project no longer exists.'), hbBtn('Back to Areas', () => openHub('areas')))); return; }
+  const isA = wsKind(key) === 'areas', list = isA ? WS_TABS_A : WS_TABS_P;
+  let tab = wsTabGet(key); if (!list.some(t => t[0] === tab)) tab = 'overview';
+  const body = { overview: wsOverview, board: wsBoardTab, projects: wsProjectsTab, goals: wsGoalsTab, habits: wsHabitsTab, notes: wsNotesTab, resources: wsResTab, tasks: wsTasksTab }[tab](key);
+  ov.replaceChildren(h('div', { class: 'hb-page hb-scroll ws', 'data-key': key, 'data-tab': tab }, wsHeader(key, tab), wsTabBar(key, tab), h('div', { class: 'wsp-body' }, body)));
+}
+{ const _hr = hbRender; hbRender = function () { if (hbOpen() === 'ws') { const ov = $('.dashview.hubview'), sc = ov && ov.querySelector('.hb-scroll'), y = sc ? sc.scrollTop : 0; wsRender(ov); const n = ov.querySelector('.hb-scroll'); if (n) n.scrollTop = y; return; } return _hr.apply(this, arguments); }; }
+
+/* ---- sidebar: highlight, starred areas/projects pinned ---- */
+{ const _sr = sbReorder; sbReorder = function () { const r = _sr.apply(this, arguments);
+  if (hbOpen() === 'ws' && wsUI.key) { const k = wsKind(wsUI.key); $$(`#sbDyn .nv-row[data-nv="${k}"]`).forEach(b => b.classList.add('on')); $$(`#sbDyn .nv-kid[data-key="${CSS.escape(wsUI.key)}"]`).forEach(b => b.classList.add('on')); }
+  return r; }; }
+
+/* ---- Weekly Review: standards ---- */
+{ const _rv = rvRender; rvRender = function (ov) { _rv.apply(this, arguments);
+  const areas = nvItems('areas').filter(k => (paraGet(k).standard || '').trim()); if (!areas.length) return;
+  const steps = ov.querySelectorAll('.rv-step'); const last = steps[steps.length - 1]; if (!last) return;
+  const wk = wsWeek()[0], open = areas.filter(k => (paraGet(k).stdCheck || {}).week !== wk);
+  const mark = (k, ok) => { checkpoint(); paraSet(k).stdCheck = { week: wk, ok, at: now() }; save(); hbRender(); };
+  const sec = h('section', { class: 'ds-panel rv-step rv-std' + (open.length ? '' : ' clear') },
+    h('div', { class: 'rv-sh' }, h('i', { class: 'rv-n' }, open.length ? '★' : '✓'), h('div', null, h('b', null, 'Keep your standards'), h('span', { class: 'hb-muted' }, 'For each area: am I keeping this standard?')), open.length ? h('span', { class: 'hb-count' }, String(open.length)) : null),
+    ...areas.map(k => { const c = paraGet(k).stdCheck, done = c && c.week === wk;
+      return h('div', { class: 'rv-row' }, h('div', { class: 'rv-t' }, h('b', null, refInfo(k).title), h('span', { class: 'hb-muted' }, paraGet(k).standard)),
+        h('div', { class: 'hb-row rv-acts' }, done ? h('span', { class: 'hb-chip' }, c.ok ? 'Keeping it' : 'Slipping') : null, hbBtn('Keeping it', () => mark(k, true), done && c.ok ? 'hb-solid' : ''), hbBtn('Slipping', () => mark(k, false), done && !c.ok ? 'hb-solid' : ''), hbBtn('Open', () => wsOpen(k)))); }));
+  last.before(sec);
+}; }
 
 /* one-time: move the old Home "Inbox" checklist and Unsorted tray items into the Inbox board */
 function oneInbox() {
