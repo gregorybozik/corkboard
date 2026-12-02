@@ -15161,6 +15161,280 @@ function ctxSettingsSection(row) { return [row('Contexts', hbBtn('Edit contexts�
   if (hbOpen() === 'ws' && wsUI.key && wsTabGet(wsUI.key) === 'dbs') for (const b of $$('.wsp-dbs .wsp-nli')) { const c = wsDbCards(wsUI.key)[[...b.parentNode.children].indexOf(b)], d = c && ST.dbs[c.data.dbId]; if (!d) continue; const t = b.querySelector('.wsp-nlt b'), sp = b.querySelector('.wsp-nlt span'); if (t) t.textContent = d.title || 'Untitled database'; if (sp) sp.textContent = `${(d.rows || []).length} row${(d.rows || []).length === 1 ? '' : 's'}${c.data.linked ? ' · linked' : ''}`; }
   return r; }; }
 
+/* ===== Release 17 · project insights (Claude), edit window cover + icon, plain icons ===== */
+Object.assign(WS_SV, {
+  spark: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 3v4M17 5h4"/>',
+  refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
+  compass: '<circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/>',
+  chart: '<path d="M3 20h18M5 16c4-1 6-9 15-11"/>',
+  target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+  block: '<path d="M8 3h8l5 5v8l-5 5H8l-5-5V8z"/><path d="M8 12h8"/>',
+  flag: '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',
+  retro: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>',
+  check: '<path d="M5 12l5 5L20 7"/>', bolt: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
+  up: '<path d="M7 11v9H4v-9zM7 11l4-8c1.5 0 2.5 1 2.5 2.5V9H19a2 2 0 0 1 2 2.3l-1.3 7A2 2 0 0 1 17.7 20H7"/>',
+  down: '<path d="M17 13V4h3v9zM17 13l-4 8c-1.5 0-2.5-1-2.5-2.5V15H5a2 2 0 0 1-2-2.3l1.3-7A2 2 0 0 1 6.3 4H17"/>',
+  x: '<path d="M6 6l12 12M18 6L6 18"/>'
+});
+const INS_DEF = [
+  ['summary', 'Summary', '2–3 sentences on where the project stands', 'spark'],
+  ['purpose', 'Purpose + priority', 'How it serves the area standard, scored 1–5', 'compass'],
+  ['returns', 'Where effort pays off', 'Diminishing returns and the growth lever', 'chart'],
+  ['one', 'The one thing', 'One task to do next', 'target'],
+  ['blockers', 'Blockers', 'What’s holding it up', 'block'],
+  ['dod', 'Definition of done', 'What finished looks like', 'flag'],
+  ['retro', 'Retrospective', 'What went well, what could be better', 'retro']
+];
+const INS_REFRESH = [['daily', 'Once a day, when I open it'], ['open', 'Every time I open it'], ['manual', 'Only when I press refresh']];
+const INS = {};             /* key -> { busy, err, code } (session only) */
+const INS_SEEN = new Set(); /* keys auto-checked since the last wsOpen */
+const insCfg = key => paraGet(key).ins || {};
+const insOn = (key, s) => !(insCfg(key).off || {})[s];
+const insAnyOn = key => INS_DEF.some(([s]) => insOn(key, s));
+function insIsWork(key) { const c = typeof ctxOf === 'function' ? ctxOf(key) : null; if (!c) return false; const x = typeof ctxById === 'function' ? ctxById(c) : null; return c === 'work' || !!(x && /^work$/i.test((x.name || '').trim())); }
+const insBlocked = key => insIsWork(key) && !ST.settings.insWork;
+const insRes = key => insCfg(key).res || {};
+function insWhen(at) { if (!at) return ''; const d = new Date(at); return ymd(d) === todayStr() ? d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }) : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); }
+
+/* ---- what gets sent: this project only ---- */
+function insContext(key) {
+  const inf = refInfo(key), m = paraGet(key), area = pjArea(key), t = todayStr();
+  const tasks = pdTasks(key).slice(0, 80), ids = {};
+  const L = [`Today: ${t}`, `Project: ${inf.title}`, `Outcome: ${m.desc || '(not written)'}`, `Status: ${PJ_STATUS[pjStatus(key)] || pjStatus(key)}`];
+  if (m.start) L.push(`Started: ${m.start}`); if (m.deadline) L.push(`Deadline: ${m.deadline}`);
+  if (area) { L.push(`Area: ${refInfo(area).title}`, `Area standard: ${(paraGet(area).standard || '').trim() || '(none set)'}`); } else L.push('Area: none (no area standard)');
+  const goals = paraGoals(key); if (goals.length) L.push('Goals:', ...goals.slice(0, 20).map(g => `- ${g.title}${g.done ? ' [done]' : g.cancelled ? ' [cancelled]' : ''}${g.date ? ' (by ' + g.date + ')' : ''}`));
+  L.push(`Tasks (${tasks.length}):`);
+  tasks.forEach((e, i) => { const id = 'T' + (i + 1); ids[id] = e.key; L.push(`- ${id} [${e.col}] ${e.text.slice(0, 160)}${e.due ? ' · due ' + e.due + (entryLate(e) ? ' (overdue)' : '') : ''}`); });
+  if (!tasks.length) L.push('- (no tasks yet)');
+  const notes = (typeof wsNoteCards === 'function' ? wsNoteCards(key) : []).slice(0, 20);
+  if (notes.length) L.push('Notes:', ...notes.map(c => `- ${wsNoteTitle(c)}: ${wsNoteText(c).slice(0, 400)}`));
+  const pages = (typeof wsPages === 'function' ? wsPages(key) : []).slice(0, 10);
+  if (pages.length) L.push('Pages:', ...pages.map(x => `- ${x.p.title || 'Untitled'}: ${jn3Text(x.p).slice(0, 800)}`));
+  return { text: L.join('\n'), ids };
+}
+const INS_SPEC = {
+  summary: '"summary": "2-3 plain sentences on where the project stands", "status": "on_track" | "attention" | "at_risk"',
+  purpose: '"purpose": {"score": 1-5 (how high a priority this project should be, given how well it serves the area standard), "fit": "one sentence: how it supports the standard", "better": "one sentence: how it could support the standard better"}',
+  returns: '"returns": {"flat_name": "2-5 words: the kind of effort now giving less and less back", "flat": "one sentence why", "lever_name": "2-5 words: the effort that would give the biggest jump", "lever": "one sentence why"}',
+  one: '"one": {"task_id": "an id like T3 from the task list, or null if no listed task fits", "text": "the task, short", "why": "short reason it unlocks the most", "minutes": estimated minutes as a number}',
+  blockers: '"blockers": [0-4 items {"text": "short", "detail": "short", "severity": "high" | "medium"}]',
+  dod: '"dod": [3-6 items {"text": "a concrete, checkable criterion", "done": true | false}]',
+  retro: '"retro": {"well": [1-3 short points], "better": [1-3 short points]}'
+};
+const INS_SYS = `You review one project inside a personal productivity app and write short, practical insights for its owner, a busy production supervisor who prefers plain language and scannable points.
+Use only the project data given. Do not invent people, numbers, dates or facts that are not in it. If the data is thin, say so briefly instead of guessing.
+Reply with ONE JSON object and nothing else.`;
+async function insRun(key, only) {
+  if (INS[key] && INS[key].busy) return;
+  const apiKey = aiGet(AI_KEY);
+  if (!apiKey) { INS[key] = { err: 'Add your Anthropic API key in Settings → AI to turn on insights.', code: 'nokey' }; insPaint(key); return; }
+  if (insBlocked(key)) return;
+  const cfg = insCfg(key), keep = cfg.dodUser ? ['dod'] : [];
+  let secs = (only || INS_DEF.map(d => d[0])).filter(s => insOn(key, s));
+  if (!only) secs = secs.filter(s => !keep.includes(s));
+  if (!secs.length) return;
+  INS[key] = { busy: true, secs }; insPaint(key);
+  const ctx = insContext(key);
+  const user = `${ctx.text}\n\nWrite these fields as JSON:\n{${secs.map(s => INS_SPEC[s]).join(',\n')}}`;
+  try {
+    const j = await aiCall({ model: aiModel(), max_tokens: 1800, system: INS_SYS, messages: [{ role: 'user', content: user }] }, apiKey);
+    const text = (j.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
+    const mm = text.match(/\{[\s\S]*\}/); let out; try { out = JSON.parse(mm ? mm[0] : text); } catch (e) { throw new Error('The reply from Claude could not be read. Try again.'); }
+    if (!refExists(key)) return;
+    const x = paraSet(key), ins = x.ins = x.ins || {}, res = ins.res = ins.res || {}, at = Date.now();
+    for (const s of secs) {
+      if (s === 'summary') { if (out.summary) res.summary = { text: String(out.summary), status: ['on_track', 'attention', 'at_risk'].includes(out.status) ? out.status : 'attention', at }; }
+      else if (s === 'one') { const o = out.one; if (o) res.one = { text: String(o.text || ''), why: String(o.why || ''), minutes: Number(o.minutes) || null, task: o.task_id && ctx.ids[o.task_id] ? ctx.ids[o.task_id] : null, at }; }
+      else if (s === 'purpose') { const o = out.purpose; if (o) res.purpose = { score: Math.max(1, Math.min(5, Math.round(Number(o.score) || 3))), fit: String(o.fit || ''), better: String(o.better || ''), at }; }
+      else if (s === 'blockers') { if (Array.isArray(out.blockers)) res.blockers = { items: out.blockers.slice(0, 4).map(b => ({ text: String(b.text || ''), detail: String(b.detail || ''), sev: b.severity === 'high' ? 'high' : 'medium' })), at }; }
+      else if (s === 'dod') { if (Array.isArray(out.dod)) { res.dod = { items: out.dod.slice(0, 6).map(d => ({ id: uid(), text: String(d.text || ''), done: !!d.done })), at }; if (only) delete ins.dodUser; } }
+      else if (s === 'retro') { const o = out.retro; if (o) res.retro = { well: (o.well || []).slice(0, 3).map(String), better: (o.better || []).slice(0, 3).map(String), at }; }
+      else if (s === 'returns') { const o = out.returns; if (o) res.returns = { flatName: String(o.flat_name || ''), flat: String(o.flat || ''), leverName: String(o.lever_name || ''), lever: String(o.lever || ''), at }; }
+    }
+    ins.at = at; save(); INS[key] = {};
+  } catch (e) { INS[key] = { err: e.message || 'Something went wrong.', code: /rejected/.test(e.message || '') ? 'auth' : 'err' }; }
+  insPaint(key);
+}
+function insPaint(key) { if (hbOpen() === 'ws' && wsUI.key === key && wsTabGet(key) === 'overview') hbRender(); }
+function insAuto(key) {
+  if (INS_SEEN.has(key)) return; INS_SEEN.add(key);
+  if (!insAnyOn(key) || insBlocked(key) || !aiGet(AI_KEY)) return;
+  const cfg = insCfg(key), mode = cfg.refresh || 'daily', res = insRes(key);
+  const missing = INS_DEF.some(([s]) => insOn(key, s) && !(s === 'dod' && cfg.dodUser) && !res[s]);
+  if (mode === 'open' || (mode === 'daily' && (missing || !cfg.at || ymd(new Date(cfg.at)) !== todayStr()))) setTimeout(() => insRun(key), 0);
+}
+{ const _wo = wsOpen; wsOpen = function (key) { if (key) INS_SEEN.delete(key); return _wo.apply(this, arguments); }; }
+
+/* ---- drawing helpers ---- */
+const insAi = (key, s) => { const r = insRes(key)[s], st = INS[key] || {};
+  return h('span', { class: 'ins-ai' }, wsIco('spark', 12), st.busy && (!st.secs || st.secs.includes(s)) ? 'Writing…' : r ? 'Claude · ' + insWhen(r.at) : 'Claude',
+    h('button', { class: 'ins-rf', 'aria-label': 'Refresh ' + (INS_DEF.find(d => d[0] === s) || [, ''])[1], title: 'Refresh', disabled: st.busy ? '' : null, onclick: e => { e.stopPropagation(); insRun(key, [s]); } }, wsIco('refresh', 13))); };
+const insHd = (key, s, title, icon) => h('header', { class: 'ins-hd' }, wsIco(icon, 16), h('b', null, title), h('span', { class: 'hb-gap' }), insAi(key, s));
+const insCard = (key, s, cls, ...kids) => { const st = INS[key] || {}; return h('section', { class: 'wsp-card ins-card ins-' + s + (cls ? ' ' + cls : '') + (st.busy && (!st.secs || st.secs.includes(s)) ? ' ins-run' : '') }, ...kids); };
+const insEmpty = (key, s) => h('div', { class: 'ins-empty' }, (INS[key] || {}).busy ? 'Claude is reading this project…' : 'Not written yet.', (INS[key] || {}).busy ? null : hbBtn('Write it', () => insRun(key, [s])));
+function insGauge(score) {
+  const W = 190, cx = W / 2, cy = W / 2 + 6, r = W / 2 - 18; let segs = '';
+  for (let i = 0; i < 5; i++) { const a0 = Math.PI + i * Math.PI / 5 + .04, a1 = Math.PI + (i + 1) * Math.PI / 5 - .04;
+    segs += `<path d="M${(cx + r * Math.cos(a0)).toFixed(1)} ${(cy + r * Math.sin(a0)).toFixed(1)} A${r} ${r} 0 0 1 ${(cx + r * Math.cos(a1)).toFixed(1)} ${(cy + r * Math.sin(a1)).toFixed(1)}" stroke="${i < score ? '#F97316' : 'var(--line)'}" stroke-width="14" fill="none"/>`; }
+  const a = Math.PI + (score - .5) * Math.PI / 5, nx = cx + (r - 22) * Math.cos(a), ny = cy + (r - 22) * Math.sin(a);
+  return h('span', { class: 'ins-gauge', html: `<svg viewBox="0 0 ${W} ${W / 2 + 22}" role="img" aria-label="Priority ${score} of 5">${segs}<line x1="${cx}" y1="${cy}" x2="${nx.toFixed(1)}" y2="${ny.toFixed(1)}" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><circle cx="${cx}" cy="${cy}" r="6" fill="currentColor"/></svg>` });
+}
+function insCurve(flatName, leverName) {
+  const w = 380, H = 200, P = (x, y) => [30 + x * (w - 50), H - 24 - y * (H - 44)], base = x => .6 * (1 - Math.exp(-x / .26)), y0 = base(.55);
+  const d = 'M' + [...Array(41)].map((_, i) => P(i / 40, base(i / 40)).map(v => v.toFixed(1)).join(' ')).join(' L');
+  const lv = [...Array(19)].map((_, i) => { const x = .55 + i / 40; return P(x, y0 + Math.pow((x - .55) / .45, 1.5) * (.97 - y0)); });
+  const d2 = 'M' + lv.map(p => p.map(v => v.toFixed(1)).join(' ')).join(' L'); const [hx, hy] = P(.55, y0), [ex, ey] = lv[lv.length - 1], fy = P(1, base(1))[1];
+  const esc = s => String(s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])).slice(0, 34);
+  return h('span', { class: 'ins-curve', html: `<svg viewBox="0 0 ${w} ${H}" role="img" aria-label="Effort versus value: ${esc(flatName)} is flattening, ${esc(leverName)} climbs">
+<line x1="30" y1="${H - 24}" x2="${w - 16}" y2="${H - 24}" stroke="var(--line)"/><line x1="30" y1="14" x2="30" y2="${H - 24}" stroke="var(--line)"/>
+<text x="${w - 16}" y="${H - 8}" fill="var(--muted)" font-size="10" text-anchor="end">effort →</text><text x="12" y="20" fill="var(--muted)" font-size="10" transform="rotate(-90 12 20)" text-anchor="end">value →</text>
+<path d="${d}" stroke="#94A3B8" stroke-width="2.5" fill="none"/><path d="${d2}" stroke="#22C55E" stroke-width="2.5" fill="none" stroke-dasharray="6 5"/>
+<circle cx="${hx.toFixed(1)}" cy="${hy.toFixed(1)}" r="6" fill="currentColor"/><circle cx="${hx.toFixed(1)}" cy="${hy.toFixed(1)}" r="11" fill="none" stroke="currentColor" stroke-opacity=".35"/>
+<text x="${(hx - 14).toFixed(1)}" y="${(hy - 16).toFixed(1)}" fill="currentColor" font-size="11" font-weight="700" text-anchor="end">You are here</text>
+<text x="${w - 20}" y="${(fy + 18).toFixed(1)}" fill="#94A3B8" font-size="11" text-anchor="end">${esc(flatName)}</text>
+<text x="${(ex - 10).toFixed(1)}" y="${(ey + 4).toFixed(1)}" fill="#22C55E" font-size="11" font-weight="700" text-anchor="end">${esc(leverName)}</text></svg>` });
+}
+function insRingEl(n, total) { const r = 40, C = 2 * Math.PI * r, f = total ? n / total : 0;
+  return h('span', { class: 'ins-ring' }, h('span', { html: `<svg viewBox="0 0 92 92" aria-hidden="true"><circle cx="46" cy="46" r="${r}" fill="none" stroke="var(--line)" stroke-width="6"/><circle cx="46" cy="46" r="${r}" fill="none" stroke="#22C55E" stroke-width="6" stroke-linecap="round" stroke-dasharray="${(C * f).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 46 46)"/></svg>` }), h('b', null, `${n}/${total}`)); }
+
+/* ---- sections ---- */
+function insSummary(key) {
+  const r = insRes(key).summary, st = INS[key] || {}, lab = { on_track: ['On track', 'ok'], attention: ['Needs attention', 'warn'], at_risk: ['At risk', 'bad'] }[r ? r.status : ''];
+  return insCard(key, 'summary', '', h('span', { class: 'ins-sp' }, wsIco('spark', 20)),
+    h('div', { class: 'ins-sm' }, h('em', null, 'Summary'), r ? h('p', null, r.text) : h('p', { class: 'ins-muted' }, st.busy ? 'Claude is reading this project…' : 'No summary yet.')),
+    h('div', { class: 'ins-sr' }, lab ? h('span', { class: 'ins-pill ' + lab[1] }, lab[0]) : null, insAi(key, 'summary')));
+}
+function insPurpose(key) {
+  const r = insRes(key).purpose, area = pjArea(key);
+  return insCard(key, 'purpose', '', insHd(key, 'purpose', 'Purpose', 'compass'), !r ? insEmpty(key, 'purpose') : h('div', null,
+    h('div', { class: 'ins-gw' }, insGauge(r.score), h('b', null, String(r.score), h('span', null, '/5')), h('span', { class: 'ins-pr' }, ['Low', 'Low', 'Medium', 'High', 'Top'][r.score - 1] + ' priority')),
+    h('div', { class: 'ins-why' }, area && (paraGet(area).standard || '').trim() ? h('div', { class: 'ins-std' }, h('em', null, 'Area standard'), paraGet(area).standard) : h('div', { class: 'ins-std' }, h('em', null, 'No area standard'), area ? 'Add one to this project’s area to score against it.' : 'Put this project in an area with a standard to score against it.'),
+      r.fit ? h('div', { class: 'ins-li ok' }, wsIco('check', 13), r.fit) : null, r.better ? h('div', { class: 'ins-li warn' }, wsIco('bolt', 13), r.better) : null)));
+}
+function insReturns(key) {
+  const r = insRes(key).returns;
+  return insCard(key, 'returns', '', insHd(key, 'returns', 'Where effort pays off', 'chart'), !r ? insEmpty(key, 'returns') : h('div', null, insCurve(r.flatName, r.leverName),
+    h('div', { class: 'ins-two' }, h('div', { class: 'ins-flat' }, h('b', null, r.flatName || 'Flattening'), h('span', null, r.flat)), h('div', { class: 'ins-lever' }, h('b', null, r.leverName || 'Lever'), h('span', null, r.lever)))));
+}
+function insTaskFor(key, r) { return r && r.task ? pdTasks(key).find(e => e.key === r.task) : null; }
+function insOne(key) {
+  const r = insRes(key).one, e = insTaskFor(key, r), st = INS[key] || {};
+  const start = () => { if (FT().active) return toast('A timer is already running'); fx.mode = 'focus'; fx.task = e && e.kind === 'list' ? e.key : null; fxStart(); hbRender(); toast('Focus started'); };
+  return h('section', { class: 'wsp-card ins-card ins-one' + (st.busy && (!st.secs || st.secs.includes('one')) ? ' ins-run' : '') },
+    h('header', { class: 'ins-hd' }, h('em', null, 'The one thing'), h('span', { class: 'hb-gap' }), insAi(key, 'one')),
+    !r ? insEmpty(key, 'one') : h('div', null, h('div', { class: 'ins-ot' }, e ? e.text : r.text), h('div', { class: 'ins-ow' }, [r.why, r.minutes ? `about ${r.minutes} min` : ''].filter(Boolean).join(' · ')),
+      e && e.col === 'done' ? h('div', { class: 'ins-ow' }, 'Done. Refresh for the next one.') : null,
+      h('div', { class: 'ins-ob' }, FT().active ? hbBtn('Timer running', () => openFocusView()) : hbBtn('Start focus', start, 'hb-solid'), e ? hbBtn('Open task', () => entryOpen(e)) : hbBtn('Add as a task', () => { wsAddTask(key, r.text); toast('Task added'); hbRender(); }))));
+}
+function insBlockers(key) {
+  const r = insRes(key).blockers;
+  return insCard(key, 'blockers', '', insHd(key, 'blockers', 'Blockers', 'block'), !r ? insEmpty(key, 'blockers') : !r.items.length ? h('div', { class: 'ins-muted' }, 'Nothing is holding this project up.') :
+    h('div', null, ...r.items.map(b => h('div', { class: 'ins-bl ' + b.sev }, h('i'), h('div', null, h('b', null, b.text), b.detail ? h('span', null, b.detail) : null)))));
+}
+function insDodItems(key) { const c = insCfg(key); return c.dodUser || ((insRes(key).dod || {}).items) || null; }
+function insDodEdit(key, fn) { checkpoint(); const x = paraSet(key), ins = x.ins = x.ins || {}; if (!ins.dodUser) ins.dodUser = JSON.parse(JSON.stringify(((ins.res || {}).dod || {}).items || [])); fn(ins.dodUser); save(); hbRender(); }
+function insDod(key) {
+  const items = insDodItems(key), mine = !!insCfg(key).dodUser;
+  const right = mine ? h('span', { class: 'ins-ai' }, 'Your list', h('button', { class: 'ins-rf', title: 'Start again from Claude’s list', 'aria-label': 'Redo with Claude', onclick: () => insRun(key, ['dod']) }, wsIco('refresh', 13))) : insAi(key, 'dod');
+  if (!items) return insCard(key, 'dod', '', h('header', { class: 'ins-hd' }, wsIco('flag', 16), h('b', null, 'Definition of done'), h('span', { class: 'hb-gap' }), right), insEmpty(key, 'dod'));
+  const done = items.filter(d => d.done).length;
+  const add = h('button', { class: 'ins-add', onclick: e => askText(e.currentTarget, 'Add a criterion', '', v => { v = (v || '').trim(); if (v) insDodEdit(key, L => L.push({ id: uid(), text: v, done: false })); }) }, '+ Add');
+  return insCard(key, 'dod', '', h('header', { class: 'ins-hd' }, wsIco('flag', 16), h('b', null, 'Definition of done'), h('span', { class: 'hb-gap' }), right),
+    h('div', { class: 'ins-dw' }, insRingEl(done, items.length), h('div', { class: 'ins-dl' }, ...items.map(d => h('div', { class: 'ins-d' + (d.done ? ' on' : '') },
+      h('button', { class: 'ins-ck', role: 'checkbox', 'aria-checked': String(!!d.done), 'aria-label': d.text, onclick: () => insDodEdit(key, L => { const y = L.find(z => z.id === d.id); if (y) y.done = !y.done; }) }, d.done ? wsIco('check', 12) : null),
+      h('span', { class: 'ins-dt', title: 'Click to edit', onclick: e => askText(e.currentTarget, 'Edit criterion', d.text, v => { v = (v || '').trim(); insDodEdit(key, L => { const i = L.findIndex(z => z.id === d.id); if (i < 0) return; if (v) L[i].text = v; else L.splice(i, 1); }); }) }, d.text),
+      h('button', { class: 'ins-dx', 'aria-label': 'Remove ' + d.text, onclick: () => insDodEdit(key, L => { const i = L.findIndex(z => z.id === d.id); if (i >= 0) L.splice(i, 1); }) }, wsIco('x', 12)))), add)));
+}
+function insRetro(key) {
+  const r = insRes(key).retro, col = (cls, icon, title, list) => h('div', { class: 'ins-rc ' + cls }, h('div', { class: 'ins-rh' }, wsIco(icon, 14), title), ...(list.length ? list : ['—']).map(x => h('div', { class: 'ins-ri' }, x)));
+  return insCard(key, 'retro', '', insHd(key, 'retro', 'Retrospective', 'retro'), !r ? insEmpty(key, 'retro') : h('div', { class: 'ins-rr' }, col('ok', 'up', 'Went well', r.well), col('warn', 'down', 'Could be better', r.better)));
+}
+function insNotice(key) {
+  const st = INS[key] || {};
+  if (insBlocked(key)) return h('div', { class: 'wsp-card ins-note' }, wsIco('spark', 16), h('div', null, h('b', null, 'Insights are off for Work projects'), h('span', null, 'Nothing from this project is sent to Claude. You can allow it in the Edit window.')), hbBtn('Edit', () => wsEdit(key, 'ins')));
+  if (st.err) return h('div', { class: 'wsp-card ins-note err' }, wsIco('spark', 16), h('div', null, h('b', null, st.code === 'nokey' ? 'Insights need your API key' : 'Insights could not be written'), h('span', null, st.err)),
+    st.code === 'nokey' || st.code === 'auth' ? hbBtn('Open Settings', () => { ST.settings.setTab = 'AI'; openSettings(); }) : hbBtn('Try again', () => insRun(key)));
+  return null;
+}
+/* overview: Summary → existing overview → Insights */
+{ const _ov = wsOverview; wsOverview = function (key) {
+  const el = _ov.apply(this, arguments); if (wsKind(key) === 'areas' || !insAnyOn(key)) return el;
+  insAuto(key);
+  const note = insNotice(key), blocked = insBlocked(key), on = s => !blocked && insOn(key, s);
+  const top = on('summary') ? insSummary(key) : null;
+  const rowA = [on('purpose') ? insPurpose(key) : null, on('returns') ? insReturns(key) : null, on('one') || on('blockers') ? h('div', { class: 'ins-stack' }, on('one') ? insOne(key) : null, on('blockers') ? insBlockers(key) : null) : null].filter(Boolean);
+  const rowB = [on('dod') ? insDod(key) : null, on('retro') ? insRetro(key) : null].filter(Boolean);
+  const any = rowA.length || rowB.length, st = INS[key] || {};
+  const sec = any ? h('div', { class: 'ins-sec' }, h('div', { class: 'ins-div' }, h('span', null, 'Insights'), h('i'), st.busy ? h('span', { class: 'ins-ai' }, 'Writing…') : h('button', { class: 'ins-all', disabled: blocked ? '' : null, onclick: () => insRun(key) }, wsIco('refresh', 13), 'Refresh all')),
+    rowA.length ? h('div', { class: 'ins-row a n' + rowA.length }, ...rowA) : null, rowB.length ? h('div', { class: 'ins-row b n' + rowB.length }, ...rowB) : null) : null;
+  return h('div', { class: 'ins-wrap' }, note, top, el, sec);
+}; }
+
+/* ---- plain icons everywhere in the workspace (no colored tiles) ---- */
+/* handled in CSS; the hero icon also gets a bigger glyph */
+
+/* ---- Edit window: cover, icon, insights ---- */
+function insTarget(key) { const [k, id] = key.split(':'); return k === 'b' ? ST.boards[id] : k === 'p' ? ST.pages[id] : ST.dbs[id]; }
+function wsEditExtras(key, body, focus) {
+  const [k] = key.split(':'), tgt = insTarget(key), isA = wsKind(key) === 'areas';
+  body.querySelectorAll(':scope > .hb-btn').forEach(b => { if (/Change cover/.test(b.textContent)) b.remove(); });
+  const top = h('div', { class: 'we-top' }); const paintTop = () => top.replaceChildren(...weCover(key, tgt, k, paintTop), weIcon(key, tgt, paintTop)); paintTop();
+  body.prepend(top);
+  if (!isA) body.append(weInsights(key));
+  if (focus === 'ins') setTimeout(() => body.querySelector('.we-ins')?.scrollIntoView({ block: 'start' }), 30);
+}
+function weCover(key, tgt, k, repaint) {
+  if (k === 'd') return [];
+  const prop = k === 'b' ? 'cover' : 'banner';
+  const set = v => { checkpoint(); tgt[prop] = v; tgt.updatedAt = now(); save(); if (k === 'p') syncPageCard(tgt.id); else { const bc = boardCardFor(tgt.id); if (bc && bc.boardId === S.boardId) rerenderCard(bc.id); } scheduleSidebar(); hbRender(); repaint(); };
+  const cv = tgt[prop], css = paraCoverCss(key), img = cv && (cv.blobId || cv.src);
+  const pv = h('div', { class: 'we-cv' + (css ? ' img' : ''), style: Object.assign({ '--wc': hbColor(key, refInfo(key)) }, css || {}) }, img ? h('span', { class: 'we-tip' }, 'Drag to reposition') : null);
+  if (img) { let drag = null, y = cv.y ?? 50;
+    pv.addEventListener('pointerdown', e => { drag = { sy: e.clientY, y0: y }; pv.setPointerCapture(e.pointerId); pv.classList.add('drag'); });
+    pv.addEventListener('pointermove', e => { if (!drag) return; y = Math.max(0, Math.min(100, drag.y0 - (e.clientY - drag.sy) / pv.offsetHeight * 100)); pv.style.backgroundPosition = `center ${y}%`; });
+    pv.addEventListener('pointerup', () => { if (!drag) return; drag = null; pv.classList.remove('drag'); checkpoint(); tgt[prop] = Object.assign({}, tgt[prop], { y: Math.round(y) }); save(); hbRender(); }); }
+  const up = hbBtn('Upload image', () => { closeTransient(); pickFiles('image/*', async files => { const f = files[0]; if (!f) return; const blob = await resizeImage(f, 1600); set({ blobId: await Blobs.put(blob), y: 50 }); }); }, 'hb-solid');
+  const link = hbBtn('Image link', e => askText(e.currentTarget, 'Paste an image link', '', v => { v = (v || '').trim(); if (v) set({ src: normUrl(v), y: 50 }); }));
+  return [h('div', { class: 'src-f we-f' }, h('span', null, 'Cover'), h('div', null, pv, h('div', { class: 'we-row' }, up, link, h('span', { class: 'hb-gap' }), cv ? hbBtn('Remove', () => set(null)) : null)))];
+}
+function weIcon(key, tgt, repaint) {
+  const cur = tgt.icon || '';
+  const set = v => { checkpoint(); tgt.icon = v; tgt.updatedAt = now(); save(); renderSidebar(); renderCrumbs?.(); hbRender(); repaint(); };
+  const grid = h('div', { class: 'we-ic', role: 'radiogroup', 'aria-label': 'Icon' },
+    h('button', { type: 'button', class: !cur ? 'on' : '', title: 'Default', 'aria-label': 'Default icon', onclick: () => set('') }, wsIco(wsKind(key) === 'areas' ? 'hab' : 'proj', 18)),
+    ...PICK_ICONS.map(n => h('button', { type: 'button', class: cur === 'ic:' + n ? 'on' : '', title: n, 'aria-label': n, onclick: () => set('ic:' + n) }, 'ic:' + n)));
+  const emo = hbBtn(cur && !cur.startsWith('ic:') ? 'Emoji · ' + cur : 'Emoji', e => emojiPop(e.currentTarget, em => set(em)));
+  return h('div', { class: 'src-f we-f' }, h('span', null, 'Icon'), h('div', null, grid, h('div', { class: 'we-row' }, emo, h('span', { class: 'we-note' }, 'Line icons, no background'))));
+}
+function weInsights(key) {
+  const wrap = h('div', { class: 'we-ins' });
+  const paint = () => {
+    const ins = insCfg(key), offN = INS_DEF.filter(([s]) => !insOn(key, s)).length;
+    const setOn = (s, v) => { checkpoint(); const x = paraSet(key), i = x.ins = x.ins || {}, off = i.off = i.off || {}; if (v) delete off[s]; else off[s] = true; save(); hbRender(); paint(); };
+    const sel = h('select', { class: 'tm-input', 'aria-label': 'Refresh' }, ...INS_REFRESH.map(([v, l]) => h('option', { value: v }, l))); sel.value = ins.refresh || 'daily';
+    sel.onchange = () => { checkpoint(); const x = paraSet(key); (x.ins = x.ins || {}).refresh = sel.value; save(); };
+    const work = insIsWork(key);
+    wrap.replaceChildren(
+      h('div', { class: 'we-ih' }, wsIco('spark', 16), h('b', null, 'Insights on the overview'), h('span', { class: 'hb-gap' }), h('span', { class: 'hb-muted' }, `${INS_DEF.length - offN} of ${INS_DEF.length} on`)),
+      h('div', { class: 'we-sub' }, 'Written by Claude with your API key, from this project’s tasks, notes, pages, goals and its area’s standard only.'),
+      ...INS_DEF.map(([s, l, d, ic]) => { const on = insOn(key, s); return h('label', { class: 'we-tg' }, wsIco(ic, 16), h('div', null, h('b', null, l), h('span', null, d)), h('input', { type: 'checkbox', role: 'switch', class: 'we-sw', checked: on ? '' : null, 'aria-label': l, onchange: e => setOn(s, e.target.checked) })); }),
+      h('div', { class: 'we-2' }, h('label', { class: 'src-f' }, h('span', null, 'Refresh'), sel),
+        h('div', { class: 'src-f' }, h('span', null, 'API key'), h('div', { class: 'we-key' + (aiGet(AI_KEY) ? ' ok' : '') }, h('i'), aiGet(AI_KEY) ? 'Using your key from Settings → AI' : h('button', { type: 'button', class: 'wsp-link', onclick: () => { $$('.modal-bg').at(-1)?.remove(); ST.settings.setTab = 'AI'; openSettings(); } }, 'Add your key in Settings → AI')))),
+      work ? h('label', { class: 'we-tg we-work' }, wsIco('block', 16), h('div', null, h('b', null, 'Allow insights on Work projects'), h('span', null, 'Applies to every Work project. Off: nothing from them is sent to Claude.')),
+        h('input', { type: 'checkbox', role: 'switch', class: 'we-sw', checked: ST.settings.insWork ? '' : null, 'aria-label': 'Allow insights on Work projects', onchange: e => { ST.settings.insWork = e.target.checked; save(); hbRender(); paint(); } })) : null);
+  };
+  paint(); return wrap;
+}
+{ const _we = wsEdit; wsEdit = function (key, focus) { _we.apply(this, arguments); const m = $$('.pn-modal').at(-1), body = m && m.querySelector('.pn-body'); if (!body) return; m.classList.add('we-modal'); wsEditExtras(key, body, focus); }; }
+
+/* ---- Settings → AI: the Work switch lives here too ---- */
+{ const _ai = aiSettingsSection; aiSettingsSection = function () { const out = _ai.apply(this, arguments);
+  const cb = h('input', { type: 'checkbox', role: 'switch', class: 'we-sw', checked: ST.settings.insWork ? '' : null, 'aria-label': 'Allow project insights on Work projects', onchange: e => { ST.settings.insWork = e.target.checked; save(); } });
+  out.push(h('div', { class: 'dd-sep' }), h('div', { class: 'dd-h' }, 'Project insights'), h('div', { class: 'dd-sub' }, 'Summary, priority, blockers and more on each project’s Overview. Turn sections on or off in a project’s Edit window.'),
+    h('label', { class: 'dd-row we-tg' }, h('div', null, h('b', null, 'Allow insights on Work projects'), h('span', null, 'Off: nothing from projects in the Work context is sent to Claude.')), cb));
+  return out; }; }
+
 /* one-time: move the old Home "Inbox" checklist and Unsorted tray items into the Inbox board */
 function oneInbox() {
   if (ST.settings.oneInbox) return; ST.settings.oneInbox = 1;
