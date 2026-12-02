@@ -11139,13 +11139,13 @@ function trTick() {
     if (TR.cur) { if (!active && t.auto) { TR.cur.end = Math.max(TR.cur.start, Math.min(TR.cur.end, TR.last + 30000)); TR.idleEntry = TR.cur.id; } trClose(); trSaveSoon(true); }
     return;
   }
-  const id = ctx.paraKey || ctx.hub || ctx.taskId || ctx.pageId || ctx.boardId, key = ctx.k + ':' + id + ':' + todayStr();
+  const id = ctx.srcId || ctx.paraKey || ctx.hub || ctx.taskId || ctx.pageId || ctx.boardId, key = ctx.k + ':' + id + ':' + todayStr();
   if (TR.cur && TR.cur.key === key && n - TR.cur.end <= 30000) { TR.cur.end = n; TR.idleEntry = null; }
   else {
     trClose(); TR.idleEntry = null;
     const prev = t.entries.filter(x => x.src === 'auto' && !x.live).sort((a, b) => b.end - a.end)[0];
     if (prev && prev.key === key && n - prev.end <= 120000) { prev.end = n; TR.cur = prev; }
-    else { const e = { id: uid(), start: n, end: n, src: 'auto', key, taskId: ctx.taskId || null, pageId: ctx.pageId || null, boardId: ctx.boardId || null, paraKey: ctx.paraKey || null, hub: ctx.hub || null, label: ctx.label || '', note: '', clientId: null }; t.entries.push(e); TR.cur = e; }
+    else { const e = { id: uid(), start: n, end: n, src: 'auto', key, taskId: ctx.taskId || null, pageId: ctx.pageId || null, boardId: ctx.boardId || null, paraKey: ctx.paraKey || null, hub: ctx.hub || null, srcId: ctx.srcId || null, label: ctx.label || '', note: '', clientId: null }; t.entries.push(e); TR.cur = e; }
   }
   trSaveSoon();
 }
@@ -14726,7 +14726,7 @@ function wsResTab(key) {
   const r = wsRes(key), isB = !!wsBoardId(key);
   const addLink = hbBtn('+ Add link', e => { e.stopPropagation(); askText(e.currentTarget, 'Paste a link', '', v => { const u = normUrl(v || ''); if (!isUrl(u)) return v && toast('That doesn’t look like a link'); const c = wsAddCard(key, 'link', { url: u, title: hostOf(u) }); if (c) fetchPreview(c.id); hbRender(); }); }, 'hb-solid');
   const linkSrc = hbBtn('Link a Distill source', e => { e.stopPropagation(); const free = sources().filter(s => !((s.projects || []).includes(key) || (s.areas || []).includes(key))); if (!free.length) return toast('No other sources in Distill'); showMenuAt(e.currentTarget, free.slice(0, 40).map(s => ({ label: srcTitle(s), fn: () => { checkpoint(); const f = wsKind(key) === 'areas' ? 'areas' : 'projects'; s[f] = [...(s[f] || []), key]; save(); hbRender(); } }))); });
-  const rows = [...r.srcs.map(s => { const [tl, sc] = SRC_TYPES[s.type] || SRC_TYPES.article; return h('button', { class: 'wsp-nrow', onclick: () => srcOpen(s.id) }, h('span', { class: 'wsp-nic', style: { background: sc + '33', color: sc } }, wsIco('res', 16)), h('div', null, h('b', null, srcTitle(s)), h('span', null, `${tl} · ${SRC_STATUS[s.status]} · in Distill`)), h('time', null, '')); }),
+  const rows = [...r.srcs.map(s => { const [tl, sc] = SRC_TYPES[s.type] || SRC_TYPES.article; return h('button', { class: 'wsp-nrow', onclick: () => svOpen(s.id) }, h('span', { class: 'wsp-nic', style: { background: sc + '33', color: sc } }, wsIco('res', 16)), h('div', null, h('b', null, srcTitle(s)), h('span', null, `${tl} · ${SRC_STATUS[s.status]} · in Distill`)), h('time', null, '')); }),
     ...r.cards.map(c => h('button', { class: 'wsp-nrow', onclick: () => wsShowCard(c) }, c.type === 'image' && c.data.blobId ? h('span', { class: 'wsp-nic img', style: { backgroundImage: `url("${Blobs.url(c.data.thumbId || c.data.blobId) || ''}")` } }) : h('span', { class: 'wsp-nic' }, wsIco(hbType(c) === 'links' ? 'res' : 'board', 16)), h('div', null, h('b', null, hbTitle(c)), h('span', null, `${c.type[0].toUpperCase() + c.type.slice(1)} · on the board${c.data.url ? ' · ' + hostOf(c.data.url) : ''}`)), h('time', null, c.updatedAt ? wsWhen(c.updatedAt) : '')))];
   return h('div', { class: 'wsp-stack' }, wsHead('Resources', 'Links, files and sources that support this ' + (wsKind(key) === 'areas' ? 'area' : 'project'), h('div', { class: 'hb-row' }, linkSrc, isB ? hbBtn('Add file', () => pickFiles('', f => wsAddFiles(key, f))) : null, isB ? addLink : null)),
     rows.length ? wsCard('wsp-nlist', ...rows) : wsCard('', h('p', { class: 'wsp-none' }, 'No resources yet.')));
@@ -15628,6 +15628,674 @@ function crumbSync() {
 { const _rc = renderCrumbs; renderCrumbs = function () { const r = _rc.apply(this, arguments); const o = crumbOvl(); if (o) { CR_OVL = o; crumbOvlPaint(o); document.body.classList.add('crumb-ovl'); } return r; }; }
 { const _bs = wsBarsSync; wsBarsSync = function () { const r = _bs.apply(this, arguments); try { crumbSync(); } catch (_) { } return r; }; }
 setTimeout(() => { try { crumbSync(); } catch (_) { } }, 0);
+
+/* ===== Release 19 · Resources: typed sources, library, study page ===== */
+Object.assign(WS_SV, {
+  play: '<path d="M7 4v16l13-8z"/>', pause: '<path d="M7 4h3v16H7zM14 4h3v16h-3z"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+  pdf: '<path d="M6 3h9l5 5v13H6z"/><path d="M14 3v6h6"/><path d="M9 14h6M9 17h4"/>', cap: '<path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c3 2 9 2 12 0v-5"/>',
+  book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5V21h16"/>', mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>', file: '<path d="M6 3h9l5 5v13H6z"/><path d="M14 3v6h6"/>',
+  head: '<path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1v-6h3zM3 19a2 2 0 0 0 2 2h1v-6H3z"/>', clip: '<path d="M21 11l-9 9a5 5 0 0 1-7-7l9-9a3.5 3.5 0 0 1 5 5l-9 9a2 2 0 0 1-3-3l8-8"/>',
+  ext: '<path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/>', hl: '<path d="M9 11l6 6M4 20l5-1 10-10-4-4L5 15z"/>', search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>', more: '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
+  prev: '<path d="M15 18l-6-6 6-6"/>', next: '<path d="M9 18l6-6-6-6"/>', up: '<path d="M18 15l-6-6-6 6"/>', dn: '<path d="M6 9l6 6 6-6"/>'
+});
+Object.assign(SRC_TYPES, { pdf: ['PDF', '#F59E0B'], course: ['Course', '#A78BFA'], email: ['Email', '#38BDF8'] });
+SRC_TYPES.article[0] = 'Webpage'; SRC_TYPES.video[1] = '#EF4444'; SRC_TYPES.book[1] = '#14B8A6';
+Object.assign(SRC_WHO, { pdf: 'Author', course: 'Provider / instructor', email: 'From' });
+SRC_TABS.splice(0, SRC_TABS.length, ['all', 'All', null], ['video', 'Videos', ['video']], ['article', 'Webpages', ['article']], ['pdf', 'PDFs', ['pdf']], ['course', 'Courses', ['course']], ['book', 'Books & audio', ['book', 'podcast']], ['email', 'Emails', ['email']], ['other', 'Files & notes', ['file', 'note']]);
+const RS_MAIN = ['video', 'article', 'pdf', 'course', 'book', 'email'];
+const RS_PLURAL = { video: 'Videos', article: 'Webpages', pdf: 'PDFs', course: 'Courses', book: 'Books', email: 'Emails', podcast: 'Podcasts', file: 'Files', note: 'Notes' };
+const RS_ICON = { video: 'play', article: 'globe', pdf: 'pdf', course: 'cap', book: 'book', email: 'mail', podcast: 'mic', file: 'file', note: 'note' };
+const rsCol = t => (SRC_TYPES[t] || SRC_TYPES.article)[1];
+const rsBadge = (t, big) => h('span', { class: 'rs-badge' + (big ? ' big' : ''), style: { '--tc': rsCol(t) } }, wsIco(RS_ICON[t] || 'file', big ? 13 : 12), (SRC_TYPES[t] || SRC_TYPES.article)[0]);
+function rsInit(s) { if (!Array.isArray(s.anch)) s.anch = []; if (!s.prog || typeof s.prog !== 'object') s.prog = {}; if (!Array.isArray(s.projects)) s.projects = []; if (!Array.isArray(s.areas)) s.areas = []; return s; }
+function rsMigrate() {
+  if (ST.settings.r19rs) return; ST.settings.r19rs = 1;
+  for (const s of sources()) { rsInit(s); if (s.type === 'file' && (/pdf/i.test(s.mime || '') || /\.pdf$/i.test(s.fileName || ''))) s.type = 'pdf'; }
+  save();
+}
+{ const _pr = paraRelinkCut; paraRelinkCut = function () { const r = _pr.apply(this, arguments); try { rsMigrate(); } catch (e) { console.warn(e); } return r; }; }
+const rsClock = sec => { sec = Math.max(0, Math.floor(sec || 0)); const hh = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), ss = sec % 60; return (hh ? hh + ':' + String(m).padStart(2, '0') : m) + ':' + String(ss).padStart(2, '0'); };
+const rsHM = mins => { mins = Math.max(0, Math.round(mins || 0)); return Math.floor(mins / 60) + 'h ' + String(mins % 60).padStart(2, '0') + 'm'; };
+function rsParseTime(v) { v = String(v || '').trim(); if (!v) return null; if (/^\d+(\.\d+)?$/.test(v)) return +v * 60; const p = v.split(':').map(Number); if (p.some(isNaN)) { const m = /(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?/i.exec(v); return m && (m[1] || m[2]) ? ((+m[1] || 0) * 60 + (+m[2] || 0)) * 60 : null; } return p.reduce((a, x) => a * 60 + x, 0); }
+function rsCourseStats(s) { const ls = ((s.course || {}).modules || []).flatMap(m => m.lessons || []); const done = ls.filter(l => l.done); const mins = a => a.reduce((t, l) => t + (l.mins || 0), 0); return { total: ls.length, done: done.length, mins: mins(ls), doneMins: mins(done), next: ls.find(l => !l.done) || null }; }
+function rsBookPct(b) { if (!b) return 0; const fa = b.fmt === 'audio'; return fa ? (b.len ? (b.pos || 0) / b.len : 0) : (b.pages ? (b.page || 0) / b.pages : 0); }
+function rsProg(s) {
+  rsInit(s); const p = s.prog, t = s.type; let pct = 0, label = '';
+  if (t === 'video') { pct = p.dur ? (p.t || 0) / p.dur : 0; label = p.dur ? `${rsClock(p.t)} of ${rsClock(p.dur)}` : (p.t ? rsClock(p.t) + ' watched' : 'Not started'); }
+  else if (t === 'article') { pct = (p.pct || 0) / 100; label = s.reader ? `${Math.round(p.pct || 0)}% read` : 'Link only'; }
+  else if (t === 'pdf') { pct = p.pages ? (p.max || p.page || 0) / p.pages : 0; label = p.pages ? `Page ${p.page || 1} of ${p.pages}` : 'Not opened yet'; }
+  else if (t === 'course') { const c = rsCourseStats(s); pct = c.total ? c.done / c.total : 0; label = c.total ? `${c.done}/${c.total} lessons` : 'No lessons yet'; }
+  else if (t === 'book') { const b = s.book || {}; pct = rsBookPct(b); label = b.fmt === 'audio' ? (b.len ? `${fmtHM(b.pos || 0)} of ${fmtHM(b.len)}` : 'Set the length') : (b.pages ? `Page ${b.page || 0} of ${b.pages}` : 'Set the page count'); }
+  else if (t === 'email') { const n = (s.mails || []).length; pct = p.read ? 1 : 0; label = n ? `${n} message${n === 1 ? '' : 's'}` : 'No messages yet'; }
+  else { pct = s.status === 'distilled' ? 1 : s.status === 'progress' ? .5 : 0; label = SRC_STATUS[s.status]; }
+  if (s.status === 'distilled' && !pct) pct = 1;
+  pct = Math.max(0, Math.min(1, pct)); return { pct, label };
+}
+const rsPbar = (pct, col, hh) => h('div', { class: 'rs-bar', style: { height: (hh || 6) + 'px' }, role: 'progressbar', 'aria-valuenow': String(Math.round(pct * 100)), 'aria-valuemin': '0', 'aria-valuemax': '100' }, h('i', { style: { width: Math.round(pct * 100) + '%', background: col } }));
+function rsDetect(url) { const u = (url || '').toLowerCase(); if (/vimeo\.com\/(\d|video\/)/.test(u) || /player\.vimeo\.com/.test(u)) return 'video'; if (/\.pdf($|[?#])/.test(u)) return 'pdf'; if (/linkedin\.com\/learning|coursera\.org|udemy\.com\/course|skillshare\.com|masterclass\.com|domestika\.org/.test(u)) return 'course'; return srcDetect(url); }
+
+/* ---- creating resources ---- */
+function rsCreate(o, open) { checkpoint(); const s = rsInit(srcNew(o)); sources().unshift(s); save(); if (open !== false) svOpen(s.id); else hbRender(); return s; }
+function rsAddLink(raw, force) {
+  let v = (raw || '').trim(); if (!v) return null;
+  const em = /<iframe[^>]+src=["']([^"']+)["']/i.exec(v);
+  if (em) { const src = em[1].startsWith('//') ? 'https:' + em[1] : em[1]; const s = rsCreate({ type: 'video', url: src, embed: src, title: hostOf(src), site: hostOf(src) }); srcFetch(s); return s; }
+  if (!isUrl(v) && !/^\S+\.\S+$/.test(v)) { toast('That doesn’t look like a link'); return null; }
+  const url = normUrl(v), s = rsCreate({ type: force || rsDetect(url), url, title: hostOf(url), site: hostOf(url) }); srcFetch(s, () => { if (hbOpen() === 'srcv' || hbOpen() === 'resources') hbRender(); }); return s;
+}
+async function rsReadBin(f) { const u8 = new Uint8Array(await f.arrayBuffer()); let out = ''; for (let i = 0; i < u8.length; i += 0x8000) out += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return out; }
+async function rsMailsFromFiles(files) { const out = []; for (const f of files) { try { const m = emlParse(await rsReadBin(f)); for (const a of m.atts) { a.blobId = await Blobs.put(new Blob([a.bytes], { type: a.mime || 'application/octet-stream' })); a.size = a.bytes.length; delete a.bytes; } m.id = uid(); m.file = f.name; out.push(m); } catch (e) { console.warn(e); toast('Could not read ' + f.name); } } return out; }
+async function rsAddFiles(files) {
+  files = [...files]; if (!files.length) return; const made = [];
+  const emls = files.filter(f => /\.eml$/i.test(f.name) || f.type === 'message/rfc822');
+  if (emls.length) { const mails = await rsMailsFromFiles(emls); if (mails.length) { mails.sort((a, b) => (a.date || 0) - (b.date || 0)); const m0 = mails[0]; made.push(rsCreate({ type: 'email', mails, title: (m0.subject || 'Email').replace(/^((re|fw|fwd)\s*:\s*)+/i, '') || 'Email', author: m0.fromName || m0.from || '', site: 'Email' }, false)); } }
+  for (const f of files.filter(f => !emls.includes(f))) {
+    if (/\.msg$/i.test(f.name)) { toast('Outlook .msg files aren’t supported yet. Save the message as .eml.', 6000); continue; }
+    const pdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name), id = await Blobs.put(f);
+    made.push(rsCreate({ type: pdf ? 'pdf' : 'file', blobId: id, fileName: f.name, mime: f.type, size: f.size, title: f.name.replace(/\.[^.]+$/, '') }, false));
+  }
+  if (made.length === 1) svOpen(made[0].id); else { hbRender(); if (made.length) toast(made.length + ' resources added'); }
+}
+function rsNewMenu(btn) {
+  const ask = (t, ph, fn) => askText(btn, t, '', v => { v = (v || '').trim(); if (v) fn(v); });
+  showMenuAt(btn, [{ info: 'New resource' },
+    { label: 'Video · YouTube or Vimeo link, or embed code', fn: () => ask('Paste a video link or embed code', '', v => rsAddLink(v, 'video')) },
+    { label: 'Webpage · link', fn: () => ask('Paste the page link', '', v => rsAddLink(v, 'article')) },
+    { label: 'PDF · upload a file', fn: () => pickFiles('application/pdf,.pdf', f => rsAddFiles(f)) },
+    { label: 'Course', fn: () => ask('Course name', '', v => rsCreate({ type: 'course', title: v, course: { modules: [] } })) },
+    { label: 'Book or audiobook', fn: () => ask('Book title', '', v => rsCreate({ type: 'book', title: v, book: { fmt: 'print', chapters: [] } })) },
+    { label: 'Email · import .eml files', fn: () => pickFiles('.eml,message/rfc822', f => rsAddFiles(f)) },
+    '-', { label: 'Podcast, file or note (Distill window)', fn: () => srcOpen(null, { status: 'progress' }) }]);
+}
+
+/* ---- the library ---- */
+const rlUI = { type: 'all', status: 'any', proj: 'any', q: '', legacy: false };
+function rlMatch(s) {
+  const f = rlUI, q = f.q.trim().toLowerCase();
+  if (f.type !== 'all' && (f.type === 'other' ? RS_MAIN.includes(s.type) : s.type !== f.type)) return false;
+  if (f.status !== 'any' && s.status !== f.status) return false;
+  if (f.proj !== 'any' && !(s.projects || []).includes(f.proj) && !(s.areas || []).includes(f.proj)) return false;
+  if (q && ![s.title, s.author, s.site, s.takeaway, (s.tags || []).join(' '), strip(s.html || '')].join(' ').toLowerCase().includes(q)) return false;
+  return true;
+}
+function rlThumb(s) {
+  const col = rsCol(s.type), th = srcThumb(s), p = rsProg(s);
+  if (s.type === 'video') return h('div', { class: 'rl-th', style: { background: th ? `center/cover no-repeat url("${th}")` : `linear-gradient(135deg,${col},#1b1c20)` } }, p.label && s.prog.dur ? h('span', { class: 'rl-dur' }, rsClock(s.prog.dur)) : null, th ? null : h('i', { class: 'rl-ic' }, wsIco('play', 26)));
+  if (s.type === 'book') { const cv = s.coverBlob ? Blobs.url(s.coverBlob) : s.image; return h('div', { class: 'rl-th rl-book' }, cv ? h('img', { src: cv, alt: '', referrerpolicy: 'no-referrer' }) : h('i', { class: 'rl-cover', style: { '--tc': col } }, h('b', null, srcTitle(s).slice(0, 40)))); }
+  if (s.type === 'pdf') return h('div', { class: 'rl-th rl-pdf' }, h('i', null, h('b', null, 'PDF')));
+  if (s.type === 'course') return h('div', { class: 'rl-th rl-course' }, wsIco('cap', 30));
+  if (s.type === 'email') { const m = (s.mails || [])[0]; return h('div', { class: 'rl-th rl-mail' }, h('b', null, m ? (m.fromName || m.from || '') : 'Email'), h('span', null, m ? m.subject || '' : ''), h('em', null, (s.mails || []).length + ' messages')); }
+  return h('div', { class: 'rl-th', style: { background: th ? `center/cover no-repeat url("${th}")` : `linear-gradient(135deg,color-mix(in srgb,${col} 40%,#15161a),#15161a)` } }, th ? null : h('i', { class: 'rl-ic' }, wsIco(RS_ICON[s.type] || 'file', 26)));
+}
+function rlCard(s) {
+  rsInit(s); const p = rsProg(s), n = s.anch.length, tasks = s.anch.filter(a => a.kind === 'task').length;
+  const meta = [s.type === 'email' ? '' : (s.author || s.site || ''), p.label].filter(Boolean).join(' · ');
+  return h('article', { class: 'rl-card', tabindex: '0', 'data-src': s.id, onclick: () => svOpen(s.id), onkeydown: e => { if (e.key === 'Enter') svOpen(s.id); } },
+    rlThumb(s), h('div', { class: 'rl-row' }, rsBadge(s.type), s.status === 'distilled' ? h('span', { class: 'rl-dist' }, 'Distilled') : null, h('span', { class: 'hb-gap' }), h('span', { class: 'rl-meta' }, tasks ? tasks + ' task' + (tasks === 1 ? '' : 's') : n ? n + ' note' + (n === 1 ? '' : 's') : '')),
+    h('b', { class: 'rl-t' }, srcTitle(s)), h('span', { class: 'rl-sub' }, meta || ' '), rsPbar(p.pct, rsCol(s.type), 4));
+}
+function rlWeek() {
+  const from = tMid(weekStartStr(todayStr())), by = {}; let tot = 0;
+  for (const e of ttAll(from, Infinity)) { if (!e.srcId) continue; const s = srcById(e.srcId); if (!s) continue; const m = eMins(e); by[s.type] = (by[s.type] || 0) + m; tot += m; }
+  return { by, tot };
+}
+function rlRender(ov) {
+  if (rlUI.legacy) return void hbPara(ov, 'resources');
+  const all = sources().map(rsInit), list = all.filter(rlMatch), filtered = rlUI.type !== 'all' || rlUI.status !== 'any' || rlUI.proj !== 'any' || rlUI.q.trim();
+  const byLast = (a, b) => (b.lastOpen || b.updatedAt || 0) - (a.lastOpen || a.updatedAt || 0);
+  const paste = h('input', { class: 'hb-search rl-paste', type: 'url', placeholder: 'Paste a YouTube, Vimeo or web link (or embed code) and press Enter', 'aria-label': 'Add a resource from a link' });
+  paste.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter' && paste.value.trim()) { const v = paste.value; paste.value = ''; rsAddLink(v); } });
+  paste.addEventListener('paste', e => { const t = e.clipboardData.getData('text/plain'); if (/<iframe/i.test(t)) { e.preventDefault(); rsAddLink(t); } });
+  const newb = hbBtn('+ New resource', e => { e.stopPropagation(); rsNewMenu(newb); }, 'hb-solid');
+  const cnt = t => all.filter(s => t === 'other' ? !RS_MAIN.includes(s.type) : s.type === t).length;
+  const chip = (t, label, n) => h('button', { type: 'button', class: 'rl-chip' + (rlUI.type === t ? ' on' : ''), 'aria-pressed': String(rlUI.type === t), style: t === 'all' ? null : { '--tc': rsCol(t === 'other' ? 'file' : t) }, onclick: () => { rlUI.type = rlUI.type === t && t !== 'all' ? 'all' : t; hbRender(); } }, t === 'all' ? null : wsIco(RS_ICON[t === 'other' ? 'file' : t], 12), label, h('b', null, String(n)));
+  const sel = (label, opts, cur, fn) => { const s = h('select', { class: 'hb-sel', 'aria-label': label }, ...opts.map(([a, b]) => h('option', { value: a }, b))); s.value = cur; s.onchange = () => fn(s.value); return s; };
+  const projOpts = [['any', 'Any project or area'], ...nvItems('projects').map(k => [k, 'Project · ' + refInfo(k).title]), ...nvItems('areas').map(k => [k, 'Area · ' + refInfo(k).title])];
+  if (!projOpts.some(o => o[0] === rlUI.proj)) rlUI.proj = 'any';
+  const search = h('input', { class: 'hb-search', type: 'search', placeholder: 'Search resources', 'aria-label': 'Search resources', value: rlUI.q });
+  search.addEventListener('input', () => { rlUI.q = search.value; rlPaintResults(); });
+  const head = h('header', { class: 'hb-head' }, h('div', null, h('h2', null, 'Resources', h('span', { class: 'hb-count' }, String(all.length))), h('p', null, 'What you’re learning from. Open one to study it with notes pinned to the exact spot.')),
+    h('div', { class: 'hb-row' }, hbBtn('Add files', () => pickFiles('application/pdf,.pdf,.eml,message/rfc822,*/*', f => rsAddFiles(f))), newb));
+  const chips = h('div', { class: 'rl-chips' }, chip('all', 'All', all.length), ...RS_MAIN.map(t => chip(t, RS_PLURAL[t], cnt(t))), cnt('other') ? chip('other', 'Other', cnt('other')) : null);
+  const tools = h('div', { class: 'hb-tools' }, search, h('span', { class: 'hb-gap' }),
+    sel('Status', [['any', 'Any status'], ['queued', 'Queued'], ['progress', 'In progress'], ['distilled', 'Distilled']], rlUI.status, v => { rlUI.status = v; hbRender(); }),
+    sel('Project', projOpts, rlUI.proj, v => { rlUI.proj = v; hbRender(); }));
+  const results = h('div', { class: 'rl-results' });
+  const wk = rlWeek(), strip_ = wk.tot >= 1 ? h('div', { class: 'wsp-card rl-week' }, wsIco('late', 18), h('div', null, h('b', null, 'This week: ' + fmtHM(wk.tot) + ' learning'), h('span', null, Object.entries(wk.by).sort((a, b) => b[1] - a[1]).map(([t, m]) => RS_PLURAL[t] + ' ' + fmtHM(m)).join(' · '))),
+    h('div', { class: 'rl-wbar' }, ...Object.entries(wk.by).sort((a, b) => b[1] - a[1]).map(([t, m]) => h('i', { style: { flex: String(m), background: rsCol(t) }, title: RS_PLURAL[t] + ' ' + fmtHM(m) })))) : null;
+  const filed = nvItems('resources');
+  const filedSec = filed.length ? h('section', { class: 'rl-sec' }, h('div', { class: 'rl-sh' }, h('b', null, 'Boards and pages in Resources'), h('span', null, String(filed.length)), h('span', { class: 'hb-gap' }), hbBtn('Browse their notes, links and files', () => { rlUI.legacy = true; hbRender(); })),
+    h('div', { class: 'hb-results hb-grid' }, ...filed.map(k => hbCard(k, 'resources')))) : null;
+  const drop = h('div', { class: 'hb-page hb-scroll rl-page' }, head, paste, chips, tools, results, strip_, filedSec);
+  drop.addEventListener('dragover', e => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); drop.classList.add('rl-over'); } });
+  drop.addEventListener('dragleave', e => { if (e.target === drop) drop.classList.remove('rl-over'); });
+  drop.addEventListener('drop', e => { drop.classList.remove('rl-over'); if (!e.dataTransfer.files.length) return; e.preventDefault(); rsAddFiles(e.dataTransfer.files); });
+  ov.replaceChildren(drop);
+  rlPaintResults();
+  function rlPaintResults() {
+    const L = sources().filter(rlMatch), filt = rlUI.type !== 'all' || rlUI.status !== 'any' || rlUI.proj !== 'any' || rlUI.q.trim();
+    const grid = items => h('div', { class: 'rl-grid' }, ...items.map(rlCard));
+    const sec = (title, sub, items) => items.length ? h('section', { class: 'rl-sec' }, h('div', { class: 'rl-sh' }, h('b', null, title), sub ? h('span', null, sub) : null), grid(items)) : null;
+    if (!sources().length) return results.replaceChildren(hbEmpty('No resources yet', 'Paste a YouTube, Vimeo or web link above, drop a PDF or .eml file here, or start a course or book.', newb.cloneNode(true)));
+    if (!L.length) return results.replaceChildren(hbEmpty('No matches', 'Try another type, status or search.'));
+    if (filt) return results.replaceChildren(sec('Results', String(L.length), [...L].sort(byLast)));
+    const cont = L.filter(s => s.status === 'progress').sort(byLast).slice(0, 8), wk = Date.now() - 7 * 864e5;
+    const fresh = L.filter(s => !cont.includes(s) && (s.createdAt || 0) >= wk).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 8);
+    const rest = L.filter(s => !cont.includes(s) && !fresh.includes(s)).sort(byLast);
+    results.replaceChildren(...[sec('Continue learning', 'Picks up where you stopped', cont), sec('New this week', null, fresh), sec(cont.length || fresh.length ? 'Everything else' : 'All resources', String(rest.length), rest)].filter(Boolean));
+  }
+}
+{ const _hr = hbRender; hbRender = function () {
+  const k = hbOpen();
+  if (k === 'resources' || k === 'srcv') { const ov = $('.dashview.hubview'); if (!ov) return; const sc = ov.querySelector('.hb-scroll'), y = sc ? sc.scrollTop : 0;
+    if (k === 'resources') rlRender(ov); else svRender(ov);
+    const n = ov.querySelector('.hb-scroll'); if (n && k === 'resources') n.scrollTop = y; try { wsBarsSoon(); } catch (_) { } return; }
+  if (k !== 'resources') rlUI.legacy = false;
+  return _hr.apply(this, arguments);
+}; }
+{ const _oh = openHub; openHub = function (kind) { if (kind === 'resources') rlUI.legacy = false; return _oh.apply(this, arguments); }; }
+{ const _sc = srcCard; srcCard = function (s) { const el = _sc.apply(this, arguments); el.addEventListener('click', e => { e.stopImmediatePropagation(); svOpen(s.id); }, true); el.addEventListener('keydown', e => { if (e.key === 'Enter') { e.stopImmediatePropagation(); svOpen(s.id); } }, true); return el; }; }
+
+/* ---- study page: shell ---- */
+HB_KINDS.push('srcv'); NV_NAME.srcv = 'Resource';
+const svUI = { id: null, tab: 'notes', kind: 'note', quote: null, qa: null };
+const SV = { id: null, ctl: null, tick: 0, dirty: 0 };
+function svOpen(id) {
+  const s = srcById(id); if (!s) return; rsInit(s);
+  s.lastOpen = now(); if (s.status === 'queued') { s.status = 'progress'; if (!s.consumed) s.consumed = todayStr(); }
+  save(); if (svUI.id !== id) { svUI.tab = 'notes'; svUI.kind = 'note'; svUI.quote = null; svUI.qa = null; }
+  svUI.id = id; closeTransient(); if (hbOpen() === 'srcv') { SV.id = null; hbRender(); } else openHub('srcv');
+  try { pushRecent && pushRecent('src:' + id); } catch (_) { }
+}
+const svCur = () => svUI.id && srcById(svUI.id);
+function svSaveSoon() { SV.dirty = Date.now(); clearTimeout(SV.st); SV.st = setTimeout(() => { const s = svCur(); if (s) s.updatedAt = now(); save(); }, 4000); }
+{ const _co = curOverlay; curOverlay = function () { if (hbOpen() === 'srcv' && svUI.id && !$('.pv-wrap')) return 'd:src:' + svUI.id; return _co.apply(this, arguments); }; }
+{ const _tl = tabLabel; tabLabel = function (t) { if (t.o && t.o.startsWith('d:src:')) { const s = srcById(t.o.slice(6)); return s ? [srcTitle(s), null, `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${WS_SV[RS_ICON[s.type] || 'file']}</svg>`] : ['Resource', null, nvIcon('resources')]; } return _tl.apply(this, arguments); }; }
+{ const _ta = tabApply; tabApply = function (t) { const o = t.o; _ta.apply(this, arguments); if (o && o.startsWith('d:src:') && srcById(o.slice(6))) svOpen(o.slice(6)); }; }
+{ const _wb = wsBarsOff; wsBarsOff = function () { if (!document.body.classList.contains('nobar') && $('.dashview') && hbOpen() === 'srcv' && !$('.pv-wrap,.tasksview,.dbfull')) return true; return _wb.apply(this, arguments); }; }
+{ const _sr = sbReorder; sbReorder = function () { const r = _sr.apply(this, arguments); if (hbOpen() === 'srcv') $$('#sbDyn .nv-row[data-nv="resources"]').forEach(b => b.classList.add('on')); return r; }; }
+
+function svRender(ov) {
+  const s = svCur(); if (!s) { svUI.id = null; return void openHub('resources'); } rsInit(s);
+  const wrap = ov.querySelector('.sv-wrap');
+  if (wrap && SV.id === s.id && wrap.dataset.id === s.id) { svPaint(s); return; }
+  try { SV.ctl && SV.ctl.destroy && SV.ctl.destroy(); } catch (_) { }
+  SV.id = s.id; SV.ctl = null;
+  const stage = h('div', { class: 'sv-stage' }), nb = h('aside', { class: 'sv-nb', 'aria-label': 'Notebook' });
+  const w = h('div', { class: 'sv-wrap hb-scroll', 'data-id': s.id, style: { '--tc': rsCol(s.type) } }, h('div', { class: 'sv-head' }), h('div', { class: 'sv-body' }, stage, nb));
+  ov.replaceChildren(w);
+  svBuildNotebook(s, nb);
+  SV.ctl = (SV_STAGES[s.type] || svGeneric)(s, stage) || {};
+  svPaint(s);
+  clearInterval(SV.tick); const ctl = SV.ctl; const tid = SV.tick = setInterval(() => { if (!w.isConnected) { clearInterval(tid); try { ctl && ctl.destroy && ctl.destroy(); } catch (_) { } if (SV.ctl === ctl) { SV.id = null; SV.ctl = null; } return; } svAnchorLabel(); svProgSync(); }, 1000);
+}
+function svProgSync() { const s = svCur(), pl = $('.sv-prog'); if (!s || !pl) return; const p = rsProg(s), pc = Math.round(p.pct * 100) + '%', a = pl.querySelector('.sv-pl span'), b = pl.querySelector('.sv-pl b'), i = pl.querySelector('.rs-bar i'); if (a.textContent !== p.label) a.textContent = p.label; if (b.textContent !== pc) { b.textContent = pc; i.style.width = pc; } }
+function svPaint(s) { const w = $('.sv-wrap'); if (!w) return; w.querySelector('.sv-head').replaceWith(svHeader(s)); svPaintList(s); svAnchorLabel(); try { SV.ctl && SV.ctl.paint && SV.ctl.paint(); } catch (e) { console.warn(e); } }
+function svLinkMenu(btn, s) {
+  const opts = [...nvItems('projects').map(k => ['projects', k]), ...nvItems('areas').map(k => ['areas', k])].filter(([f, k]) => !s[f].includes(k));
+  if (!opts.length) return toast('Every project and area is already linked');
+  showMenuAt(btn, [{ info: 'Link to' }, ...opts.map(([f, k]) => ({ label: (f === 'projects' ? 'Project · ' : 'Area · ') + refInfo(k).title, fn: () => { checkpoint(); s[f].push(k); s.updatedAt = now(); save(); hbRender(); } }))]);
+}
+function svHeader(s) {
+  const p = rsProg(s), col = rsCol(s.type);
+  const more = h('button', { class: 'sv-ib', 'aria-label': 'More options', title: 'More', onclick: e => { e.stopPropagation(); showMenuAt(more, [
+    { label: 'Edit details (type, author, tags, rating)', fn: () => srcOpen(s.id) },
+    s.url ? { label: 'Open original ↗', fn: () => window.open(s.url, '_blank', 'noopener') } : null,
+    s.blobId ? { label: 'Download file', fn: () => { const a = h('a', { href: Blobs.url(s.blobId), download: s.fileName || 'file' }); document.body.append(a); a.click(); a.remove(); } } : null,
+    '-', { label: 'Delete resource', danger: true, fn: () => { checkpoint(); const i = sources().indexOf(s); if (i >= 0) sources().splice(i, 1); save(); svUI.id = null; openHub('resources'); toast('Resource deleted. Undo with ' + (/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl ') + 'Z.'); } }].filter(Boolean)); } }, wsIco('more', 16));
+  const stat = h('button', { class: 'rs-stat ' + s.status, title: 'Change status', onclick: e => { e.stopPropagation(); showMenuAt(stat, Object.entries(SRC_STATUS).map(([k, l]) => ({ label: l, check: s.status === k, fn: () => { checkpoint(); s.status = k; if (k === 'distilled') { s.distilledAt = now(); if (!s.consumed) s.consumed = todayStr(); } s.updatedAt = now(); save(); hbRender(); } }))); } }, h('i'), SRC_STATUS[s.status]);
+  const title = h('h1', { class: 'sv-title', title: 'Double-click to rename' }, srcTitle(s));
+  title.addEventListener('dblclick', () => askText(title, 'Title', s.title || '', v => { v = (v || '').trim(); if (!v) return; checkpoint(); s.title = v; s.updatedAt = now(); save(); hbRender(); }));
+  const linkb = h('button', { class: 'sv-lk add', onclick: e => { e.stopPropagation(); svLinkMenu(linkb, s); } }, wsIco('plus', 12), 'Link');
+  const chips = [...s.projects.filter(refExists).map(k => ['projects', k]), ...s.areas.filter(refExists).map(k => ['areas', k])].map(([f, k]) => h('span', { class: 'sv-lk' },
+    h('button', { class: 'sv-lkb', onclick: () => wsOpen(k) }, h('i', { style: { background: hbColor(k, refInfo(k)) } }), (f === 'projects' ? 'Project · ' : 'Area · ') + refInfo(k).title),
+    h('button', { class: 'sv-lkx', 'aria-label': 'Unlink ' + refInfo(k).title, onclick: () => { checkpoint(); s[f] = s[f].filter(x => x !== k); save(); hbRender(); } }, '×')));
+  const meta = [s.type === 'email' ? (s.mails || []).length ? [...new Set(s.mails.map(m => m.fromName || m.from))].slice(0, 3).join(', ') : '' : s.author, s.site && s.site !== s.author && s.type !== 'email' ? s.site : '', s.type === 'pdf' && s.prog.pages ? s.prog.pages + ' pages' : '', s.type === 'video' && s.prog.dur ? rsClock(s.prog.dur) : '', 'added ' + new Date(s.createdAt || now()).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })].filter(Boolean).join(' · ');
+  return h('header', { class: 'sv-head' },
+    h('div', { class: 'sv-crumb' }, h('button', { class: 'sv-cb', onclick: () => openHub('resources') }, wsIco('prev', 14), 'Resources'), h('span', null, '›'), h('button', { class: 'sv-cb', onclick: () => { rlUI.type = RS_MAIN.includes(s.type) ? s.type : 'other'; openHub('resources'); } }, RS_PLURAL[s.type] || 'Resources'), h('span', { class: 'hb-gap' }), more),
+    h('div', { class: 'sv-top' }, h('div', { class: 'sv-tl' }, h('div', { class: 'sv-badges' }, rsBadge(s.type, true), stat, s.rating ? srcStars(s.rating) : null), title, h('div', { class: 'sv-meta' }, meta)),
+      h('div', { class: 'sv-prog' }, h('div', { class: 'sv-pl' }, h('span', null, p.label), h('b', null, Math.round(p.pct * 100) + '%')), rsPbar(p.pct, col, 6), h('div', { class: 'sv-pa' }, hbBtn('Distill', () => srcOpen(s.id))))),
+    h('div', { class: 'sv-links' }, ...chips, linkb));
+}
+
+/* ---- notebook ---- */
+const SV_KINDS = [['note', 'Note', 'note'], ['hl', 'Highlight', 'hl'], ['task', 'Task', 'task']];
+function svAnchorNow() { try { return SV.ctl && SV.ctl.anchor ? SV.ctl.anchor() : null; } catch (_) { return null; } }
+function svAnchorLabel() { const el = $('.sv-at'); if (!el) return; const a = svUI.qa || svAnchorNow(); const t = a ? 'at ' + a.label : ''; if (el.textContent !== t) el.textContent = t; }
+function svBuildNotebook(s, nb) {
+  const ta = h('textarea', { class: 'sv-in', rows: '2', placeholder: 'Add a note…', 'aria-label': 'New note' });
+  const kinds = h('div', { class: 'sv-kinds', role: 'radiogroup', 'aria-label': 'Note type' });
+  const paintKinds = () => kinds.replaceChildren(...SV_KINDS.map(([k, l, ic]) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(svUI.kind === k), class: svUI.kind === k ? 'on' : '', onclick: () => { svUI.kind = k; paintKinds(); ta.focus(); } }, wsIco(ic, 12), l)));
+  paintKinds();
+  const quote = h('div', { class: 'sv-quote', hidden: '' });
+  SV.setQuote = (q, a) => { svUI.quote = q || null; svUI.qa = q ? a : null; if (q) { svUI.kind = 'hl'; paintKinds(); quote.hidden = false; quote.replaceChildren(h('span', null, '“' + q.slice(0, 220) + (q.length > 220 ? '…' : '') + '”'), h('button', { class: 'sv-lkx', 'aria-label': 'Clear quote', onclick: () => SV.setQuote(null) }, '×')); } else quote.hidden = true; svAnchorLabel(); };
+  const add = () => svAddNote(s, ta.value);
+  ta.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); add(); } if (e.key === 'Escape') ta.blur(); });
+  const tabs = h('div', { class: 'sv-tabs', role: 'tablist' });
+  nb.append(tabs, h('div', { class: 'sv-comp' }, h('div', { class: 'sv-box' }, quote, ta, h('div', { class: 'sv-cr' }, kinds, h('span', { class: 'sv-at' }), h('span', { class: 'hb-gap' }), hbBtn('Add', add, 'hb-solid')))), h('div', { class: 'sv-list' }), h('div', { class: 'sv-refs' }));
+  SV.clearInput = () => { ta.value = ''; SV.setQuote(null); svUI.kind = 'note'; paintKinds(); };
+}
+function svAddNote(s, text) {
+  text = (text || '').trim(); const q = svUI.quote;
+  if (!text && !q) return toast('Write a note first');
+  const a = svUI.qa || svAnchorNow(), kind = q && svUI.kind === 'note' ? 'hl' : svUI.kind;
+  checkpoint(); const n = { id: uid(), a: a || null, text, quote: q || '', kind, at: now() };
+  if (kind === 'task') { const it = svMakeTask(s, n); if (it) n.taskId = it.id; }
+  s.anch.push(n); s.updatedAt = now(); if (s.status === 'queued') s.status = 'progress'; save();
+  SV.clearInput && SV.clearInput(); svPaintList(s); if (kind === 'task') toast('Task added' + (s.projects.find(refExists) ? ' to ' + refInfo(s.projects.find(refExists)).title : ' to your Inbox'));
+  try { SV.ctl && SV.ctl.paint && SV.ctl.paint(); } catch (_) { }
+}
+function svTaskText(s, n) { return (n.text || n.quote || 'Follow up').slice(0, 200); }
+function svMakeTask(s, n) {
+  const text = svTaskText(s, n), proj = s.projects.find(refExists) || s.areas.find(refExists);
+  let it = null;
+  if (proj && proj[0] === 'b') it = wsAddTask(proj, text);
+  if (!it) { let b = nvInbox(); if (!b) b = createBoardIn(ST.rootId, 'Inbox'); let list = inboxList(); if (!list) { list = createList(b.id); list.data.title = 'Tasks'; } it = newTask(text); list.data.items.push(it); list.updatedAt = now(); }
+  it.notes = ((it.notes || '') + `From resource: ${srcTitle(s)}${n.a ? ' (' + n.a.label + ')' : ''}`).trim(); save(); scheduleSidebar(); return it;
+}
+function svToBoard(s, n) {
+  const proj = s.projects.find(k => refExists(k) && wsBoardId(k)) || s.areas.find(k => refExists(k) && wsBoardId(k));
+  const html = `<p>${esc(n.quote ? '“' + n.quote + '” ' : '')}${esc(n.text || '')}</p><p><em>${esc(srcTitle(s))}${n.a ? ' · ' + esc(n.a.label) : ''}</em></p>`;
+  let c = null;
+  if (proj) { const bid = wsBoardId(proj); c = wsAddCard('b:' + bid, 'note', { html }); if (c) toast('Added to ' + refInfo(proj).title + '’s board'); }
+  if (!c) { c = hbAdd('note', { html }); toast('Added to the Inbox board'); }
+  if (c) { n.cardId = c.id; save(); }
+}
+function svNoteRow(s, n) {
+  const f = n.taskId && findTask(n.taskId), done = f && f.item.done;
+  const menu = h('button', { class: 'sv-ib sm', 'aria-label': 'Note options', onclick: e => { e.stopPropagation(); showMenuAt(menu, [
+    { label: 'Edit', fn: () => askText(menu, 'Edit note', n.text || '', v => { checkpoint(); n.text = (v || '').trim(); if (!n.text && !n.quote) s.anch.splice(s.anch.indexOf(n), 1); save(); svPaintList(s); }) },
+    n.kind !== 'task' ? { label: 'Make a task', fn: () => { checkpoint(); const it = svMakeTask(s, n); if (it) { n.taskId = it.id; n.kind = 'task'; } save(); svPaintList(s); toast('Task added'); } } : f ? { label: 'Open task', fn: () => openTask(n.taskId) } : null,
+    { label: n.cardId && ST.cards[n.cardId] ? 'Send to a board again' : 'Send to a board', fn: () => { checkpoint(); svToBoard(s, n); svPaintList(s); } },
+    '-', { label: 'Delete', danger: true, fn: () => { checkpoint(); s.anch.splice(s.anch.indexOf(n), 1); save(); svPaintList(s); try { SV.ctl && SV.ctl.paint && SV.ctl.paint(); } catch (_) { } } }].filter(Boolean)); } }, wsIco('more', 14));
+  const ck = n.kind === 'task' ? h('button', { class: 'sv-ck' + (done ? ' on' : ''), role: 'checkbox', 'aria-checked': String(!!done), 'aria-label': 'Done', disabled: f ? null : '', onclick: () => { if (!f) return; checkpoint(); f.item.done = !f.item.done; if (f.item.done) f.item.doneAt = now(); f.card.updatedAt = now(); save(); svPaintList(s); scheduleSidebar(); } }, done ? wsIco('check', 11) : null) : h('span', { class: 'sv-k ' + n.kind }, wsIco(n.kind === 'hl' ? 'hl' : 'note', 13));
+  return h('div', { class: 'sv-n ' + n.kind + (done ? ' done' : '') },
+    n.a ? h('button', { class: 'sv-anc', title: 'Jump here', onclick: () => svSeek(n.a) }, n.a.label) : h('span', { class: 'sv-anc none' }, '—'),
+    h('div', { class: 'sv-nt' }, n.quote ? h('blockquote', null, n.quote) : null, n.text ? h('div', { class: 'sv-nx' }, ck, h('span', null, n.text)) : n.kind === 'task' ? h('div', { class: 'sv-nx' }, ck, h('span', null, n.quote ? 'Follow up' : '')) : null,
+      n.cardId && ST.cards[n.cardId] ? h('span', { class: 'sv-tag' }, 'On a board') : null), menu);
+}
+function svSeek(a) { try { if (SV.ctl && SV.ctl.seek) SV.ctl.seek(a); } catch (e) { console.warn(e); } }
+const svOrd = a => !a ? Infinity : typeof a.o === 'number' ? a.o : typeof a.v === 'number' ? a.v : Infinity;
+function svPaintList(s) {
+  const nb = $('.sv-nb'); if (!nb) return;
+  const all = s.anch, hl = all.filter(n => n.kind === 'hl'), ts = all.filter(n => n.kind === 'task');
+  const links = [...s.projects.filter(refExists), ...s.areas.filter(refExists)];
+  const tabs = [['notes', 'Notes', all.length], ['hl', 'Highlights', hl.length], ['links', 'Links', links.length + (s.url ? 1 : 0) + (s.blobId ? 1 : 0)], ['tasks', 'Tasks', ts.length]];
+  nb.querySelector('.sv-tabs').replaceChildren(...tabs.map(([k, l, n]) => h('button', { role: 'tab', 'aria-selected': String(svUI.tab === k), class: svUI.tab === k ? 'on' : '', onclick: () => { svUI.tab = k; svPaintList(s); } }, l, h('span', null, String(n)))));
+  const sorted = L => [...L].sort((x, y) => svOrd(x.a) - svOrd(y.a) || x.at - y.at);
+  const box = nb.querySelector('.sv-list'); let kids = [];
+  if (svUI.tab === 'links') {
+    kids = [s.url ? h('a', { class: 'sv-ref', href: s.url, target: '_blank', rel: 'noopener' }, wsIco('ext', 14), h('span', null, hostOf(s.url))) : null,
+      s.blobId ? h('a', { class: 'sv-ref', href: Blobs.url(s.blobId), download: s.fileName || 'file' }, wsIco('clip', 14), h('span', null, s.fileName || 'File')) : null,
+      ...links.map(k => h('button', { class: 'sv-ref', onclick: () => wsOpen(k) }, wsIco(nvItems('areas').includes(k) ? 'hab' : 'proj', 14), h('span', null, refInfo(k).title))),
+      !links.length ? h('p', { class: 'sv-empty' }, 'Link this resource to a project or area with + Link above.') : null];
+  } else {
+    const L = svUI.tab === 'hl' ? hl : svUI.tab === 'tasks' ? ts : all;
+    kids = sorted(L).map(n => svNoteRow(s, n));
+    if (svUI.tab === 'notes' && strip(s.html || '').trim()) kids.unshift(h('details', { class: 'sv-old' }, h('summary', null, 'Earlier notes (from Distill)'), h('div', { class: 'rt', html: s.html })));
+    if (!kids.length) kids = [h('p', { class: 'sv-empty' }, svUI.tab === 'hl' ? 'Select text in the resource and press Highlight.' : svUI.tab === 'tasks' ? 'Pick Task above to turn a note into a task.' : 'Notes are pinned to where you are in the resource. Click a pin to jump back.')];
+  }
+  box.replaceChildren(...kids.filter(Boolean));
+  const refs = [...links.map(k => [nvItems('areas').includes(k) ? 'hab' : 'proj', refInfo(k).title, () => wsOpen(k)]),
+    ...ts.filter(n => n.taskId && findTask(n.taskId)).slice(0, 3).map(n => ['task', 'Task · ' + findTask(n.taskId).item.text, () => openTask(n.taskId)]),
+    ...all.filter(n => n.cardId && ST.cards[n.cardId]).slice(0, 3).map(n => ['board', 'Board · ' + boardName(ST.cards[n.cardId].boardId), () => { closeDashes(); openBoard(ST.cards[n.cardId].boardId); requestAnimationFrame(() => centerOn(n.cardId)); }])];
+  nb.querySelector('.sv-refs').replaceChildren(h('div', { class: 'sv-rh' }, 'Referenced in'), ...(refs.length ? refs.map(([ic, t, fn]) => h('button', { class: 'sv-ref', onclick: fn }, wsIco(ic, 14), h('span', null, t))) : [h('span', { class: 'sv-empty' }, 'Nothing yet')]));
+}
+/* selection → highlight button, shared by the reader, PDF and email stages */
+function svSelBind(root, anchorFor) {
+  let tip = null; const kill = () => { tip && tip.remove(); tip = null; };
+  root.addEventListener('mouseup', () => setTimeout(() => {
+    kill(); const g = getSelection(); if (!g.rangeCount || g.isCollapsed) return; const r = g.getRangeAt(0); if (!root.contains(r.commonAncestorContainer)) return;
+    const q = g.toString().replace(/\s+/g, ' ').trim(); if (q.length < 2) return; const a = anchorFor(r);
+    const rc = r.getBoundingClientRect();
+    tip = h('div', { class: 'sv-tip', style: { left: Math.max(8, rc.left + rc.width / 2 - 90) + 'px', top: Math.max(8, rc.top - 44) + 'px' } },
+      h('button', { onmousedown: e => e.preventDefault(), onclick: () => { svUI.kind = 'hl'; SV.setQuote(q, a); svAddNote(svCur(), ''); g.removeAllRanges(); kill(); } }, wsIco('hl', 13), 'Highlight'),
+      h('button', { onmousedown: e => e.preventDefault(), onclick: () => { SV.setQuote(q, a); g.removeAllRanges(); kill(); $('.sv-in')?.focus(); } }, wsIco('note', 13), 'Add note'));
+    document.body.append(tip);
+  }, 0));
+  root.addEventListener('mousedown', e => { if (!e.target.closest('.sv-tip')) kill(); });
+  root.addEventListener('scroll', kill, true);
+  return kill;
+}
+function svTextDialog(title, sub, initial, cb, ok) {
+  const ta = h('textarea', { class: 'tm-input sv-dta', rows: '12' }); ta.value = initial || '';
+  const bg = h('div', { class: 'modal-bg' }), close = () => { bg.remove(); document.removeEventListener('keydown', onKey, true); };
+  const onKey = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
+  const m = h('div', { class: 'modal pn-modal sv-dlg', role: 'dialog', 'aria-label': title }, h('div', { class: 'pn-head' }, h('b', null, title)), h('div', { class: 'pn-body' }, sub ? h('p', { class: 'hb-muted' }, sub) : null, ta),
+    h('div', { class: 'pn-foot' }, hbBtn('Cancel', close), hbBtn(ok || 'Save', () => { close(); cb(ta.value); }, 'hb-solid')));
+  bg.append(m); document.body.append(bg); document.addEventListener('keydown', onKey, true); bg.addEventListener('mousedown', e => { if (e.target === bg) close(); }); setTimeout(() => ta.focus(), 30);
+}
+
+/* ---- time tracking + roll-up ---- */
+{ const _tp = trParaCtx; trParaCtx = function () { if (!$('.tasksview,.dbfull,.docedit') && $('.dashview') && hbOpen() === 'srcv' && svUI.id && srcById(svUI.id)) { const s = srcById(svUI.id); return { k: 'src', srcId: s.id, label: 'Resource · ' + srcTitle(s) }; } return _tp.apply(this, arguments); }; }
+{ const _pc = paraChain; paraChain = function (e) { const out = _pc.apply(this, arguments); if (e.srcId) { const s = srcById(e.srcId), M = paraMaps(); if (s) for (const k of [...(s.projects || []), ...(s.areas || [])]) if (M.kind.has(k) && !out.includes(k)) { out.push(k); if (M.kind.get(k) === 'projects') { const a = pjArea(k); if (a && !out.includes(a)) out.push(a); } } } return out; }; }
+{ const _po = paraOwner; paraOwner = function (e) { const r = _po.apply(this, arguments); if (r || !e.srcId) return r; const s = srcById(e.srcId); return s ? { key: 'src:' + s.id, label: 'Resource · ' + srcTitle(s), color: rsCol(s.type) } : null; }; }
+
+/* ---- study page: stages ---- */
+const SV_STAGES = {};
+function svLoadScript(src, test) { return new Promise((res, rej) => { if (test()) return res(); const ex = $$('script').find(x => x.src === src); const sc = ex || h('script', { src }); const to = setTimeout(() => rej(new Error('timeout')), 9000); sc.addEventListener('load', () => { const w = () => test() ? (clearTimeout(to), res()) : setTimeout(w, 100); w(); }); sc.addEventListener('error', () => { clearTimeout(to); rej(new Error('blocked')); }); if (!ex) document.head.append(sc); }); }
+let YTP = null;
+function svYT() {
+  if (window.YT && window.YT.Player) return Promise.resolve(window.YT);
+  if (YTP) return YTP;
+  YTP = new Promise((res, rej) => { const prev = window.onYouTubeIframeAPIReady; window.onYouTubeIframeAPIReady = () => { try { prev && prev(); } catch (_) { } res(window.YT); };
+    svLoadScript('https://www.youtube.com/iframe_api', () => window.YT && window.YT.Player).then(() => res(window.YT), e => { YTP = null; rej(e); }); });
+  return YTP;
+}
+const vimeoId = u => { const m = /vimeo\.com\/(?:video\/|channels\/[\w-]+\/|groups\/[\w-]+\/videos\/)?(\d+)/.exec(u || ''); return m ? m[1] : null; };
+function svChapterParse(text) { const out = []; for (const line of String(text || '').split(/\n/)) { const m = /^\s*(?:[-•*]\s*)?\(?((?:\d+:)?\d{1,2}:\d{2})\)?\s*[-–—:]?\s*(.+)$/.exec(line); if (m) { const t = rsParseTime(m[1]); if (t != null) out.push({ t, title: m[2].trim() }); } } return out.sort((a, b) => a.t - b.t); }
+
+/* Video: YouTube / Vimeo / embed */
+SV_STAGES.video = function (s, el) {
+  const yt = ytId(s.url || s.embed || ''), vm = !yt && vimeoId(s.url || s.embed || ''), embed = !yt && !vm && s.embed;
+  if (!yt && !vm && !embed) {
+    const inp = h('input', { class: 'tm-input', placeholder: 'Paste a YouTube or Vimeo link, or embed code', 'aria-label': 'Video link' });
+    inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key !== 'Enter' || !inp.value.trim()) return; const v = inp.value.trim(), em = /<iframe[^>]+src=["']([^"']+)["']/i.exec(v); checkpoint(); if (em) { s.embed = em[1].startsWith('//') ? 'https:' + em[1] : em[1]; s.url = s.url || s.embed; } else s.url = normUrl(v); save(); SV.id = null; hbRender(); });
+    el.append(h('div', { class: 'wsp-card sv-setup' }, h('b', null, 'Which video?'), h('p', { class: 'hb-muted' }, 'Paste a link or the embed code from the video’s Share menu.'), inp, s.url ? h('a', { class: 'hb-btn', href: s.url, target: '_blank', rel: 'noopener' }, 'Open link ↗') : null));
+    return { anchor: () => null };
+  }
+  if (!Array.isArray(s.chapters)) { s.chapters = svChapterParse(s.desc); }
+  const box = h('div', { class: 'sv-player' }), host = h('div', { class: 'sv-ph' }); box.append(host);
+  const note = h('div', { class: 'sv-pnote', hidden: '' });
+  const chaps = h('div', { class: 'wsp-card sv-chaps' });
+  el.append(box, note, chaps);
+  let player = null, cur = s.prog.t || 0, dur = s.prog.dur || 0, live = false, poll = 0, vpl = null;
+  const track = (t, d) => { if (typeof t === 'number' && !isNaN(t)) { cur = t; if (Math.abs((s.prog.t || 0) - t) >= 1) { s.prog.t = t; svSaveSoon(); } } if (d > 0 && d !== s.prog.dur) { dur = d; s.prog.dur = d; svSaveSoon(); } };
+  const fallback = src => { host.replaceWith(h('iframe', { class: 'sv-if', src, allow: 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen', allowfullscreen: '', title: srcTitle(s) }));
+    note.hidden = false; note.replaceChildren(wsIco('late', 13), 'The player’s position isn’t available here, so notes use the time you type: ', (() => { const i = h('input', { class: 'tm-input sv-tin', value: rsClock(cur), 'aria-label': 'Current time' }); i.addEventListener('change', () => { const v = rsParseTime(i.value); if (v != null) track(v, 0); }); i.addEventListener('keydown', e => e.stopPropagation()); return i; })()); };
+  if (yt) {
+    svYT().then(YT => { if (!box.isConnected) return; player = new YT.Player(host, { videoId: yt, host: ST.settings.ytPriv ? 'https://www.youtube-nocookie.com' : undefined, playerVars: { start: Math.floor(cur), rel: 0, modestbranding: 1, playsinline: 1 },
+      events: { onReady: () => { live = true; poll = setInterval(() => { if (!box.isConnected) return clearInterval(poll); try { track(player.getCurrentTime(), player.getDuration()); } catch (_) { } }, 1000); } } }); })
+      .catch(() => fallback(ytEmbed(yt, Math.floor(cur))));
+  } else if (vm) {
+    const ifr = h('iframe', { class: 'sv-if', src: `https://player.vimeo.com/video/${vm}?dnt=1#t=${Math.floor(cur)}s`, allow: 'autoplay; fullscreen; picture-in-picture', allowfullscreen: '', title: srcTitle(s) }); host.replaceWith(ifr);
+    svLoadScript('https://player.vimeo.com/api/player.js', () => window.Vimeo && window.Vimeo.Player).then(() => { if (!box.isConnected) return; vpl = new Vimeo.Player(ifr); live = true; vpl.getDuration().then(d => track(cur, d)).catch(() => { }); vpl.on('timeupdate', d => track(d.seconds, d.duration)); if (cur) vpl.setCurrentTime(cur).catch(() => { }); })
+      .catch(() => { note.hidden = false; note.replaceChildren('The Vimeo player API is blocked, so notes use the last saved time.'); });
+  } else fallback(embed);
+  const seekTo = t => { track(t, 0); if (player && live) { player.seekTo(t, true); try { player.playVideo(); } catch (_) { } } else if (vpl) vpl.setCurrentTime(t).catch(() => { }); else { const i = $('.sv-tin'); if (i) i.value = rsClock(t); } };
+  const paintCh = () => {
+    const ch = s.chapters || [], at = cur;
+    const add = hbBtn('+ Chapter here', () => askText(add, 'Chapter title at ' + rsClock(cur), '', v => { v = (v || '').trim(); if (!v) return; checkpoint(); s.chapters.push({ t: Math.floor(cur), title: v }); s.chapters.sort((a, b) => a.t - b.t); save(); paintCh(); }));
+    const paste = hbBtn('Paste chapters', () => svTextDialog('Paste chapters', 'One per line, like “04:12 Scene-referred vs display-referred”. YouTube descriptions usually have them.', (s.chapters || []).map(c => rsClock(c.t) + ' ' + c.title).join('\n'), v => { checkpoint(); s.chapters = svChapterParse(v); save(); paintCh(); }));
+    const curIdx = ch.reduce((k, c, i) => c.t <= at ? i : k, -1);
+    chaps.replaceChildren(h('div', { class: 'sv-ch-h' }, h('b', null, 'Chapters'), h('span', { class: 'hb-gap' }), add, paste),
+      ch.length ? h('div', { class: 'sv-ch-g' }, ...ch.map((c, i) => h('button', { class: 'sv-ch' + (i === curIdx ? ' on' : '') + (i < curIdx ? ' done' : ''), onclick: () => seekTo(c.t) }, h('span', null, rsClock(c.t)), h('b', null, c.title)))) : h('p', { class: 'sv-empty' }, 'No chapters yet. Paste them from the video description, or add one at the current time.'));
+  };
+  paintCh(); let lastIdx = -2; const chTick = setInterval(() => { if (!chaps.isConnected) return clearInterval(chTick); const ch = s.chapters || []; const idx = ch.reduce((k, c, i) => c.t <= cur ? i : k, -1); if (idx !== lastIdx) { lastIdx = idx; paintCh(); } }, 2000);
+  return {
+    anchor: () => ({ t: 'time', v: Math.floor(cur), o: Math.floor(cur), label: rsClock(cur) }),
+    seek: a => { if (a && a.t === 'time') seekTo(a.v); },
+    destroy: () => { clearInterval(poll); clearInterval(chTick); try { player && player.destroy && player.destroy(); } catch (_) { } try { vpl && vpl.destroy && vpl.destroy(); } catch (_) { } }
+  };
+};
+
+/* Webpage: reader view from pasted text */
+function svParas(text) { const t = String(text || '').replace(/\r/g, '').trim(); let ps = t.split(/\n\s*\n/); if (ps.length < 3) ps = t.split(/\n/); return ps.map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean); }
+SV_STAGES.article = function (s, el) {
+  const bar = h('div', { class: 'sv-bar' }), body = h('div', { class: 'sv-reader' });
+  el.append(bar, body); el.classList.add('sv-st-read');
+  const open = s.url ? h('a', { class: 'hb-btn', href: s.url, target: '_blank', rel: 'noopener' }, 'Open original ↗') : null;
+  const edit = () => svTextDialog('Article text', 'Paste the article text. Select all on the page (⌘A / Ctrl+A), copy, then paste here. Blank lines start new paragraphs.', s.reader || '', v => { checkpoint(); s.reader = v.trim(); if (!s.reader) s.prog.pct = 0; save(); paint(); SV.ctl && svPaint(s); });
+  let maxPct = s.prog.pct || 0, kill = null;
+  function paint() {
+    const ps = svParas(s.reader);
+    const words = ps.join(' ').split(/\s+/).length;
+    bar.replaceChildren(h('span', { class: 'rs-pill on' }, wsIco('globe', 12), s.reader ? 'Reader view' : 'Link only'), open, hbBtn(s.reader ? 'Edit text' : 'Paste article text', edit), h('span', { class: 'hb-gap' }), s.reader ? h('span', { class: 'hb-muted sv-rmin' }, `${Math.max(1, Math.round(words / 230))} min read · ${Math.round(maxPct)}% read`) : null);
+    if (!ps.length) { body.replaceChildren(h('div', { class: 'wsp-card sv-setup' }, s.image ? h('img', { class: 'sv-ogimg', src: s.image, alt: '', referrerpolicy: 'no-referrer' }) : null, h('b', null, srcTitle(s)), s.desc ? h('p', null, s.desc) : null,
+      h('p', { class: 'hb-muted' }, 'Corkboard can’t load most websites by itself. Paste the article text to read it here with highlights and pinned notes.'), h('div', { class: 'hb-row' }, hbBtn('Paste article text', edit, 'hb-solid'), open))); return; }
+    const hls = s.anch.filter(n => n.kind === 'hl' && n.a && n.a.t === 'para');
+    body.replaceChildren(h('article', { class: 'sv-art' }, h('div', { class: 'sv-kick' }, (s.site || hostOf(s.url || '')).toUpperCase()), h('h2', null, srcTitle(s)),
+      ...ps.map((p, i) => { const el = h('p', { 'data-i': String(i) }); let html = esc(p); for (const n of hls.filter(n => n.a.v === i && n.quote)) { const q = esc(n.quote); const k = html.indexOf(q); if (k >= 0) html = html.slice(0, k) + `<mark data-n="${n.id}">` + q + '</mark>' + html.slice(k + q.length); } el.innerHTML = html; return el; })));
+  }
+  paint();
+  const paraAt = () => { const top = body.getBoundingClientRect().top + 8; const ps = [...body.querySelectorAll('p[data-i]')]; return ps.find(p => p.getBoundingClientRect().bottom > top) || ps[0]; };
+  body.addEventListener('scroll', () => { const m = body.scrollHeight - body.clientHeight; const pct = m > 0 ? body.scrollTop / m * 100 : 100; if (pct > maxPct + 1 || (pct >= 99.5 && maxPct < 100)) { maxPct = Math.min(100, pct >= 99.5 ? 100 : pct); s.prog.pct = Math.round(maxPct); svSaveSoon(); const pl = $('.sv-prog'); if (pl) { pl.querySelector('.sv-pl b').textContent = Math.round(maxPct) + '%'; pl.querySelector('.sv-pl span').textContent = Math.round(maxPct) + '% read'; pl.querySelector('.rs-bar i').style.width = Math.round(maxPct) + '%'; } const rm = bar.querySelector('.sv-rmin'); if (rm) rm.textContent = rm.textContent.replace(/\d+% read/, Math.round(maxPct) + '% read'); } }, { passive: true });
+  kill = svSelBind(body, r => { const p = (r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement).closest('p[data-i]'); const i = p ? +p.dataset.i : 0; return { t: 'para', v: i, o: i, label: '¶ ' + (i + 1) }; });
+  return {
+    anchor: () => { const p = paraAt(); if (!p) return null; const i = +p.dataset.i; return { t: 'para', v: i, o: i, label: '¶ ' + (i + 1) }; },
+    seek: a => { const p = body.querySelector(`p[data-i="${a.v}"]`); if (!p) return; p.scrollIntoView({ block: 'center', behavior: 'smooth' }); p.classList.add('sv-flash'); setTimeout(() => p.classList.remove('sv-flash'), 1400); },
+    paint, destroy: () => kill && kill()
+  };
+};
+
+/* PDF: pdf.js from jsDelivr, with a plain viewer fallback */
+const PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/';
+let PDFL = null;
+function svPdfLib() {
+  if (PDFL) return PDFL;
+  PDFL = (async () => { const lib = await import(PDFJS + 'pdf.min.mjs'); lib.GlobalWorkerOptions.workerSrc = PDFJS + 'pdf.worker.min.mjs'; return lib; })();
+  PDFL.catch(() => { PDFL = null; }); return PDFL;
+}
+SV_STAGES.pdf = function (s, el) {
+  const bar = h('div', { class: 'sv-bar' }), wrap = h('div', { class: 'sv-pdf' }), thumbs = h('div', { class: 'sv-thumbs', 'aria-label': 'Pages' }), view = h('div', { class: 'sv-pview' }), hits = h('div', { class: 'sv-hits', hidden: '' });
+  el.append(bar, hits, wrap); wrap.append(thumbs, view); el.classList.add('sv-st-pdf');
+  let doc = null, page = s.prog.page || 1, pages = s.prog.pages || 0, zoom = 'fit', rendering = 0, textCache = {}, kill = null;
+  const blob = s.blobId && Blobs.mem[s.blobId];
+  if (!blob && !s.url) { el.replaceChildren(h('div', { class: 'wsp-card sv-setup' }, h('b', null, 'Add the PDF'), h('p', { class: 'hb-muted' }, 'Upload the file to keep it in Corkboard on this device.'), hbBtn('Upload PDF', () => pickFiles('application/pdf,.pdf', async f => { if (!f[0]) return; checkpoint(); s.blobId = await Blobs.put(f[0]); s.fileName = f[0].name; s.mime = f[0].type; s.size = f[0].size; save(); SV.id = null; hbRender(); }), 'hb-solid'))); return { anchor: () => null }; }
+  const pin = h('input', { class: 'tm-input sv-pin', value: String(page), 'aria-label': 'Page number' });
+  pin.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') go(+pin.value || 1); });
+  const sq = h('input', { class: 'tm-input sv-sq', type: 'search', placeholder: 'Search in PDF', 'aria-label': 'Search in PDF' });
+  sq.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') find(sq.value.trim()); if (e.key === 'Escape') { sq.value = ''; hits.hidden = true; } });
+  const zsel = h('select', { class: 'hb-sel', 'aria-label': 'Zoom' }, ...[['fit', 'Fit width'], ['1', '100%'], ['1.25', '125%'], ['1.5', '150%']].map(([a, b]) => h('option', { value: a }, b))); zsel.onchange = () => { zoom = zsel.value; draw(); };
+  const paintBar = () => bar.replaceChildren(h('button', { class: 'sv-ib', 'aria-label': 'Previous page', onclick: () => go(page - 1) }, wsIco('prev', 15)), h('span', { class: 'sv-pg' }, 'Page ', pin, ' of ', String(pages || '…')), h('button', { class: 'sv-ib', 'aria-label': 'Next page', onclick: () => go(page + 1) }, wsIco('next', 15)), zsel, sq, h('span', { class: 'hb-gap' }),
+    h('span', { class: 'hb-muted sv-store' }, wsIco('clip', 12), blob ? `Stored in Corkboard · ${fmtSize(s.size || blob.size)}` : hostOf(s.url)));
+  paintBar();
+  const plain = msg => { const src = blob ? Blobs.url(s.blobId) : s.url; view.replaceChildren(h('iframe', { class: 'sv-pif', src: src + '#page=' + page, title: srcTitle(s) })); thumbs.remove(); if (msg) { hits.hidden = false; hits.replaceChildren(msg); } };
+  function go(n) { if (!pages) { page = Math.max(1, n); pin.value = String(page); s.prog.page = page; svSaveSoon(); return; } n = Math.max(1, Math.min(pages, n | 0)); if (n === page && view.querySelector('canvas')) return; page = n; pin.value = String(n); s.prog.page = n; s.prog.max = Math.max(s.prog.max || 0, n); svSaveSoon(); draw(); markThumb(); const pl = $('.sv-prog'); if (pl) { const p = rsProg(s); pl.querySelector('.sv-pl span').textContent = p.label; pl.querySelector('.sv-pl b').textContent = Math.round(p.pct * 100) + '%'; pl.querySelector('.rs-bar i').style.width = Math.round(p.pct * 100) + '%'; } }
+  async function draw() {
+    if (!doc) return; const my = ++rendering; const pg = await doc.getPage(page); if (my !== rendering) return;
+    const base = pg.getViewport({ scale: 1 }), avail = Math.max(320, view.clientWidth - 40), scale = zoom === 'fit' ? Math.min(2.2, avail / base.width) : +zoom;
+    const vp = pg.getViewport({ scale }), ratio = window.devicePixelRatio || 1, cv = h('canvas', { width: Math.floor(vp.width * ratio), height: Math.floor(vp.height * ratio) }); cv.style.width = vp.width + 'px'; cv.style.height = vp.height + 'px';
+    const tl = h('div', { class: 'textLayer' }), sheet = h('div', { class: 'sv-sheet', style: { width: vp.width + 'px', height: vp.height + 'px', '--scale-factor': String(scale) } }, cv, tl);
+    view.replaceChildren(sheet);
+    await pg.render({ canvasContext: cv.getContext('2d'), viewport: vp, transform: ratio !== 1 ? [ratio, 0, 0, ratio, 0, 0] : null }).promise;
+    try { const lib = await svPdfLib(); const tc = await pg.getTextContent(); textCache[page] = tc.items.map(i => i.str).join(' '); const T = new lib.TextLayer({ textContentSource: tc, container: tl, viewport: vp }); await T.render(); markHl(tl); } catch (e) { console.warn('text layer', e); }
+  }
+  function markHl(tl) { const qs = s.anch.filter(n => n.kind === 'hl' && n.a && n.a.t === 'page' && n.a.v === page && n.quote).map(n => n.quote.toLowerCase()); if (!qs.length) return; for (const sp of tl.querySelectorAll('span')) { const t = sp.textContent.trim().toLowerCase(); if (t.length > 2 && qs.some(q => q.includes(t) || t.includes(q))) sp.classList.add('sv-hlspan'); } }
+  function markThumb() { thumbs.querySelectorAll('button').forEach(b => { const on = +b.dataset.p === page; b.classList.toggle('on', on); if (on) b.scrollIntoView({ block: 'nearest' }); }); }
+  async function thumbsBuild() {
+    const has = new Set(s.anch.filter(n => n.a && n.a.t === 'page').map(n => n.a.v));
+    thumbs.replaceChildren(...Array.from({ length: pages }, (_, i) => h('button', { 'data-p': String(i + 1), class: i + 1 === page ? 'on' : '', 'aria-label': 'Page ' + (i + 1), onclick: () => go(i + 1) }, h('canvas', { width: 72, height: 94 }), h('span', null, String(i + 1)), has.has(i + 1) ? h('i') : null)));
+    const io = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { io.unobserve(e.target); const n = +e.target.dataset.p; doc.getPage(n).then(pg => { const v0 = pg.getViewport({ scale: 1 }), sc = 72 / v0.width, vp = pg.getViewport({ scale: sc }), c = e.target.querySelector('canvas'); c.width = Math.floor(vp.width); c.height = Math.floor(vp.height); pg.render({ canvasContext: c.getContext('2d'), viewport: vp }); }).catch(() => { }); } }, { root: thumbs });
+    thumbs.querySelectorAll('button').forEach(b => io.observe(b));
+  }
+  async function find(q) {
+    if (!q || !doc) { hits.hidden = true; return; } hits.hidden = false; hits.replaceChildren(h('span', { class: 'hb-muted' }, 'Searching…'));
+    const found = []; for (let n = 1; n <= pages; n++) { if (textCache[n] == null) { try { const tc = await (await doc.getPage(n)).getTextContent(); textCache[n] = tc.items.map(i => i.str).join(' '); } catch (_) { textCache[n] = ''; } } const t = textCache[n], k = t.toLowerCase().indexOf(q.toLowerCase()); if (k >= 0) found.push([n, t.slice(Math.max(0, k - 40), k + q.length + 60)]); }
+    hits.replaceChildren(h('b', null, found.length ? `${found.length} page${found.length === 1 ? '' : 's'} with “${q}”` : `No matches for “${q}”`), ...found.slice(0, 20).map(([n, t]) => h('button', { class: 'sv-hit', onclick: () => go(n) }, h('span', null, 'p. ' + n), h('em', null, '…' + t.trim() + '…'))), h('button', { class: 'sv-lkx', 'aria-label': 'Close search', onclick: () => { hits.hidden = true; } }, '×'));
+  }
+  (async () => {
+    try {
+      const lib = await svPdfLib(); const data = blob ? new Uint8Array(await blob.arrayBuffer()) : null;
+      doc = await lib.getDocument(data ? { data } : { url: s.url }).promise; if (!view.isConnected) return;
+      pages = doc.numPages; if (s.prog.pages !== pages) { s.prog.pages = pages; svSaveSoon(); } page = Math.min(Math.max(1, page), pages); paintBar(); pin.value = String(page);
+      await thumbsBuild(); await draw(); svPaint(s);
+    } catch (e) { console.warn('pdf.js', e); plain(blob ? 'Showing the PDF in the browser’s own viewer. Notes use the page number in the bar above.' : 'This PDF link can’t be opened here. Download it and upload the file to read it in Corkboard.'); }
+  })();
+  const ro = new ResizeObserver(() => { if (zoom === 'fit' && doc) { clearTimeout(ro.t); ro.t = setTimeout(draw, 150); } }); ro.observe(view);
+  kill = svSelBind(view, () => ({ t: 'page', v: page, o: page, label: 'p. ' + page }));
+  const onKey = e => { if (!view.isConnected) return document.removeEventListener('keydown', onKey); if (e.target.closest('input,textarea,[contenteditable]')) return; if (e.key === 'ArrowRight' || e.key === 'PageDown') { go(page + 1); e.preventDefault(); } if (e.key === 'ArrowLeft' || e.key === 'PageUp') { go(page - 1); e.preventDefault(); } };
+  document.addEventListener('keydown', onKey);
+  return { anchor: () => ({ t: 'page', v: page, o: page, label: 'p. ' + page }), seek: a => { if (a.t === 'page') go(a.v); }, paint: () => { const t = view.querySelector('.textLayer'); if (t) markHl(t); }, destroy: () => { ro.disconnect(); document.removeEventListener('keydown', onKey); kill && kill(); try { doc && doc.destroy(); } catch (_) { } } };
+};
+
+/* Course: syllabus you build */
+function svCourseParse(text) {
+  const mods = []; let cur = null;
+  for (const raw of String(text || '').split(/\n/)) {
+    if (!raw.trim()) continue; const lesson = /^(\s+|[-•*]\s|\d+\.\d+)/.test(raw);
+    let t = raw.trim().replace(/^[-•*]\s*/, ''), mins = 0; const m = /\s*[(\[]?\s*(?:(\d+)\s*h(?:r|ours?)?\s*)?(?:(\d+)\s*m(?:in(?:utes?)?)?|(\d+):(\d{2}))\s*[)\]]?\s*$/i.exec(t);
+    if (m && (m[1] || m[2] || m[3])) { mins = m[3] ? +m[3] + (+m[4] >= 30 ? 1 : 0) : (+m[1] || 0) * 60 + (+m[2] || 0); t = t.slice(0, m.index).trim(); }
+    if (lesson) { if (!cur) { cur = { id: uid(), title: 'Module 1', lessons: [] }; mods.push(cur); } cur.lessons.push({ id: uid(), title: t, mins, done: false, url: '' }); }
+    else { cur = { id: uid(), title: t.replace(/^(module|section|chapter)\s*\d+\s*[:.\-–]\s*/i, '') || t, lessons: [] }; mods.push(cur); }
+  }
+  return mods;
+}
+SV_STAGES.course = function (s, el) {
+  if (!s.course) s.course = { modules: [] }; const C = s.course; C.modules = C.modules || [];
+  let sel = null; const top = h('div', { class: 'sv-c-top' }), syl = h('div', { class: 'wsp-card sv-syl' }); el.append(top, syl);
+  const num = (mi, li) => `${mi + 1}.${li + 1}`;
+  const where = id => { for (let mi = 0; mi < C.modules.length; mi++) { const li = C.modules[mi].lessons.findIndex(l => l.id === id); if (li >= 0) return [mi, li]; } return null; };
+  const ch = fn => { checkpoint(); fn(); s.updatedAt = now(); save(); paint(); svPaint(s); };
+  const openL = l => { const u = l.url || C.url || s.url; if (u) window.open(u, '_blank', 'noopener'); else toast('Add the course link in ⋯ → Edit details, or a link on this lesson'); };
+  function paint() {
+    const st = rsCourseStats(s), nx = st.next, wnx = nx && where(nx.id);
+    const tgt = h('input', { class: 'tm-input sv-date', type: 'date', value: C.target || '', 'aria-label': 'Target finish date' }); tgt.onchange = () => ch(() => { C.target = tgt.value; });
+    const perWeek = (() => { if (!C.target || !st.total) return ''; const left = st.total - st.done, wks = Math.max(1, (parseYmd(C.target) - parseYmd(todayStr())) / 864e5 / 7); const n = Math.ceil(left / wks); return left ? `${n} lesson${n === 1 ? '' : 's'} a week to finish on time` : 'All lessons done'; })();
+    const ring = (() => { const r = 26, Cc = 2 * Math.PI * r, f = st.total ? st.done / st.total : 0; return h('span', { class: 'sv-ring', html: `<svg viewBox="0 0 64 64" width="64" height="64" aria-hidden="true"><circle cx="32" cy="32" r="${r}" fill="none" stroke="var(--line)" stroke-width="6"/><circle cx="32" cy="32" r="${r}" fill="none" stroke="#A78BFA" stroke-width="6" stroke-linecap="round" stroke-dasharray="${(Cc * f).toFixed(1)} ${Cc.toFixed(1)}" transform="rotate(-90 32 32)"/></svg>` }); })();
+    top.replaceChildren(
+      h('div', { class: 'wsp-card sv-next' }, nx ? h('div', null, h('span', { class: 'hb-muted' }, 'Up next · Module ' + (wnx[0] + 1)), h('b', { class: 'sv-nt2' }, num(...wnx) + ' ' + nx.title), h('span', { class: 'hb-muted' }, [nx.mins ? nx.mins + ' min' : '', (nx.url || C.url || s.url) ? 'opens on ' + hostOf(nx.url || C.url || s.url) : ''].filter(Boolean).join(' · ')),
+        h('div', { class: 'hb-row' }, hbBtn('Open lesson ↗', () => { sel = nx.id; openL(nx); }, 'hb-solid'), hbBtn('Mark done', () => ch(() => { nx.done = true; nx.doneAt = now(); sel = null; })))) : h('div', null, h('b', { class: 'sv-nt2' }, st.total ? 'Course complete' : 'Build the syllabus'), h('span', { class: 'hb-muted' }, st.total ? 'Every lesson is checked off.' : 'Paste the lesson list from the course page, or add modules one by one.'))),
+      h('div', { class: 'wsp-card sv-cstat' }, h('div', { class: 'sv-cr2' }, ring, h('div', null, h('b', { class: 'sv-big' }, `${st.done}/${st.total}`), h('span', { class: 'hb-muted' }, 'lessons done'))),
+        h('div', { class: 'sv-cl' }, st.mins ? h('span', null, `${fmtHM(st.doneMins)} of ${fmtHM(st.mins)} watched`) : null, h('label', null, 'Finish by ', tgt), perWeek ? h('span', null, perWeek) : null,
+          h('label', { class: 'sv-cert' }, h('input', { type: 'checkbox', checked: C.cert ? '' : null, onchange: e => ch(() => { C.cert = e.target.checked; }) }), 'Certificate earned'))));
+    const head = h('div', { class: 'sv-ch-h' }, h('b', null, 'Syllabus'), h('span', { class: 'hb-muted' }, `${C.modules.length} module${C.modules.length === 1 ? '' : 's'} · ${st.total} lessons`), h('span', { class: 'hb-gap' }),
+      hbBtn('+ Module', () => askText(syl, 'Module name', '', v => { v = (v || '').trim(); if (v) ch(() => C.modules.push({ id: uid(), title: v, lessons: [], open: true })); })),
+      hbBtn('Paste a lesson list', () => svTextDialog('Paste the syllabus', 'Module names on their own line; lessons indented or starting with “-” or “3.1”. A time at the end (like 6m or 1h 5m) becomes the lesson length. This replaces the current syllabus.', '', v => { const mods = svCourseParse(v); if (!mods.length) return toast('Nothing to add'); ch(() => { C.modules = mods; }); })));
+    const mods = C.modules.map((m, mi) => {
+      const d = m.lessons.filter(l => l.done).length, full = m.lessons.length && d === m.lessons.length, isOpen = m.open ?? (wnx ? wnx[0] === mi : false);
+      const mm = h('button', { class: 'sv-ib sm', 'aria-label': 'Module options', onclick: e => { e.stopPropagation(); showMenuAt(mm, [{ label: 'Add lesson', fn: () => askText(mm, 'Lesson title (add a time like 6m at the end)', '', v => { const ls = svCourseParse('- ' + (v || '')); if (ls[0] && ls[0].lessons[0]) ch(() => { m.lessons.push(ls[0].lessons[0]); m.open = true; }); }) }, { label: 'Rename', fn: () => askText(mm, 'Module name', m.title, v => { v = (v || '').trim(); if (v) ch(() => { m.title = v; }); }) }, mi ? { label: 'Move up', fn: () => ch(() => { C.modules.splice(mi - 1, 0, C.modules.splice(mi, 1)[0]); }) } : null, '-', { label: 'Delete module', danger: true, fn: () => ch(() => C.modules.splice(mi, 1)) }].filter(Boolean)); } }, wsIco('more', 14));
+      return h('div', { class: 'sv-mod' + (isOpen ? ' open' : '') }, h('div', { class: 'sv-mh' }, h('span', { class: 'sv-mn' + (full ? ' full' : '') }, full ? wsIco('check', 13) : String(mi + 1)), h('button', { class: 'sv-mt', 'aria-expanded': String(!!isOpen), onclick: () => { m.open = !isOpen; paint(); } }, m.title), h('span', { class: 'hb-muted' }, `${d}/${m.lessons.length} lessons`), mm),
+        isOpen ? h('div', { class: 'sv-ls' }, ...m.lessons.map((l, li) => {
+          const nn = s.anch.filter(n => n.a && n.a.t === 'lesson' && n.a.v === l.id).length, lm = h('button', { class: 'sv-ib sm', 'aria-label': 'Lesson options', onclick: e => { e.stopPropagation(); showMenuAt(lm, [{ label: 'Open lesson ↗', fn: () => openL(l) }, { label: 'Set lesson link', fn: () => askText(lm, 'Lesson link', l.url || '', v => ch(() => { l.url = v ? normUrl(v) : ''; })) }, { label: 'Rename', fn: () => askText(lm, 'Lesson title', l.title, v => { v = (v || '').trim(); if (v) ch(() => { l.title = v; }); }) }, { label: 'Length (minutes)', fn: () => askText(lm, 'Minutes', String(l.mins || ''), v => ch(() => { l.mins = +v || 0; })) }, '-', { label: 'Delete lesson', danger: true, fn: () => ch(() => m.lessons.splice(li, 1)) }]); } }, wsIco('more', 14));
+          return h('div', { class: 'sv-l' + (l.done ? ' done' : '') + (sel === l.id || (!sel && nx && nx.id === l.id) ? ' on' : '') },
+            h('button', { class: 'sv-ck' + (l.done ? ' on' : ''), role: 'checkbox', 'aria-checked': String(!!l.done), 'aria-label': 'Done: ' + l.title, onclick: () => ch(() => { l.done = !l.done; l.doneAt = l.done ? now() : null; }) }, l.done ? wsIco('check', 11) : null),
+            h('button', { class: 'sv-lt', onclick: () => { sel = l.id; paint(); svAnchorLabel(); } }, h('span', { class: 'sv-ln' }, num(mi, li)), l.title), nn ? h('span', { class: 'rs-pill' }, nn + ' note' + (nn === 1 ? '' : 's')) : null, l.mins ? h('span', { class: 'hb-muted' }, l.mins + 'm') : null, lm);
+        }), h('button', { class: 'ins-add', onclick: () => askText(syl, 'Lesson title (add a time like 6m at the end)', '', v => { const ls = svCourseParse('- ' + (v || '')); if (ls[0] && ls[0].lessons[0]) ch(() => m.lessons.push(ls[0].lessons[0])); }) }, '+ Lesson')) : null);
+    });
+    syl.replaceChildren(head, ...(mods.length ? mods : [h('p', { class: 'sv-empty' }, 'No modules yet.')]));
+  }
+  paint();
+  return {
+    anchor: () => { const id = sel || (rsCourseStats(s).next || {}).id; const w = id && where(id); if (!w) return null; return { t: 'lesson', v: id, o: w[0] * 1000 + w[1], label: num(...w) }; },
+    seek: a => { if (a.t !== 'lesson') return; const w = where(a.v); if (!w) return; sel = a.v; C.modules[w[0]].open = true; paint(); syl.querySelector('.sv-l.on')?.scrollIntoView({ block: 'center', behavior: 'smooth' }); },
+    paint
+  };
+};
+
+/* Book / audiobook */
+const rsParseHM = v => /^\s*\d+:\d{2}\s*$/.test(v) ? rsParseTime(v + ':00') : rsParseTime(v);
+SV_STAGES.book = function (s, el) {
+  if (!s.book) s.book = { fmt: 'print', chapters: [] }; const B = s.book; B.chapters = B.chapters || [];
+  const ch = (fn, full) => { checkpoint(); fn(); s.updatedAt = now(); save(); paint(); svPaint(s); };
+  const grid = h('div', { class: 'sv-book' }); el.append(grid);
+  const curIdx = () => Math.max(0, B.chapters.findIndex(c => c.id === B.cur));
+  function sessions() { const ws = weekStartStr(todayStr()), days = Array.from({ length: 7 }, (_, i) => addDays(ws, i)), hit = new Set(); for (const e of ttAll(tMid(ws), Infinity)) if (e.srcId === s.id && eMins(e) >= 1) hit.add(ymd(new Date(e.start))); return days.map(d => [d, hit.has(d)]); }
+  function paint() {
+    const cv = s.coverBlob ? Blobs.url(s.coverBlob) : s.image, fa = B.fmt === 'audio', pct = rsBookPct(B);
+    const cover = h('div', { class: 'sv-cover' + (cv ? ' img' : ''), style: { '--tc': rsCol('book') } }, cv ? h('img', { src: cv, alt: 'Cover', referrerpolicy: 'no-referrer' }) : h('div', null, h('b', null, srcTitle(s)), h('span', null, s.author || '')),
+      h('button', { class: 'sv-cvb', onclick: () => pickFiles('image/*', async f => { if (!f[0]) return; const blob = await resizeImage(f[0], 800); const id = await Blobs.put(blob); ch(() => { s.coverBlob = id; }); }) }, cv ? 'Change cover' : 'Add cover'));
+    const fmt = h('div', { class: 'hb-tabs sv-fmt', role: 'group', 'aria-label': 'Format' }, ...[['print', 'Print'], ['ebook', 'eBook'], ['audio', 'Audio']].map(([k, l]) => h('button', { class: B.fmt === k ? 'on' : '', 'aria-pressed': String(B.fmt === k), onclick: () => ch(() => { const p = rsBookPct(B); B.fmt = k; if (k === 'audio' && B.len && p) B.pos = Math.round(p * B.len); if (k !== 'audio' && B.pages && p) B.page = Math.round(p * B.pages); }) }, l)));
+    const numIn = (v, ph, fn, lab) => { const i = h('input', { class: 'tm-input sv-num', value: v == null ? '' : String(v), placeholder: ph, 'aria-label': lab }); i.addEventListener('keydown', e => e.stopPropagation()); i.addEventListener('change', () => fn(i.value)); return i; };
+    const posRow = fa ? h('div', { class: 'sv-pos' }, h('label', null, 'At ', numIn(B.pos ? rsHM(B.pos).replace(' ', '') : '', '5h12m', v => { const t = rsParseHM(v); if (t != null) ch(() => { B.pos = Math.round(t / 60); }); }, 'Listening position')),
+        h('label', null, 'of ', numIn(B.len ? rsHM(B.len).replace(' ', '') : '', '9h00m', v => { const t = rsParseHM(v); if (t != null) ch(() => { const p = rsBookPct({ fmt: 'print', pages: B.pages, page: B.page }); B.len = Math.round(t / 60); if (!B.pos && p) B.pos = Math.round(p * B.len); }); }, 'Total length')), hbBtn('+15 min', () => ch(() => { B.pos = Math.min(B.len || Infinity, (B.pos || 0) + 15); })))
+      : h('div', { class: 'sv-pos' }, h('label', null, 'Page ', numIn(B.page, '0', v => ch(() => { B.page = Math.max(0, +v || 0); }), 'Current page')), h('label', null, 'of ', numIn(B.pages, '320', v => ch(() => { const p = rsBookPct({ fmt: 'audio', len: B.len, pos: B.pos }); B.pages = Math.max(0, +v || 0); if (!B.page && p) B.page = Math.round(p * B.pages); }), 'Total pages')), hbBtn('+10 pages', () => ch(() => { B.page = Math.min(B.pages || Infinity, (B.page || 0) + 10); })));
+    const other = fa ? (B.pages && pct ? `About page ${Math.round(pct * B.pages)} in print` : '') : (B.len && pct ? `About ${fmtHM(pct * B.len)} into the audiobook` : '');
+    const ses = sessions(), sesN = ses.filter(x => x[1]).length;
+    const chap = B.chapters.map((c, i) => { const nn = s.anch.filter(n => n.a && n.a.t === 'pos' && n.a.ch === c.id).length; const isCur = B.cur === c.id;
+      return h('div', { class: 'sv-bch' + (c.done ? ' done' : '') + (isCur ? ' on' : '') }, h('button', { class: 'sv-ck' + (c.done ? ' on' : ''), role: 'checkbox', 'aria-checked': String(!!c.done), 'aria-label': 'Finished ' + c.title, onclick: () => ch(() => { c.done = !c.done; if (c.done && isCur && B.chapters[i + 1]) B.cur = B.chapters[i + 1].id; }) }, c.done ? wsIco('check', 11) : null),
+        h('button', { class: 'sv-lt', onclick: () => ch(() => { B.cur = c.id; }) }, h('span', { class: 'sv-ln' }, String(i + 1)), c.title), nn ? h('span', { class: 'rs-pill' }, nn + ' note' + (nn === 1 ? '' : 's')) : null, isCur ? h('span', { class: 'rs-pill on' }, 'Reading now') : null); });
+    grid.replaceChildren(h('div', { class: 'sv-bl' }, cover, fmt),
+      h('div', { class: 'sv-br' },
+        h('div', { class: 'wsp-card sv-bpos' }, h('div', { class: 'sv-bh' }, wsIco(fa ? 'head' : 'book', 18), h('b', null, (fa ? 'Listening' : 'Reading') + (B.chapters[curIdx()] && B.cur ? ' · Chapter ' + (curIdx() + 1) + ' · ' + B.chapters[curIdx()].title : '')), h('span', { class: 'hb-gap' }), h('b', null, Math.round(pct * 100) + '%')), rsPbar(pct, rsCol('book'), 6), posRow, other ? h('span', { class: 'hb-muted' }, other) : null),
+        h('div', { class: 'wsp-card' }, h('div', { class: 'sv-ch-h' }, h('b', null, 'Chapters'), h('span', { class: 'hb-muted' }, `${B.chapters.filter(c => c.done).length} of ${B.chapters.length} finished`), h('span', { class: 'hb-gap' }),
+          hbBtn('+ Chapter', () => askText(grid, 'Chapter title', '', v => { v = (v || '').trim(); if (v) ch(() => { B.chapters.push({ id: uid(), title: v }); if (!B.cur) B.cur = B.chapters[0].id; }); })),
+          hbBtn('Paste chapters', () => svTextDialog('Paste the chapter list', 'One chapter per line, from the table of contents.', B.chapters.map(c => c.title).join('\n'), v => { const ls = v.split(/\n/).map(x => x.replace(/^\s*(chapter\s*)?\d+[.:)\-–]?\s*/i, '').trim()).filter(Boolean); ch(() => { const old = Object.fromEntries(B.chapters.map(c => [c.title, c])); B.chapters = ls.map(t => old[t] || { id: uid(), title: t }); if (!B.chapters.some(c => c.id === B.cur)) B.cur = B.chapters[0] && B.chapters[0].id; }); }))),
+          ...(chap.length ? chap : [h('p', { class: 'sv-empty' }, 'Add chapters to pin notes to them and see where you are.')])),
+        h('div', { class: 'wsp-card sv-ses' }, wsIco('late', 15), h('span', null, fa ? 'Days you listened this week' : 'Days you read this week'), h('span', { class: 'hb-gap' }), ...ses.map(([d, on]) => h('i', { class: on ? 'on' : '', title: parseYmd(d).toLocaleDateString(undefined, { weekday: 'long' }) })), h('b', null, String(sesN)))));
+  }
+  paint();
+  return {
+    anchor: () => { const c = B.chapters.find(x => x.id === B.cur), i = c ? B.chapters.indexOf(c) : -1, fa = B.fmt === 'audio'; const where = fa ? (B.pos ? rsHM(B.pos).replace(/^0h /, '') : '') : (B.page ? 'p. ' + B.page : ''); const lab = [c ? 'Ch ' + (i + 1) : '', where].filter(Boolean).join(' · '); return lab ? { t: 'pos', v: fa ? B.pos || 0 : B.page || 0, o: (i < 0 ? 0 : i) * 100000 + (fa ? B.pos || 0 : B.page || 0), ch: c ? c.id : null, label: lab } : null; },
+    seek: a => { if (a.ch && B.chapters.some(c => c.id === a.ch)) { B.cur = a.ch; save(); paint(); } },
+    paint
+  };
+};
+
+/* Email: .eml parser + thread */
+function emlDec2047(v) { return String(v || '').replace(/=\?([^?]+)\?([BQbq])\?([^?]*)\?=\s*(?==\?)?/g, (_, cs, enc, txt) => { try { let bytes; if (/b/i.test(enc)) bytes = Uint8Array.from(atob(txt), c => c.charCodeAt(0)); else { const s2 = txt.replace(/_/g, ' '); const o = []; for (let i = 0; i < s2.length; i++) { if (s2[i] === '=' && /^[0-9A-F]{2}$/i.test(s2.substr(i + 1, 2))) { o.push(parseInt(s2.substr(i + 1, 2), 16)); i += 2; } else o.push(s2.charCodeAt(i)); } bytes = new Uint8Array(o); } return new TextDecoder(cs.toLowerCase()).decode(bytes); } catch (_) { return txt; } }); }
+function emlParse(raw) {
+  const split = t => { const m = /\r?\n\r?\n/.exec(t); return m ? [t.slice(0, m.index), t.slice(m.index + m[0].length)] : [t, '']; };
+  const hdrs = t => { const o = {}; t.replace(/\r?\n[ \t]+/g, ' ').split(/\r?\n/).forEach(l => { const m = /^([\w-]+):\s*(.*)$/.exec(l); if (m) { const k = m[1].toLowerCase(); if (!(k in o)) o[k] = m[2]; } }); return o; };
+  const param = (v, p) => { const m = new RegExp(';\\s*' + p + '\\*?\\s*=\\s*("([^"]*)"|[^;\\s]+)', 'i').exec(v || ''); return m ? (m[2] != null ? m[2] : m[1]) : ''; };
+  const bytesOf = (body, enc) => { enc = (enc || '').toLowerCase().trim();
+    if (enc === 'base64') { const b = atob(body.replace(/[^A-Za-z0-9+/=]/g, '')); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
+    if (enc === 'quoted-printable') { const s2 = body.replace(/=\r?\n/g, ''), o = []; for (let i = 0; i < s2.length; i++) { if (s2[i] === '=' && /^[0-9A-F]{2}$/i.test(s2.substr(i + 1, 2))) { o.push(parseInt(s2.substr(i + 1, 2), 16)); i += 2; } else o.push(s2.charCodeAt(i) & 255); } return new Uint8Array(o); }
+    const u = new Uint8Array(body.length); for (let i = 0; i < body.length; i++) u[i] = body.charCodeAt(i) & 255; return u; };
+  const txt = (u, cs) => { try { return new TextDecoder((cs || 'utf-8').toLowerCase()).decode(u); } catch (_) { return new TextDecoder('utf-8').decode(u); } };
+  const out = { text: '', html: '', atts: [] };
+  const walk = (hd, body, depth) => {
+    const ct = hd['content-type'] || 'text/plain', type = ct.split(';')[0].trim().toLowerCase(), enc = hd['content-transfer-encoding'], disp = hd['content-disposition'] || '';
+    if (type.startsWith('multipart/') && depth < 8) { const b = param(ct, 'boundary'); if (!b) return; const parts = body.split(new RegExp('\\r?\\n?--' + b.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:--)?[ \\t]*\\r?\\n?')); for (const p of parts.slice(1)) { if (!p.trim()) continue; const [h2, b2] = split(p); walk(hdrs(h2), b2, depth + 1); } return; }
+    const name = emlDec2047(param(disp, 'filename') || param(ct, 'name'));
+    if (name || /^attachment/i.test(disp) || (!type.startsWith('text/') && type !== 'message/rfc822')) { out.atts.push({ name: name || 'attachment', mime: type, bytes: bytesOf(body, enc) }); return; }
+    if (type === 'message/rfc822') { out.atts.push({ name: 'forwarded message.eml', mime: type, bytes: bytesOf(body, enc) }); return; }
+    const t = txt(bytesOf(body, enc), param(ct, 'charset'));
+    if (type === 'text/html') { if (!out.html) out.html = t; } else if (!out.text) out.text = t;
+  };
+  const [h0, b0] = split(raw), H = hdrs(h0); walk(H, b0, 0);
+  let text = out.text;
+  if (!text && out.html) { const d = new DOMParser().parseFromString(out.html.replace(/<(br|\/p|\/div|\/tr|\/li|\/h\d)[^>]*>/gi, m => m + '\n'), 'text/html'); d.querySelectorAll('script,style,head').forEach(x => x.remove()); text = (d.body ? d.body.textContent : '').replace(/\n{3,}/g, '\n\n'); }
+  const from = emlDec2047(H.from || ''), nm = /^\s*"?([^"<]+?)"?\s*<([^>]+)>/.exec(from);
+  return { from: nm ? nm[2] : from.trim(), fromName: nm ? nm[1].trim() : from.replace(/<.*>/, '').trim(), to: emlDec2047(H.to || ''), cc: emlDec2047(H.cc || ''), subject: emlDec2047(H.subject || ''), date: Date.parse(H.date || '') || null, text: (text || '').replace(/\r\n/g, '\n').trim(), atts: out.atts };
+}
+function emlSplitQuote(t) { const ls = t.split('\n'); const i = ls.findIndex((l, k) => k > 0 && (/^On .{6,}wrote:\s*$/.test(l.trim()) || /^-{2,}\s*Original Message/i.test(l.trim()) || /^From:\s.+/.test(l.trim()) && !ls[k - 1].trim() || /^>/.test(l))); return i > 0 ? [ls.slice(0, i).join('\n').trim(), ls.slice(i).join('\n')] : [t, '']; }
+SV_STAGES.email = function (s, el) {
+  s.mails = s.mails || []; let sel = 0, kill = null;
+  const bar = h('div', { class: 'sv-bar' }), list = h('div', { class: 'sv-mails' }), pulled = h('div', {}); el.append(bar, list, pulled); el.classList.add('sv-st-mail');
+  const addMore = () => pickFiles('.eml,message/rfc822', async f => { const ms = await rsMailsFromFiles([...f]); if (!ms.length) return; checkpoint(); s.mails.push(...ms); s.mails.sort((a, b) => (a.date || 0) - (b.date || 0)); save(); paint(); svPaint(s); toast(ms.length + ' message' + (ms.length === 1 ? '' : 's') + ' added'); });
+  const initials = n => (n || '?').split(/[\s@.]+/).filter(Boolean).slice(0, 2).map(x => x[0].toUpperCase()).join('');
+  const colOf = n => HB_COL[[...(n || '?')].reduce((a, c) => a + c.charCodeAt(0), 0) % HB_COL.length];
+  function paint() {
+    s.prog.read = 1;
+    bar.replaceChildren(h('span', { class: 'rs-pill on' }, wsIco('mail', 12), `${s.mails.length} message${s.mails.length === 1 ? '' : 's'}`), hbBtn('+ Add .eml files', addMore), h('span', { class: 'hb-gap' }), h('span', { class: 'hb-muted sv-store' }, wsIco('clip', 12), 'Stored in Corkboard on this device'));
+    if (!s.mails.length) { list.replaceChildren(h('div', { class: 'wsp-card sv-setup' }, h('b', null, 'Import the email'), h('p', { class: 'hb-muted' }, 'Save the message as an .eml file (in Outlook on Mac, drag it to the desktop; on the web, Download). Outlook .msg files aren’t supported yet.'), hbBtn('Choose .eml files', addMore, 'hb-solid'))); pulled.replaceChildren(); return; }
+    const hls = s.anch.filter(n => n.kind === 'hl' && n.a && n.a.t === 'msg' && n.quote);
+    list.replaceChildren(...s.mails.map((m, i) => {
+      const [main, quoted] = emlSplitQuote(m.text || ''); const who = m.fromName || m.from || 'Unknown';
+      const body = h('div', { class: 'sv-mb', 'data-i': String(i) }); let html = esc(main).replace(/\n/g, '<br>'); for (const n of hls.filter(n => n.a.v === i)) { const q = esc(n.quote); const k = html.indexOf(q); if (k >= 0) html = html.slice(0, k) + '<mark>' + q + '</mark>' + html.slice(k + q.length); } body.innerHTML = html;
+      return h('article', { class: 'sv-mail' + (i === sel ? ' on' : ''), 'data-i': String(i), onclick: e => { if (e.target.closest('a,button,details')) return; sel = i; list.querySelectorAll('.sv-mail').forEach(x => x.classList.toggle('on', +x.dataset.i === i)); svAnchorLabel(); } },
+        h('header', null, h('span', { class: 'sv-av', style: { background: colOf(who) } }, initials(who)), h('div', null, h('b', null, who), h('span', { class: 'hb-muted' }, ['to ' + (m.to || '—').replace(/<[^>]+>/g, '').replace(/"/g, '').trim().slice(0, 80), m.date ? new Date(m.date).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''].filter(Boolean).join(' · '))), h('span', { class: 'hb-gap' }), h('span', { class: 'sv-mi' }, 'Msg ' + (i + 1))),
+        m.subject && i === 0 ? h('div', { class: 'sv-ms' }, m.subject) : null, body,
+        quoted ? h('details', { class: 'sv-mq' }, h('summary', null, 'Show quoted text'), h('pre', null, quoted)) : null,
+        m.atts && m.atts.length ? h('div', { class: 'sv-atts' }, ...m.atts.map(a => h('a', { class: 'rs-pill', href: Blobs.url(a.blobId), download: a.name }, wsIco('clip', 12), a.name, h('span', { class: 'hb-muted' }, ' ' + fmtSize(a.size || 0))))) : null);
+    }));
+    const P = s.pulled, work = [...s.projects, ...s.areas].some(k => refExists(k) && insIsWork(k)) && !ST.settings.insWork;
+    const btn = hbBtn(P ? 'Pull again' : 'Pull dates, decisions and people', () => svPull(s, btn), P ? '' : 'hb-solid'); if (work) btn.disabled = true;
+    pulled.replaceChildren(h('div', { class: 'wsp-card sv-pulled' }, h('div', { class: 'sv-ch-h' }, h('span', { style: { color: '#F97316' } }, wsIco('spark', 15)), h('b', null, 'Pulled from this thread'), h('span', { class: 'hb-gap' }), h('span', { class: 'hb-muted' }, work ? 'Off for Work projects (Settings → AI)' : P ? 'Claude · ' + insWhen(P.at) : 'Claude · only when you press it'), btn),
+      P ? h('div', { class: 'sv-p3' }, ...[['Dates', (P.dates || []).map(d => (d.date ? d.date + ' · ' : '') + (d.what || ''))], ['Decisions', P.decisions || []], ['People', (P.people || []).map(p => p.name + (p.role ? ' · ' + p.role : ''))]].map(([t, L]) => h('div', null, h('em', null, t), ...(L.length ? L.map(x => h('div', null, x)) : [h('div', { class: 'hb-muted' }, 'None found')])))) : null));
+  }
+  paint();
+  kill = svSelBind(list, r => { const m = (r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentElement).closest('.sv-mail'); const i = m ? +m.dataset.i : sel; return { t: 'msg', v: i, o: i, label: 'Msg ' + (i + 1) }; });
+  return { anchor: () => s.mails.length ? { t: 'msg', v: sel, o: sel, label: 'Msg ' + (sel + 1) } : null, seek: a => { if (a.t !== 'msg') return; sel = a.v; const m = list.querySelector(`.sv-mail[data-i="${a.v}"]`); list.querySelectorAll('.sv-mail').forEach(x => x.classList.toggle('on', x === m)); m && m.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, paint, destroy: () => kill && kill() };
+};
+async function svPull(s, btn) {
+  const key = aiGet(AI_KEY); if (!key) { toast('Add your Anthropic API key in Settings → AI'); ST.settings.setTab = 'AI'; return openSettings(); }
+  btn.disabled = true; btn.textContent = 'Reading the thread…';
+  const thread = s.mails.map((m, i) => `--- Message ${i + 1}\nFrom: ${m.fromName || ''} <${m.from || ''}>\nTo: ${m.to}\nDate: ${m.date ? new Date(m.date).toISOString().slice(0, 16) : ''}\nSubject: ${m.subject}\n\n${emlSplitQuote(m.text || '')[0].slice(0, 6000)}`).join('\n\n');
+  try {
+    const j = await aiCall({ model: aiModel(), max_tokens: 900, system: 'You extract facts from an email thread. Use only what the thread says. Reply with one JSON object and nothing else.', messages: [{ role: 'user', content: thread + '\n\nReturn JSON: {"dates":[{"date":"short date as written","what":"what happens then"}],"decisions":["short decision"],"people":[{"name":"name","role":"role or team if stated"}]}' }] }, key);
+    const t = (j.content || []).filter(b => b.type === 'text').map(b => b.text).join(''), mm = t.match(/\{[\s\S]*\}/), o = JSON.parse(mm ? mm[0] : t);
+    checkpoint(); s.pulled = { dates: (o.dates || []).slice(0, 8), decisions: (o.decisions || []).slice(0, 8).map(String), people: (o.people || []).slice(0, 10), at: now() }; save();
+  } catch (e) { toast(e.message || 'Could not read the thread', 5000); }
+  if (SV.ctl && SV.ctl.paint) SV.ctl.paint();
+}
+
+/* Podcasts, files and plain notes */
+function svGeneric(s, el) {
+  const yt = s.url && ytId(s.url);
+  el.append(h('div', { class: 'wsp-card sv-gen' },
+    s.image ? h('img', { class: 'sv-ogimg', src: s.image, alt: '', referrerpolicy: 'no-referrer' }) : null,
+    s.blobId && /^image\//.test(s.mime || '') ? h('img', { class: 'sv-ogimg', src: Blobs.url(s.blobId), alt: s.fileName || '' }) : null,
+    s.blobId && /^audio\//.test(s.mime || '') ? h('audio', { controls: '', src: Blobs.url(s.blobId), class: 'sv-audio' }) : null,
+    h('b', null, srcTitle(s)), s.desc ? h('p', null, s.desc) : null,
+    h('div', { class: 'hb-row' }, s.url ? h('a', { class: 'hb-btn hb-solid', href: s.url, target: '_blank', rel: 'noopener' }, 'Open ' + hostOf(s.url) + ' ↗') : null, s.blobId ? h('a', { class: 'hb-btn', href: Blobs.url(s.blobId), download: s.fileName || 'file' }, 'Download ' + (s.fileName || 'file')) : null, hbBtn('Edit details', () => srcOpen(s.id))),
+    strip(s.html || '').trim() ? h('div', { class: 'rt sv-gnotes', html: s.html }) : null));
+  return { anchor: () => null };
+}
 
 /* one-time: move the old Home "Inbox" checklist and Unsorted tray items into the Inbox board */
 function oneInbox() {
