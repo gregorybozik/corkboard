@@ -421,7 +421,7 @@ function renderCard(c, inCol) {
   const R = RENDER[c.type]; el.append(R ? R(c) : h('div', { class: 'note-body' }, TYPE_NAME[c.type] || c.type));
   if (c.caption != null) el.append(h('div', { class: 'caption', 'data-edit': 'caption', 'data-ph': 'Add a caption…' }, c.caption));
   const rx = Object.entries(c.reactions || {}); if (rx.length) el.append(h('div', { class: 'reacts' }, rx.map(([e, n]) => h('button', { class: 'react', 'data-act': 'react', 'data-emoji': e, title: 'Remove reaction' }, e + (n > 1 ? ' ' + n : '')))));
-  if (c.comments?.length) el.append(h('button', { class: 'cmt-badge', 'data-act': 'comments', title: 'Comments' }, icon('addcomment'), String(c.comments.length)));
+  { const _cn = (c.comments?.length || 0) + (typeof rtOpenCount === 'function' ? rtOpenCount(c.data && c.data.html) : 0); if (_cn) el.append(h('button', { class: 'cmt-badge', 'data-act': 'comments', title: 'Comments' }, icon('addcomment'), String(_cn))); }
   if (!inCol && (RESIZE_W.has(c.type) || RESIZE_WH.has(c.type)) && !c.locked) { el.append(h('div', { class: 'resize', 'data-resize': 'w' })); if (RESIZE_WH.has(c.type)) el.append(h('div', { class: 'resize h', 'data-resize': 'h' })); }
   if (!inCol && !SCALE_NO.has(c.type) && !c.locked) for (const k of ['nw', 'ne', 'sw', 'se']) el.append(h('div', { class: 'sc-h', 'data-scale': k, title: 'Drag to scale · double-click to reset' }));
   if (!inCol) for (const k of ['n', 'e', 's', 'w']) el.append(h('div', { class: 'cn-dot', 'data-conn': k, title: 'Drag to connect' }));
@@ -555,17 +555,17 @@ const RENDER = {
 };
 
 function msgEl(m, id, where) {
-  return h('div', { class: 'msg' }, h('div', { class: 'avatar' }, (m.author || 'Me').slice(0, 1).toUpperCase()), h('div', { class: 'mt' }, h('div', { class: 'mh' }, h('b', null, m.author || 'Me'), timeAgo(m.at)), h('div', { class: 'mx' }, m.text)), h('button', { class: 'del', title: 'Delete', 'data-act': 'del-msg', 'data-msg': m.id, 'data-where': where, 'data-cid': id }, '×'));
+  return h('div', { class: 'msg' }, h('div', { class: 'avatar' }, (m.author || 'Me').slice(0, 1).toUpperCase()), h('div', { class: 'mt' }, h('div', { class: 'mh' }, h('b', null, m.author || 'Me'), timeAgo(m.at)), (m.html ? h('div', { class: 'mx rt', html: m.html }) : h('div', { class: 'mx' }, m.text))), h('button', { class: 'del', title: 'Delete', 'data-act': 'del-msg', 'data-msg': m.id, 'data-where': where, 'data-cid': id }, '×'));
 }
 function composer(id, where) {
-  const inp = h('input', { placeholder: 'Write a comment…', 'data-nodrag': '1' });
-  const send = () => { const t = inp.value.trim(); if (!t) return; addComment(id, where, t); };
-  inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); send(); } });
+  const inp = h('div', { class: 'rt cmt-in', 'data-ph': 'Write a comment…', 'data-nodrag': '1', role: 'textbox', 'aria-label': 'Write a comment' }); inp.contentEditable = 'true';
+  const send = () => { const html = rtSan(inp.innerHTML), t = rtText(html); if (!t) return; inp.innerHTML = ''; addComment(id, where, t, html); };
+  inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey && (e.metaKey || e.ctrlKey || !rtInList())) { e.preventDefault(); send(); } });
   return h('div', { class: 'cmt-compose' }, h('div', { class: 'avatar' }, (ST.settings.name || 'Me').slice(0, 1).toUpperCase()), inp, h('button', { onclick: send }, 'Send'));
 }
-function addComment(id, where, text) {
+function addComment(id, where, text, html) {
   checkpoint();
-  const c = ST.cards[id], m = { id: uid(), text, at: now(), author: ST.settings.name || 'Me' };
+  const c = ST.cards[id], m = { id: uid(), text, html: html || '', at: now(), author: ST.settings.name || 'Me' };
   if (where === 'card') c.data.thread.push(m); else c.comments.push(m);
   c.updatedAt = now(); save(); rerenderCard(id);
   if (where === 'card') setTimeout(() => $(`#cards [data-id="${id}"] .cmt-compose input`)?.focus(), 0);
@@ -1430,7 +1430,7 @@ function ctxTools() {
   if (S.selLine && ST.lines[S.selLine]) return lineTools(ST.lines[S.selLine]);
   const ids = selTopIds(); if (!ids.length) return null;
   const T = TOOLS(ids), c = ST.cards[ids[0]];
-  if (S.editing && S.editing.rich) return [...fmtTools(S.editing.el), 'sep', T.color, T.more];
+  if (S.editing && S.editing.rich) return [T.color, T.more];
   if (ids.length > 1) return [T.color, T.labels, T.reactions, 'sep', T.more];
   switch (c.type) {
     case 'note': return noteTools(c, T);
@@ -1829,7 +1829,7 @@ function openDoc(id) {
   body.addEventListener('input', () => { mark(); c.data.html = body.innerHTML; });
   body.addEventListener('paste', e => { e.preventDefault(); document.execCommand('insertText', false, e.clipboardData.getData('text/plain')); });
   const bar = h('div', { class: 'docedit-bar' }, h('button', { class: 'tbtn', onclick: () => close() }, h('span', { html: ICON.back, style: { width: '16px', height: '16px', display: 'block' } }), 'Back to board'), h('div', { style: { flex: 1 } }));
-  const fill = () => { bar.querySelectorAll('.fmt').forEach(x => x.remove()); for (const f of fmtTools(body)) { const b = h('button', { class: 'ib fmt' + (f.active ? ' on' : ''), title: f.label, html: ICON[f.icon] }); b.addEventListener('mousedown', e => e.preventDefault()); b.addEventListener('click', () => { f.fn(b); fill(); }); bar.append(b); } };
+  const fill = () => { bar.querySelectorAll('.fmt').forEach(x => x.remove()); for (const f of []) { const b = h('button', { class: 'ib fmt' + (f.active ? ' on' : ''), title: f.label, html: ICON[f.icon] }); b.addEventListener('mousedown', e => e.preventDefault()); b.addEventListener('click', () => { f.fn(b); fill(); }); bar.append(b); } };
   fill(); body.addEventListener('keyup', fill); body.addEventListener('mouseup', fill);
   const ov = h('div', { class: 'docedit' }, bar, h('div', { class: 'docedit-scroll' }, h('div', { class: 'docedit-page' }, title, body)));
   document.body.append(ov); body.focus();
@@ -15866,23 +15866,23 @@ const SV_KINDS = [['note', 'Note', 'note'], ['hl', 'Highlight', 'hl'], ['task', 
 function svAnchorNow() { try { return SV.ctl && SV.ctl.anchor ? SV.ctl.anchor() : null; } catch (_) { return null; } }
 function svAnchorLabel() { const el = $('.sv-at'); if (!el) return; const a = svUI.qa || svAnchorNow(); const t = a ? 'at ' + a.label : ''; if (el.textContent !== t) el.textContent = t; }
 function svBuildNotebook(s, nb) {
-  const ta = h('textarea', { class: 'sv-in', rows: '2', placeholder: 'Add a note…', 'aria-label': 'New note' });
+  const ta = h('div', { class: 'sv-in rt', 'data-ph': 'Add a note…  (Enter to save)', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'New note' }); ta.contentEditable = 'true';
   const kinds = h('div', { class: 'sv-kinds', role: 'radiogroup', 'aria-label': 'Note type' });
   const paintKinds = () => kinds.replaceChildren(...SV_KINDS.map(([k, l, ic]) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(svUI.kind === k), class: svUI.kind === k ? 'on' : '', onclick: () => { svUI.kind = k; paintKinds(); ta.focus(); } }, wsIco(ic, 12), l)));
   paintKinds();
   const quote = h('div', { class: 'sv-quote', hidden: '' });
   SV.setQuote = (q, a) => { svUI.quote = q || null; svUI.qa = q ? a : null; if (q) { svUI.kind = 'hl'; paintKinds(); quote.hidden = false; quote.replaceChildren(h('span', null, '“' + q.slice(0, 220) + (q.length > 220 ? '…' : '') + '”'), h('button', { class: 'sv-lkx', 'aria-label': 'Clear quote', onclick: () => SV.setQuote(null) }, '×')); } else quote.hidden = true; svAnchorLabel(); };
-  const add = () => svAddNote(s, ta.value);
-  ta.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); add(); } if (e.key === 'Escape') ta.blur(); });
+  const add = () => svAddNote(s, ta.innerHTML);
+  ta.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey && (e.metaKey || e.ctrlKey || !rtInList())) { e.preventDefault(); add(); } if (e.key === 'Escape') ta.blur(); });
   const tabs = h('div', { class: 'sv-tabs', role: 'tablist' });
   nb.append(tabs, h('div', { class: 'sv-comp' }, h('div', { class: 'sv-box' }, quote, ta, h('div', { class: 'sv-cr' }, kinds, h('span', { class: 'sv-at' }), h('span', { class: 'hb-gap' }), hbBtn('Add', add, 'hb-solid')))), h('div', { class: 'sv-list' }), h('div', { class: 'sv-refs' }));
-  SV.clearInput = () => { ta.value = ''; SV.setQuote(null); svUI.kind = 'note'; paintKinds(); };
+  SV.clearInput = () => { ta.innerHTML = ''; SV.setQuote(null); svUI.kind = 'note'; paintKinds(); };
 }
 function svAddNote(s, text) {
-  text = (text || '').trim(); const q = svUI.quote;
+  const html0 = rtSan(String(text || '')); text = rtText(html0); const q = svUI.quote;
   if (!text && !q) return toast('Write a note first');
   const a = svUI.qa || svAnchorNow(), kind = q && svUI.kind === 'note' ? 'hl' : svUI.kind;
-  checkpoint(); const n = { id: uid(), a: a || null, text, quote: q || '', kind, at: now() };
+  checkpoint(); const n = { id: uid(), a: a || null, text, html: text ? html0 : '', quote: q || '', kind, at: now() };
   if (kind === 'task') { const it = svMakeTask(s, n); if (it) n.taskId = it.id; }
   s.anch.push(n); s.updatedAt = now(); if (s.status === 'queued') s.status = 'progress'; save();
   SV.clearInput && SV.clearInput(); svPaintList(s); if (kind === 'task') toast('Task added' + (s.projects.find(refExists) ? ' to ' + refInfo(s.projects.find(refExists)).title : ' to your Inbox'));
@@ -15898,7 +15898,7 @@ function svMakeTask(s, n) {
 }
 function svToBoard(s, n) {
   const proj = s.projects.find(k => refExists(k) && wsBoardId(k)) || s.areas.find(k => refExists(k) && wsBoardId(k));
-  const html = `<p>${esc(n.quote ? '“' + n.quote + '” ' : '')}${esc(n.text || '')}</p><p><em>${esc(srcTitle(s))}${n.a ? ' · ' + esc(n.a.label) : ''}</em></p>`;
+  const html = `<p>${esc(n.quote ? '“' + n.quote + '” ' : '')}${n.html || esc(n.text || '')}</p><p><em>${esc(srcTitle(s))}${n.a ? ' · ' + esc(n.a.label) : ''}</em></p>`;
   let c = null;
   if (proj) { const bid = wsBoardId(proj); c = wsAddCard('b:' + bid, 'note', { html }); if (c) toast('Added to ' + refInfo(proj).title + '’s board'); }
   if (!c) { c = hbAdd('note', { html }); toast('Added to the Inbox board'); }
@@ -15907,14 +15907,14 @@ function svToBoard(s, n) {
 function svNoteRow(s, n) {
   const f = n.taskId && findTask(n.taskId), done = f && f.item.done;
   const menu = h('button', { class: 'sv-ib sm', 'aria-label': 'Note options', onclick: e => { e.stopPropagation(); showMenuAt(menu, [
-    { label: 'Edit', fn: () => askText(menu, 'Edit note', n.text || '', v => { checkpoint(); n.text = (v || '').trim(); if (!n.text && !n.quote) s.anch.splice(s.anch.indexOf(n), 1); save(); svPaintList(s); }) },
+    { label: 'Edit', fn: () => svEditInline(s, n) },
     n.kind !== 'task' ? { label: 'Make a task', fn: () => { checkpoint(); const it = svMakeTask(s, n); if (it) { n.taskId = it.id; n.kind = 'task'; } save(); svPaintList(s); toast('Task added'); } } : f ? { label: 'Open task', fn: () => openTask(n.taskId) } : null,
     { label: n.cardId && ST.cards[n.cardId] ? 'Send to a board again' : 'Send to a board', fn: () => { checkpoint(); svToBoard(s, n); svPaintList(s); } },
     '-', { label: 'Delete', danger: true, fn: () => { checkpoint(); s.anch.splice(s.anch.indexOf(n), 1); save(); svPaintList(s); try { SV.ctl && SV.ctl.paint && SV.ctl.paint(); } catch (_) { } } }].filter(Boolean)); } }, wsIco('more', 14));
   const ck = n.kind === 'task' ? h('button', { class: 'sv-ck' + (done ? ' on' : ''), role: 'checkbox', 'aria-checked': String(!!done), 'aria-label': 'Done', disabled: f ? null : '', onclick: () => { if (!f) return; checkpoint(); f.item.done = !f.item.done; if (f.item.done) f.item.doneAt = now(); f.card.updatedAt = now(); save(); svPaintList(s); scheduleSidebar(); } }, done ? wsIco('check', 11) : null) : h('span', { class: 'sv-k ' + n.kind }, wsIco(n.kind === 'hl' ? 'hl' : 'note', 13));
-  return h('div', { class: 'sv-n ' + n.kind + (done ? ' done' : '') },
+  return h('div', { class: 'sv-n ' + n.kind + (done ? ' done' : ''), 'data-n': n.id },
     n.a ? h('button', { class: 'sv-anc', title: 'Jump here', onclick: () => svSeek(n.a) }, n.a.label) : h('span', { class: 'sv-anc none' }, '—'),
-    h('div', { class: 'sv-nt' }, n.quote ? h('blockquote', null, n.quote) : null, n.text ? h('div', { class: 'sv-nx' }, ck, h('span', null, n.text)) : n.kind === 'task' ? h('div', { class: 'sv-nx' }, ck, h('span', null, n.quote ? 'Follow up' : '')) : null,
+    h('div', { class: 'sv-nt' }, n.quote ? h('blockquote', null, n.quote) : null, n.text ? h('div', { class: 'sv-nx' }, ck, n.html ? h('span', { class: 'rt sv-rt', html: n.html }) : h('span', null, n.text)) : n.kind === 'task' ? h('div', { class: 'sv-nx' }, ck, h('span', null, n.quote ? 'Follow up' : '')) : null,
       n.cardId && ST.cards[n.cardId] ? h('span', { class: 'sv-tag' }, 'On a board') : null), menu);
 }
 function svSeek(a) { try { if (SV.ctl && SV.ctl.seek) SV.ctl.seek(a); } catch (e) { console.warn(e); } }
@@ -16043,7 +16043,7 @@ SV_STAGES.article = function (s, el) {
   function paint() {
     const ps = svParas(s.reader);
     const words = ps.join(' ').split(/\s+/).length;
-    bar.replaceChildren(h('span', { class: 'rs-pill on' }, wsIco('globe', 12), s.reader ? 'Reader view' : 'Link only'), open, hbBtn(s.reader ? 'Edit text' : 'Paste article text', edit), h('span', { class: 'hb-gap' }), s.reader ? h('span', { class: 'hb-muted sv-rmin' }, `${Math.max(1, Math.round(words / 230))} min read · ${Math.round(maxPct)}% read`) : null);
+    bar.replaceChildren(...[h('span', { class: 'rs-pill on' }, wsIco('globe', 12), s.reader ? 'Reader view' : 'Link only'), open, hbBtn(s.reader ? 'Edit text' : 'Paste article text', edit), h('span', { class: 'hb-gap' }), s.reader ? h('span', { class: 'hb-muted sv-rmin' }, `${Math.max(1, Math.round(words / 230))} min read · ${Math.round(maxPct)}% read`) : null].filter(Boolean));
     if (!ps.length) { body.replaceChildren(h('div', { class: 'wsp-card sv-setup' }, s.image ? h('img', { class: 'sv-ogimg', src: s.image, alt: '', referrerpolicy: 'no-referrer' }) : null, h('b', null, srcTitle(s)), s.desc ? h('p', null, s.desc) : null,
       h('p', { class: 'hb-muted' }, 'Corkboard can’t load most websites by itself. Paste the article text to read it here with highlights and pinned notes.'), h('div', { class: 'hb-row' }, hbBtn('Paste article text', edit, 'hb-solid'), open))); return; }
     const hls = s.anch.filter(n => n.kind === 'hl' && n.a && n.a.t === 'para');
@@ -16594,6 +16594,356 @@ function tmSettings() {
   bg.addEventListener('pointerdown', ev => { if (ev.target === bg) close(); }); bg.addEventListener('keydown', ev => { if (ev.key === 'Escape') close(); });
   document.body.append(bg); m.querySelector('select')?.focus();
 }
+
+/* ===== Release 21 · one formatting system for all writing ===== */
+const RT_SEL = '.rt[contenteditable="true"], [data-rich="1"][contenteditable="true"], .pv-body .bt[contenteditable="true"], .pv-body .bcap[contenteditable="true"]';
+const RTS = { last: null, busy: false };
+function rtEd(n) {
+  const el = n && (n.nodeType === 1 ? n : n.parentElement); if (!el || !el.closest) return null;
+  const e = el.closest('[contenteditable="true"]'); return e && e.matches(RT_SEL) && !e.closest('.ac-res') ? e : null;
+}
+const rtIsPage = el => !!(el && el.matches && el.matches('.pv-body .bt, .pv-body .bcap'));
+const rtFire = el => { if (el) el.dispatchEvent(new Event('input', { bubbles: true })); };
+const rtText = html => strip(html || '').replace(/​/g, '').replace(/ /g, ' ').trim();
+function rtInList() { const s = getSelection(); const n = s.rangeCount && s.getRangeAt(0).startContainer; const el = n && (n.nodeType === 1 ? n : n.parentElement); return !!(el && el.closest && el.closest('li')); }
+
+/* ---- sanitising pasted / stored HTML ---- */
+const RT_OK = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'S', 'STRIKE', 'DEL', 'CODE', 'A', 'UL', 'OL', 'LI', 'P', 'DIV', 'BR', 'H1', 'H2', 'H3', 'BLOCKQUOTE', 'PRE', 'HR', 'SPAN', 'SUB', 'SUP']);
+const RT_DROP = new Set(['SCRIPT', 'STYLE', 'META', 'LINK', 'TITLE', 'IFRAME', 'OBJECT', 'EMBED', 'IMG', 'SVG', 'VIDEO', 'AUDIO', 'INPUT', 'BUTTON', 'SELECT', 'TEXTAREA', 'FORM', 'NOSCRIPT', 'TEMPLATE', 'HEAD']);
+function rtSan(html) {
+  const d = document.createElement('div'); d.innerHTML = html || '';
+  const wrap = (node, tag) => { const w = document.createElement(tag); node.parentNode.insertBefore(w, node); w.append(node); return w; };
+  const walk = n => {
+    for (const c of [...n.childNodes]) {
+      if (c.nodeType === 8) { c.remove(); continue; }
+      if (c.nodeType !== 1) continue;
+      const t = c.tagName;
+      if (RT_DROP.has(t)) { c.remove(); continue; }
+      walk(c);
+      const st = c.style || {}, fw = st.fontWeight, ours = c.classList && (c.classList.contains('cmt-mark') || c.classList.contains('rt-math') || c.classList.contains('ilink') || c.classList.contains('mention'));
+      if (ours) { for (const a of [...c.attributes]) if (!/^(class|data-cmt|data-tex|data-ref|data-date|contenteditable)$/.test(a.name)) c.removeAttribute(a.name); continue; }
+      if ((t === 'B' || t === 'STRONG') && fw && (fw === 'normal' || +fw < 600)) { c.replaceWith(...c.childNodes); continue; }
+      if (/^H[4-6]$/.test(t)) { const r = document.createElement('h3'); r.append(...c.childNodes); c.replaceWith(r); continue; }
+      if (t === 'SPAN' || t === 'FONT') {
+        let inner = c; const kids = [...c.childNodes]; const frag = document.createDocumentFragment(); frag.append(...kids);
+        let node = frag;
+        const tags = []; if (fw === 'bold' || +fw >= 600) tags.push('b'); if (st.fontStyle === 'italic') tags.push('i');
+        const td = (st.textDecoration || '') + ' ' + (st.textDecorationLine || ''); if (/underline/.test(td)) tags.push('u'); if (/line-through/.test(td)) tags.push('s');
+        if (tags.length) { let outer = null, cur = null; for (const tg of tags) { const e = document.createElement(tg); if (!outer) outer = e; else cur.append(e); cur = e; } cur.append(frag); node = outer; }
+        c.replaceWith(node); continue;
+      }
+      if (!RT_OK.has(t)) { c.replaceWith(...c.childNodes); continue; }
+      const keep = {};
+      if (t === 'A') { const href = c.getAttribute('href') || ''; if (/^(https?:|mailto:|tel:)/i.test(href)) keep.href = href; keep.target = '_blank'; keep.rel = 'noopener'; }
+      if ((t === 'UL') && c.classList.contains('cl')) keep.class = 'cl';
+      if (t === 'LI' && c.dataset.ck != null) keep['data-ck'] = c.dataset.ck;
+      for (const a of [...c.attributes]) c.removeAttribute(a.name);
+      for (const [k, v] of Object.entries(keep)) c.setAttribute(k, v);
+    }
+  };
+  walk(d); return d.innerHTML.replace(/​/g, '');
+}
+
+/* ---- caret helpers ---- */
+function rtCaretOff(ed) { const s = getSelection(); if (!s.rangeCount) return 0; const r = document.createRange(); r.selectNodeContents(ed); r.setEnd(s.focusNode, s.focusOffset); return r.toString().length; }
+function rtSetCaret(ed, off) {
+  ed.focus({ preventScroll: true }); const w = document.createTreeWalker(ed, NodeFilter.SHOW_TEXT); let n, left = off, last = null;
+  while ((n = w.nextNode())) { last = n; if (left <= n.data.length) { const r = document.createRange(); r.setStart(n, left); r.collapse(true); const s = getSelection(); s.removeAllRanges(); s.addRange(r); return; } left -= n.data.length; }
+  const r = document.createRange(); if (last) { r.setStart(last, last.data.length); } else { r.selectNodeContents(ed); r.collapse(false); } const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+}
+function rtSnap(ed) { RTS.pre = { el: ed, html: ed.innerHTML, caret: rtCaretOff(ed) }; }
+function rtSnapDone(ed) { if (RTS.pre && RTS.pre.el === ed) RTS.last = { ...RTS.pre, after: ed.innerHTML, t: Date.now() }; RTS.pre = null; }
+function rtLine(ed) {
+  const s = getSelection(); if (!s.rangeCount || !s.isCollapsed) return null; const r = s.getRangeAt(0);
+  const n = r.startContainer, el = n.nodeType === 1 ? n : n.parentElement;
+  let blk = el.closest('div,p,li,h1,h2,h3,blockquote,pre'); if (!blk || !ed.contains(blk)) blk = ed;
+  const lr = document.createRange(); lr.setStart(blk, 0); lr.setEnd(r.startContainer, r.startOffset);
+  for (const br of blk.querySelectorAll('br,hr')) { const p = br.parentNode, i = [...p.childNodes].indexOf(br) + 1; try { if (lr.comparePoint(p, i) === 0) lr.setStart(p, i); } catch (_) { } }
+  return { blk, range: lr, text: lr.toString().replace(/ /g, ' ') };
+}
+
+/* ---- block types ("Turn into", "/" menu, Markdown, shortcuts) ---- */
+const RT_TURN = [['text', 'Text', 'T'], ['h1', 'Heading 1', 'H1'], ['h2', 'Heading 2', 'H2'], ['h3', 'Heading 3', 'H3'], ['bullet', 'Bulleted list', '•'], ['number', 'Numbered list', '1.'], ['todo', 'Checklist', '☐'], ['quote', 'Quote', '❝'], ['code', 'Code block', '</>']];
+function rtBlockKind(ed) {
+  if (inChecklist()) return 'todo'; try { if (document.queryCommandState('insertUnorderedList')) return 'bullet'; if (document.queryCommandState('insertOrderedList')) return 'number'; } catch (_) { }
+  const s = getSelection(); const n = s.rangeCount && s.getRangeAt(0).startContainer; const el = n && (n.nodeType === 1 ? n : n.parentElement); const b = el && el.closest('h1,h2,h3,blockquote,pre');
+  return b && ed.contains(b) ? { H1: 'h1', H2: 'h2', H3: 'h3', BLOCKQUOTE: 'quote', PRE: 'code' }[b.tagName] : 'text';
+}
+function rtTurn(ed, k) {
+  if (rtIsPage(ed)) { const bk = ed.closest('.blk'), f = bk && findBlock(bk.dataset.bid); if (f && f.b.type !== k) { if (k === 'divider') { checkpoint(); const n = nb('divider'); insertBlockAfter(f, n); touch(); renderBody({ bid: f.b.id }); } else convertBlock(f, k); } return; }
+  ed.focus({ preventScroll: true });
+  const cur = rtBlockKind(ed);
+  if (cur === 'todo' && k !== 'todo') toggleChecklist(ed);
+  else if (cur === 'bullet' && k !== 'bullet' && k !== 'todo') document.execCommand('insertUnorderedList');
+  else if (cur === 'number' && k !== 'number') document.execCommand('insertOrderedList');
+  switch (k) {
+    case 'text': if (cur !== 'bullet' && cur !== 'number' && cur !== 'todo') document.execCommand('formatBlock', false, '<div>'); break;
+    case 'h1': case 'h2': case 'h3': document.execCommand('formatBlock', false, cur === k ? '<div>' : `<${k}>`); break;
+    case 'bullet': if (cur === 'todo') { toggleChecklist(ed); break; } if (cur !== 'bullet') document.execCommand('insertUnorderedList'); break;
+    case 'number': if (cur !== 'number') document.execCommand('insertOrderedList'); break;
+    case 'todo': if (cur !== 'todo') toggleChecklist(ed); break;
+    case 'quote': document.execCommand('formatBlock', false, cur === 'quote' ? '<div>' : '<blockquote>'); break;
+    case 'code': document.execCommand('formatBlock', false, cur === 'code' ? '<div>' : '<pre>'); break;
+    case 'divider': document.execCommand('insertHorizontalRule'); break;
+  }
+  rtFire(ed);
+}
+function rtCode(ed) {
+  const s = getSelection(); if (!s.rangeCount || s.isCollapsed) return toast('Select some text first');
+  const n = s.anchorNode, cd = (n.nodeType === 1 ? n : n.parentElement).closest('code');
+  if (cd && ed.contains(cd)) { const r = document.createRange(); r.selectNodeContents(cd); s.removeAllRanges(); s.addRange(r); cd.replaceWith(...cd.childNodes); }
+  else document.execCommand('insertHTML', false, `<code>${esc(s.toString())}</code>​`);
+  rtFire(ed);
+}
+const RT_TXT = [['Gray', '#8B8D98'], ['Red', '#E5484D'], ['Orange', '#F76B15'], ['Yellow', '#D9A400'], ['Green', '#30A46C'], ['Blue', '#3E63DD'], ['Purple', '#8E4EC6'], ['Pink', '#D6409F']];
+const RT_HL = [['Yellow', 'rgba(255, 212, 0, 0.38)'], ['Green', 'rgba(48, 164, 108, 0.28)'], ['Blue', 'rgba(62, 99, 221, 0.26)'], ['Purple', 'rgba(142, 78, 198, 0.26)'], ['Pink', 'rgba(214, 64, 159, 0.24)'], ['Red', 'rgba(229, 72, 77, 0.26)'], ['Gray', 'rgba(139, 141, 152, 0.28)']];
+function rtStyleCmd(cmd, v) { document.execCommand('styleWithCSS', false, true); document.execCommand(cmd, false, v); document.execCommand('styleWithCSS', false, false); }
+function rtClearProp(ed, prop) {
+  const s = getSelection(); if (!s.rangeCount) return; const r = s.getRangeAt(0);
+  for (const el of ed.querySelectorAll('[style],font[color]')) { if (!r.intersectsNode(el)) continue; if (el.tagName === 'FONT' && prop === 'color') { el.removeAttribute('color'); continue; } el.style[prop] = ''; if (!el.getAttribute('style')) el.removeAttribute('style'); if ((el.tagName === 'SPAN' || el.tagName === 'FONT') && !el.attributes.length) el.replaceWith(...el.childNodes); }
+}
+function rtColorMenu(ed, btn) {
+  const keep = getSelection().getRangeAt(0).cloneRange(), r0 = btn.getBoundingClientRect();
+  const go = fn => () => { restoreSel(keep); fn(); rtFire(ed); };
+  const sw = (c, bg) => h('span', { class: 'rt-sw', style: bg ? { background: c } : { color: c } }, 'A');
+  showMenu(r0.left, r0.bottom + 4, [{ info: 'Text color' }, { label: 'Default', fn: go(() => rtClearProp(ed, 'color')) }, ...RT_TXT.map(([n, c]) => ({ label: h('span', { class: 'rt-mi' }, sw(c), n), fn: go(() => rtStyleCmd('foreColor', c)) })),
+    '-', { info: 'Highlight' }, { label: 'None', fn: go(() => rtClearProp(ed, 'backgroundColor')) }, ...RT_HL.map(([n, c]) => ({ label: h('span', { class: 'rt-mi' }, sw(c, 1), n), fn: go(() => rtStyleCmd('hiliteColor', c)) }))]);
+}
+function rtRef(ed, btn) {
+  if (!rtIsPage(ed)) return refPickForEditor(btn, ed);
+  const rr = getSelection().getRangeAt(0).cloneRange(), rc = rr.getBoundingClientRect();
+  refPicker(rc.left, rc.bottom + 8, it => { ed.focus({ preventScroll: true }); const s2 = getSelection(); s2.removeAllRanges(); s2.addRange(rr); if (it.ref.startsWith('d:')) insertInline(ed, dateMentionHtml(it.ref.slice(2))); else insertInline(ed, `<a class="ilink mention" data-ref="${esc(it.ref)}" contenteditable="false">${esc(refLabel(it.ref))}</a>&nbsp;`); rtFire(ed); }, () => restoreSel(rr));
+}
+
+/* ---- math (KaTeX from jsDelivr; plain text if blocked) ---- */
+const KX = 'https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/';
+let KXP = null;
+function rtKatexCss() { if (!document.querySelector('link[data-katex]')) document.head.append(h('link', { rel: 'stylesheet', href: KX + 'katex.min.css', 'data-katex': '1' })); }
+function rtKatex() { if (window.katex) return Promise.resolve(window.katex); rtKatexCss(); if (!KXP) { KXP = svLoadScript(KX + 'katex.min.js', () => !!window.katex).then(() => window.katex); KXP.catch(() => { KXP = null; }); } return KXP; }
+async function rtMathHtml(tex) { try { const k = await rtKatex(); return k.renderToString(tex, { throwOnError: false }); } catch (_) { return null; } }
+function rtMath(ed, anchor, old) {
+  const s = getSelection(), keep = s.rangeCount ? s.getRangeAt(0).cloneRange() : null, init = old ? old.dataset.tex : (keep ? keep.toString() : '');
+  askText(anchor, 'Equation (LaTeX), e.g. a^2 + b^2 = c^2', init, async v => {
+    v = (v || '').trim(); if (!v) return; const html = await rtMathHtml(v);
+    const span = `<span class="rt-math${html ? '' : ' raw'}" contenteditable="false" data-tex="${esc(v)}">${html || esc(v)}</span>`;
+    if (old && old.isConnected) { const t = document.createElement('div'); t.innerHTML = span; old.replaceWith(t.firstChild); rtFire(ed); return; }
+    if (keep) restoreSel(keep); else ed.focus(); document.execCommand('insertHTML', false, span + ' '); rtFire(ed);
+  });
+}
+
+/* ---- comments on text ---- */
+const rtCmts = () => (ST && (ST.tcm || (ST.tcm = {}))) || {};
+function rtCmtCss() {
+  let st = document.getElementById('rt-cmt-css'); if (!st) { st = h('style', { id: 'rt-cmt-css' }); document.head.append(st); }
+  const off = Object.values(rtCmts()).filter(c => c.deleted || (c.resolved && !ST.settings.rtShowRes)).map(c => `[data-cmt="${c.id}"]`);
+  const res = ST.settings.rtShowRes ? Object.values(rtCmts()).filter(c => c.resolved && !c.deleted).map(c => `[data-cmt="${c.id}"]`) : [];
+  st.textContent = (off.length ? off.join(',') + '{background:none!important;border-bottom:0!important;cursor:inherit!important}' : '') + (res.length ? res.join(',') + '{background:none!important;border-bottom:2px dotted rgba(139,141,152,.7)!important}' : '');
+}
+function rtOpenCount(html) { if (!html || html.indexOf('data-cmt') < 0) return 0; const ids = new Set([...html.matchAll(/data-cmt="([^"]+)"/g)].map(m => m[1])); let n = 0; for (const id of ids) { const c = rtCmts()[id]; if (c && !c.resolved && !c.deleted) n++; } return n; }
+function rtComment(ed) {
+  const s = getSelection(); if (!s.rangeCount || s.isCollapsed) return toast('Select some text to comment on');
+  const r = s.getRangeAt(0); if (!ed.contains(r.commonAncestorContainer)) return;
+  checkpoint(); const id = uid(), quote = r.toString().replace(/\s+/g, ' ').trim().slice(0, 300);
+  const span = document.createElement('span'); span.className = 'cmt-mark'; span.dataset.cmt = id;
+  try { span.append(r.extractContents()); r.insertNode(span); } catch (e) { return toast('Can’t comment across these blocks; select less text'); }
+  rtCmts()[id] = { id, quote, at: now(), author: ST.settings.name || 'Me', thread: [], resolved: false };
+  s.removeAllRanges(); hideFmtBar(); rtFire(ed); save(); rtCmtCss();
+  rtCmtPop(span, true);
+}
+function rtCmtUnwrap(id) { for (const m of document.querySelectorAll(`[data-cmt="${id}"]`)) { const ed = m.closest('[contenteditable="true"]'); m.replaceWith(...m.childNodes); if (ed) rtFire(ed); } }
+function rtCmtPop(mark, isNew) {
+  document.querySelector('.rt-cpop')?.remove();
+  const c = rtCmts()[mark.dataset.cmt]; if (!c) return;
+  const pop = h('div', { class: 'pop rt-cpop', role: 'dialog', 'aria-label': 'Comment' }); document.body.append(pop);
+  const close = () => { pop.remove(); document.removeEventListener('pointerdown', out, true); document.removeEventListener('keydown', esc_, true); if (isNew && !c.thread.length) { delete rtCmts()[c.id]; rtCmtUnwrap(c.id); save(); rtCmtCss(); } };
+  const out = e => { if (!pop.contains(e.target) && !e.target.closest('.menu')) close(); };
+  const esc_ = e => { if (e.key === 'Escape' && pop.isConnected) { e.stopPropagation(); close(); } };
+  const paint = () => {
+    const inp = h('div', { class: 'rt rt-cin', 'data-ph': c.thread.length ? 'Reply…' : 'Write a comment…', role: 'textbox', 'aria-label': 'Comment' }); inp.contentEditable = 'true';
+    const send = () => { const html = rtSan(inp.innerHTML), text = rtText(html); if (!text) return; checkpoint(); c.thread.push({ id: uid(), text, html, at: now(), author: ST.settings.name || 'Me' }); isNew = false; save(); paint(); };
+    inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey && (e.metaKey || e.ctrlKey || !rtInList())) { e.preventDefault(); send(); } });
+    pop.replaceChildren(
+      h('div', { class: 'rt-cq' }, '“' + c.quote + '”'),
+      ...c.thread.map(m => h('div', { class: 'rt-cm' }, h('div', { class: 'rt-ch' }, h('b', null, m.author || 'Me'), h('span', null, timeAgo(m.at)), h('button', { class: 'rt-cx', title: 'Delete reply', 'aria-label': 'Delete reply', onclick: () => { checkpoint(); c.thread = c.thread.filter(x => x !== m); save(); paint(); } }, '×')), h('div', { class: 'rt', html: m.html || esc(m.text) }))),
+      h('div', { class: 'rt-cbox' }, inp, h('button', { class: 'btn primary', onclick: send }, c.thread.length ? 'Reply' : 'Comment')),
+      c.thread.length ? h('div', { class: 'rt-cf' },
+        h('button', { class: 'mini', onclick: () => { checkpoint(); c.resolved = !c.resolved; save(); rtCmtCss(); close(); toast(c.resolved ? 'Comment resolved' : 'Comment reopened'); } }, c.resolved ? 'Reopen' : '✓ Resolve'),
+        h('button', { class: 'mini danger', onclick: () => { checkpoint(); c.deleted = true; rtCmtUnwrap(c.id); save(); rtCmtCss(); close(); toast('Comment deleted'); } }, 'Delete')) : null);
+    const rc = mark.getBoundingClientRect(); pop.style.left = Math.max(8, Math.min(innerWidth - 336, rc.left)) + 'px';
+    const top = rc.bottom + 8; pop.style.top = (top + pop.offsetHeight > innerHeight - 8 ? Math.max(8, rc.top - pop.offsetHeight - 8) : top) + 'px';
+    setTimeout(() => inp.focus(), 0);
+  };
+  paint();
+  setTimeout(() => { document.addEventListener('pointerdown', out, true); document.addEventListener('keydown', esc_, true); }, 0);
+}
+document.addEventListener('click', e => {
+  const m = e.target.closest && e.target.closest('.cmt-mark'); if (!m) return;
+  const c = rtCmts()[m.dataset.cmt]; if (!c || c.deleted || (c.resolved && !ST.settings.rtShowRes)) return;
+  if (!getSelection().isCollapsed) return; rtCmtPop(m, false);
+});
+
+/* ---- floating bar (replaces the page-only bar; works in every writing area) ---- */
+function rtBarBtn(label, title, fn, cls, key) { const b = h('button', { class: 'fb ' + (cls || ''), title, 'aria-label': title, 'data-k': key || '' }, label); b.addEventListener('mousedown', e => e.preventDefault()); b.addEventListener('pointerdown', e => e.stopPropagation()); b.onclick = e => { const ed = RTS.barEd; if (ed && ed.isConnected) fn(ed, b, e); }; return b; }
+function rtBuildBar() {
+  const ex = (cmd) => (ed) => { document.execCommand(cmd); rtFire(ed); updateFmtBar(); };
+  const sep = () => h('i', { class: 'fb-sep' });
+  const bar = h('div', { class: 'fmtbar rt-bar', 'data-v': '21', role: 'toolbar', 'aria-label': 'Text formatting' },
+    rtBarBtn(h('span', { class: 'fb-a' }, 'A'), 'Text color and highlight', (ed, b) => rtColorMenu(ed, b), 'fb-col'), sep(),
+    rtBarBtn(h('b', null, 'B'), 'Bold  ⌘B', ex('bold'), '', 'bold'), rtBarBtn(h('i', null, 'I'), 'Italic  ⌘I', ex('italic'), '', 'italic'), rtBarBtn(h('u', null, 'U'), 'Underline  ⌘U', ex('underline'), '', 'underline'), rtBarBtn(h('s', null, 'S'), 'Strikethrough  ⌘⇧S', ex('strikeThrough'), '', 'strikeThrough'),
+    rtBarBtn('⌫', 'Clear formatting  ⌘\\', ed => { document.execCommand('removeFormat'); rtClearProp(ed, 'color'); rtClearProp(ed, 'backgroundColor'); rtFire(ed); updateFmtBar(); }, 'fb-clr'), sep(),
+    rtBarBtn(wsIco('link', 15), 'Link  ⌘K', () => { const bar = $('.fmtbar'); if (bar) linkInBar(bar); }), rtBarBtn('@', 'Link to a page, board or card', (ed, b) => rtRef(ed, b)), sep(),
+    rtBarBtn('</>', 'Inline code  ⌘E', ed => rtCode(ed), 'mono'), rtBarBtn('√x', 'Inline equation', (ed, b) => rtMath(ed, b), 'mono'), sep(),
+    rtBarBtn(h('span', { class: 'fb-turn' }, h('span', { class: 'fb-tl' }, 'Text'), ' ▾'), 'Turn into', (ed, b) => { const r0 = b.getBoundingClientRect(), keep = getSelection().getRangeAt(0).cloneRange(), cur = rtIsPage(ed) ? (findBlock(ed.closest('.blk')?.dataset.bid) || {}).b?.type : rtBlockKind(ed);
+      showMenu(r0.left, r0.bottom + 4, [{ info: 'Turn into' }, ...RT_TURN.map(([k, l]) => ({ label: l, check: cur === k, fn: () => { restoreSel(keep); rtTurn(ed, k); } }))]); }, 'fb-tbtn'), sep(),
+    rtBarBtn(h('span', { class: 'fb-cm' }, wsIco('note', 14), 'Comment'), 'Comment  ⌘⇧M', ed => rtComment(ed), 'fb-cmt'));
+  return bar;
+}
+updateFmtBar = function () {
+  const s = getSelection(); if (!s.rangeCount || s.isCollapsed) return hideFmtBar();
+  const r = s.getRangeAt(0), ed = rtEd(r.commonAncestorContainer); if (!ed) return hideFmtBar();
+  let bar = document.getElementsByClassName('fmtbar')[0];
+  if (bar && bar.dataset.v !== '21') { bar.remove(); bar = null; }
+  if (bar && bar.querySelector('.fb-link')) return;
+  if (!bar) { bar = rtBuildBar(); document.body.append(bar); }
+  RTS.barEd = ed;
+  for (const b of bar.querySelectorAll('[data-k]')) { const k = b.dataset.k; if (!k) continue; let on = false; try { on = document.queryCommandState(k); } catch (_) { } b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
+  const tl = bar.querySelector('.fb-tl'); if (tl) { const cur = rtIsPage(ed) ? (findBlock(ed.closest('.blk')?.dataset.bid) || {}).b?.type : rtBlockKind(ed); tl.textContent = (RT_TURN.find(x => x[0] === cur) || ['', 'Text'])[1].replace('Bulleted list', 'Bullets').replace('Numbered list', 'Numbers'); }
+  const rc = r.getBoundingClientRect(), bw = bar.offsetWidth, bh = bar.offsetHeight || 40;
+  bar.style.left = Math.max(8, Math.min(innerWidth - bw - 8, rc.left + rc.width / 2 - bw / 2)) + 'px';
+  bar.style.top = (rc.top - bh - 8 < 8 ? rc.bottom + 8 : rc.top - bh - 8) + 'px';
+};
+
+/* ---- keyboard shortcuts (same everywhere) ---- */
+document.addEventListener('keydown', e => {
+  const mod = e.metaKey || e.ctrlKey, k = (e.key || '').toLowerCase(), stop = () => { e.preventDefault(); e.stopPropagation(); };
+  if (mod && !e.altKey && !e.shiftKey && (k === '/' || e.code === 'Slash')) { if (rtEd(e.target) || !isTypingTarget(e.target)) { stop(); rtSheet(); } return; }
+  const ed = rtEd(e.target); if (!ed) return;
+  if (mod && !e.shiftKey && !e.altKey && k === 'z' && RTS.last && RTS.last.el === ed && ed.innerHTML === RTS.last.after && Date.now() - RTS.last.t < 60000) { stop(); const L = RTS.last; RTS.last = null; ed.innerHTML = L.html; rtSetCaret(ed, L.caret); rtFire(ed); return; }
+  if (mod && e.shiftKey && !e.altKey && k === 'm') { stop(); rtComment(ed); return; }
+  if (rtIsPage(ed)) return; /* pages keep their own handler for the rest (same keys) */
+  if (mod && !e.altKey && !e.shiftKey) {
+    if (k === 'b' || k === 'i' || k === 'u') { stop(); document.execCommand({ b: 'bold', i: 'italic', u: 'underline' }[k]); rtFire(ed); return; }
+    if (k === 'k') { stop(); if (getSelection().isCollapsed) { toast('Select some text first'); return; } updateFmtBar(); const bar = $('.fmtbar'); if (bar) linkInBar(bar); return; }
+    if (k === 'e') { stop(); rtCode(ed); return; }
+    if (k === '\\') { stop(); document.execCommand('removeFormat'); rtClearProp(ed, 'color'); rtClearProp(ed, 'backgroundColor'); rtFire(ed); return; }
+  }
+  if (mod && e.shiftKey && !e.altKey) {
+    if (k === 's') { stop(); document.execCommand('strikeThrough'); rtFire(ed); return; }
+    if (k === 'h') { stop(); rtStyleCmd('hiliteColor', RT_HL[0][1]); rtFire(ed); return; }
+    if (['Digit7', 'Digit8', 'Digit9'].includes(e.code)) { stop(); const t = { Digit7: 'number', Digit8: 'bullet', Digit9: 'todo' }[e.code]; rtTurn(ed, rtBlockKind(ed) === t ? 'text' : t); return; }
+  }
+  if (mod && e.altKey && !e.shiftKey && /^Digit[0-3]$/.test(e.code)) { stop(); rtTurn(ed, ['text', 'h1', 'h2', 'h3'][+e.code[5]]); return; }
+}, true);
+
+/* ---- Markdown as you type + "/" menu ---- */
+const RT_INLINE = [['*', /\*\*([^*\s](?:[^*]*?[^*\s])?)\*\*$/, 'b', 0, 1], ['*', /(?:^|[^*\w])(\*([^*\s](?:[^*]*?[^*\s])?)\*)$/, 'i', 1, 2], ['~', /~~([^~\s](?:[^~]*?[^~\s])?)~~$/, 's', 0, 1], ['`', /`([^`\s](?:[^`]*?[^`\s])?|[^`\s])`$/, 'code', 0, 1], ['_', /(?:^|[^_\w])(_([^_\s](?:[^_]*?[^_\s])?)_)$/, 'i', 1, 2]];
+function rtInlineMd(ed, ch) {
+  const s = getSelection(); if (!s.rangeCount || !s.isCollapsed) return false;
+  const n = s.focusNode, off = s.focusOffset; if (!n || n.nodeType !== 3) return false;
+  if (n.parentElement.closest('code,pre,.rt-math,a,.bcode')) return false;
+  const before = n.data.slice(0, off);
+  for (const [c, re, tag, gf, gi] of RT_INLINE) {
+    if (c !== ch) continue; const m = re.exec(before); if (!m) continue;
+    const full = m[gf], inner = m[gi], start = off - full.length; if (start < 0) continue;
+    rtSnap(ed); RTS.busy = true;
+    const rg = document.createRange(); rg.setStart(n, start); rg.setEnd(n, off); s.removeAllRanges(); s.addRange(rg);
+    document.execCommand('insertHTML', false, `<${tag}>${esc(inner)}</${tag}>` + (tag === 'code' ? '​' : ''));
+    const cmd = { b: 'bold', i: 'italic', s: 'strikeThrough' }[tag]; if (cmd) { try { if (document.queryCommandState(cmd)) document.execCommand(cmd); } catch (_) { } }
+    RTS.busy = false; rtSnapDone(ed); return true;
+  }
+  return false;
+}
+const RT_BLOCK_MD = [[/^#\s$/, 'h1'], [/^##\s$/, 'h2'], [/^###\s$/, 'h3'], [/^[-*+]\s$/, 'bullet'], [/^\d+[.)]\s$/, 'number'], [/^\[ ?\]\s$/, 'todo'], [/^\[x\]\s$/i, 'todox'], [/^[>"]\s$/, 'quote']];
+function rtBlockMd(ed, ch) {
+  const L = rtLine(ed); if (!L) return false;
+  if (L.blk !== ed && L.blk.closest('li,h1,h2,h3,blockquote,pre') && ed.contains(L.blk.closest('li,h1,h2,h3,blockquote,pre'))) return false;
+  let k = null;
+  if (ch === ' ' || ch === ' ') { const r = RT_BLOCK_MD.find(([re]) => re.test(L.text)); k = r && r[1]; }
+  else if (ch === '-' && L.text === '---') k = 'divider';
+  else if (ch === '`' && L.text === '```') k = 'code';
+  if (!k) return false;
+  rtSnap(ed); RTS.busy = true;
+  let LL = L; if (L.blk === ed) { document.execCommand('formatBlock', false, '<div>'); LL = rtLine(ed) || L; }
+  LL.range.deleteContents(); const s = getSelection(), c = document.createRange();
+  if (LL.blk !== ed && !LL.blk.textContent.length && !LL.blk.querySelector('br,img,.rt-math')) { LL.blk.innerHTML = '<br>'; c.setStart(LL.blk, 0); } else c.setStart(LL.range.startContainer, LL.range.startOffset);
+  c.collapse(true); s.removeAllRanges(); s.addRange(c);
+  if (k === 'todox') { rtTurn(ed, 'todo'); const li = inChecklist() && getSelection().getRangeAt(0).startContainer; const el = li && (li.nodeType === 1 ? li : li.parentElement).closest('li'); if (el) el.dataset.ck = '1'; }
+  else rtTurn(ed, k);
+  RTS.busy = false; rtSnapDone(ed); return true;
+}
+function rtSlash(ed) {
+  const s = getSelection(); if (!s.rangeCount) return; const r = s.getRangeAt(0).cloneRange(); let rc = r.getBoundingClientRect(); if (!rc.left && !rc.top) rc = ed.getBoundingClientRect();
+  const pick = k => { ed.focus({ preventScroll: true }); s.removeAllRanges(); s.addRange(r); const n = r.startContainer;
+    if (n.nodeType === 3 && r.startOffset > 0 && n.data[r.startOffset - 1] === '/') { const d = document.createRange(); d.setStart(n, r.startOffset - 1); d.setEnd(n, r.startOffset); d.deleteContents(); }
+    if (k === 'math') return rtMath(ed, ed); rtTurn(ed, k); };
+  showMenu(rc.left, rc.bottom + 6, [{ info: 'Turn this line into' }, ...RT_TURN.map(([k, l, g]) => ({ label: h('span', { class: 'rt-mi' }, h('span', { class: 'rt-g' }, g), l), fn: () => pick(k) })), { label: h('span', { class: 'rt-mi' }, h('span', { class: 'rt-g' }, '—'), 'Divider'), fn: () => pick('divider') }, { label: h('span', { class: 'rt-mi' }, h('span', { class: 'rt-g' }, '√x'), 'Equation'), fn: () => pick('math') }]);
+}
+document.addEventListener('input', e => {
+  if (RTS.busy) return; const ed = rtEd(e.target); if (!ed) return;
+  if (RTS.last && RTS.last.el === ed && ed.innerHTML !== RTS.last.after) RTS.last = null;
+  if (e.inputType !== 'insertText' || !e.data) return; const ch = e.data.slice(-1);
+  if (rtInlineMd(ed, ch)) { if (!rtIsPage(ed)) rtFire(ed); return; }
+  if (rtIsPage(ed)) return; /* pages already turn "# ", "- ", "[] ", "/" into blocks */
+  if (rtBlockMd(ed, ch)) return;
+  if (ch === '/') { const L = rtLine(ed); if (L && L.text === '/') rtSlash(ed); }
+}, true);
+
+/* ---- paste: keep bold, italic, links and lists; drop outside fonts and colors ---- */
+document.addEventListener('paste', e => {
+  const ed = rtEd(e.target); if (!ed || rtIsPage(ed)) return; const cd = e.clipboardData; if (!cd || (cd.files && cd.files.length)) return;
+  const html = cd.getData('text/html'); if (!html) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  const body = /<body[^>]*>([\s\S]*)<\/body>/i.exec(html); document.execCommand('insertHTML', false, rtSan(body ? body[1] : html)); rtFire(ed);
+}, true);
+
+/* ---- math: double-click to edit ---- */
+document.addEventListener('dblclick', e => { const m = e.target.closest && e.target.closest('.rt-math'); if (!m) return; const ed = rtEd(m.parentNode); if (!ed) return; e.preventDefault(); e.stopPropagation(); rtMath(ed, m, m); }, true);
+
+/* ---- ⌘/ shortcut sheet ---- */
+function rtSheet() {
+  const rows = [['Bold', '⌘ B'], ['Italic', '⌘ I'], ['Underline', '⌘ U'], ['Strikethrough', '⌘ ⇧ S'], ['Inline code', '⌘ E'], ['Link', '⌘ K'], ['Highlight', '⌘ ⇧ H'], ['Clear formatting', '⌘ \\'], ['Comment on selection', '⌘ ⇧ M'],
+    ['Heading 1 / 2 / 3', '⌘ ⌥ 1 / 2 / 3'], ['Plain text', '⌘ ⌥ 0'], ['Bullets', '⌘ ⇧ 8'], ['Numbers', '⌘ ⇧ 7'], ['Checklist', '⌘ ⇧ 9'], ['This sheet', '⌘ /']];
+  const md = [['**bold**', 'bold'], ['*italic*  or  _italic_', 'italic'], ['~~strike~~', 'strikethrough'], ['`code`', 'inline code'], ['# , ## , ### then space', 'heading 1–3'], ['- then space', 'bullets'], ['1. then space', 'numbers'], ['[] then space', 'checklist'], ['> then space', 'quote'], ['---', 'divider'], ['/ on an empty line', 'block menu']];
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent); const fix = s => mac ? s : s.replace(/⌘/g, 'Ctrl').replace(/⌥/g, 'Alt').replace(/⇧/g, 'Shift');
+  const tog = h('input', { type: 'checkbox' }); tog.checked = !!ST.settings.rtShowRes; tog.onchange = () => { ST.settings.rtShowRes = tog.checked; save(); rtCmtCss(); };
+  modal([h('h3', null, 'Text formatting'), h('p', { class: 'rt-sh-p' }, 'The same keys work in pages, note cards, the Notes tab, Journal, the Resources notebook, task notes and comments.'),
+    h('div', { class: 'rt-sh' }, h('div', null, h('h4', null, 'Shortcuts'), h('div', { class: 'kb' }, rows.flatMap(([a, b]) => [h('div', null, a), h('div', null, fix(b).split(' / ').map((x, i) => h('span', null, i ? ' / ' : '', ...x.split(' ').map(y => h('kbd', null, y))))) ]))),
+      h('div', null, h('h4', null, 'Type to format'), h('div', { class: 'kb' }, md.flatMap(([a, b]) => [h('div', null, h('code', null, a)), h('div', null, b)])), h('p', { class: 'rt-sh-p' }, fix('Press ⌘ Z right after a conversion to undo it.')))),
+    h('label', { class: 'rt-sh-t' }, tog, ' Show resolved comments')]);
+}
+
+/* ---- wiring for the other writing areas ---- */
+function svEditInline(s, n) {
+  const row = document.querySelector(`.sv-n[data-n="${n.id}"]`); if (!row) return;
+  const nt = row.querySelector('.sv-nt'); const ed = h('div', { class: 'rt sv-edit', role: 'textbox', 'aria-label': 'Edit note', html: n.html || esc(n.text || '').replace(/\n/g, '<br>') }); ed.contentEditable = 'true';
+  const old = nt.querySelector('.sv-nx'); if (old) old.replaceWith(ed); else nt.append(ed);
+  let t = 0; const commit = () => { const html = rtSan(ed.innerHTML), text = rtText(html); n.html = html; n.text = text; save(); };
+  ed.addEventListener('input', () => { clearTimeout(t); t = setTimeout(commit, 300); });
+  const done = () => { clearTimeout(t); checkpoint(); commit(); if (!n.text && !n.quote) s.anch.splice(s.anch.indexOf(n), 1); save(); svPaintList(s); };
+  ed.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey))) { e.preventDefault(); done(); } });
+  ed.addEventListener('focusout', () => setTimeout(() => { if (!ed.isConnected || ed.contains(document.activeElement) || document.querySelector('.menu, .fmtbar .fb-link, .rt-cpop, .modal-bg')) return; done(); }, 200));
+  rtSetCaret(ed, 1e9);
+}
+(function rtInit() { if (!ST || !ST.settings) return setTimeout(rtInit, 250); rtCmtCss(); try { if (JSON.stringify(ST.cards || {}).indexOf('rt-math') >= 0 || JSON.stringify(ST.pages || {}).indexOf('rt-math') >= 0) rtKatexCss(); } catch (_) { } })();
+
+/* ---- touch: keyboard accessory row in every writing area ---- */
+{ const _ku = kbUpdate; kbUpdate = function () {
+  const a = document.activeElement, ed = a && rtEd(a), touch = matchMedia('(pointer:coarse)').matches || (window.visualViewport && innerHeight - visualViewport.height > 120);
+  let mine = document.querySelector('.kbbar.rt-kb');
+  if (!ed || rtIsPage(ed) || !touch) { if (mine) { mine.remove(); document.body.classList.remove('kbbar-on'); } return _ku.apply(this, arguments); }
+  if (kbEl) { kbEl.remove(); kbEl = null; }
+  document.body.classList.add('kbbar-on');
+  if (mine) return;
+  const cur = () => rtEd(document.activeElement);
+  const btn = (label, title, fn) => { const b = h('button', { class: 'kbb', title, 'aria-label': title }, label); b.addEventListener('pointerdown', e => e.preventDefault()); b.addEventListener('click', e => { const x = cur(); if (x) fn(x, e.currentTarget); }); return b; };
+  mine = h('div', { class: 'kbbar rt-kb' },
+    btn('Aa ▾', 'Turn into', (x, b) => { const r = b.getBoundingClientRect(), k0 = rtBlockKind(x); showMenu(r.left, Math.max(8, r.top - 330), RT_TURN.map(([k, l]) => ({ label: l, check: k0 === k, fn: () => rtTurn(x, k) }))); }),
+    btn(h('b', null, 'B'), 'Bold', x => { document.execCommand('bold'); rtFire(x); }), btn(h('i', null, 'I'), 'Italic', x => { document.execCommand('italic'); rtFire(x); }), btn(h('u', null, 'U'), 'Underline', x => { document.execCommand('underline'); rtFire(x); }),
+    btn('🔗', 'Link', () => { if (getSelection().isCollapsed) return toast('Select some text first'); updateFmtBar(); const bar = $('.fmtbar'); if (bar) linkInBar(bar); }),
+    btn('💬', 'Comment', x => rtComment(x)),
+    btn('↶', 'Undo', x => { document.execCommand('undo'); rtFire(x); }), btn('↷', 'Redo', x => { document.execCommand('redo'); rtFire(x); }));
+  document.body.append(mine);
+}; }
 
 /* one-time: move the old Home "Inbox" checklist and Unsorted tray items into the Inbox board */
 function oneInbox() {
