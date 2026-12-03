@@ -16297,6 +16297,304 @@ function svGeneric(s, el) {
   return { anchor: () => null };
 }
 
+/* ===== Release 20 · Focus "Time" tab (Timeline + Reports combined) ===== */
+const TM_PAL = ['#4F7CF0', '#22C55E', '#14B8A6', '#A78BFA', '#F59E0B', '#EC4899', '#EF4444', '#38BDF8', '#84CC16', '#F97316', '#E879F9', '#94A3B8'];
+const TM_NONE = '#6B7280';
+Object.assign(WS_SV, { hand: '<path d="M8 13V5a2 2 0 0 1 4 0v6M12 11V4a2 2 0 0 1 4 0v8M16 9a2 2 0 0 1 4 0v5a8 8 0 0 1-16 0v-3a2 2 0 0 1 4 0"/>', zap: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>' });
+if (!WS_SV.gear) WS_SV.gear = '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>';
+const TMV = { colors: new Map(), timer: 0, drag: false };
+function tmUnassigned(e) { return !e.ro && !e.taskId && !e.pageId && !e.srcId && !e.paraKey && !e.hub && !eBoard(e) && !eClient(e); }
+function tmOwner(e) {
+  let p = null; try { p = paraOwner(e); } catch (_) { }
+  if (p) {
+    const parts = p.label.split(' · '), kind = parts.length > 1 ? parts[0] : '', label = parts.length > 1 ? parts.slice(1).join(' · ') : p.label;
+    let ctx = null; try {
+      if (p.key.startsWith('src:')) { const s = srcById(p.key.slice(4)); const k = s && [...(s.projects || []), ...(s.areas || [])][0]; ctx = k ? ctxOf(k) : null; }
+      else if (!p.key.startsWith('hub:')) ctx = ctxOf(p.key);
+    } catch (_) { }
+    return { key: p.key, label, kind, color: p.color, ctx };
+  }
+  const b = eBoard(e); if (b) return { key: 'b:' + b, label: boardName(b), kind: 'Board', color: (ST.boards[b] && ST.boards[b].color) || ttColorOf(b), ctx: ctxOfBoard(b) };
+  const c = eClient(e); if (c) return { key: 'c:' + c.id, label: c.name || 'Client', kind: 'Client', color: c.color, ctx: null };
+  if (e.ro && e.src === 'focus') return { key: 'fs', label: 'Focus sessions', kind: '', color: '#94A3B8', ctx: null };
+  return { key: '-', label: 'Needs a project', kind: '', color: TM_NONE, ctx: null, none: true };
+}
+/* one distinct color per owner, stable across a week */
+function tmPaint(ents) {
+  const mins = new Map(), info = new Map();
+  for (const e of ents) { const o = tmOwner(e); info.set(o.key, o); mins.set(o.key, (mins.get(o.key) || 0) + eMins(e)); }
+  const used = new Set(), out = new Map();
+  for (const k of [...mins.keys()].sort((a, b) => mins.get(b) - mins.get(a))) {
+    const o = info.get(k); if (o.none) { out.set(k, TM_NONE); continue; }
+    let c = (o.color || '').toLowerCase(); if (!c || used.has(c) || c === TM_NONE.toLowerCase()) c = (TM_PAL.find(x => !used.has(x.toLowerCase())) || ttColorOf(k)).toLowerCase();
+    used.add(c); out.set(k, c);
+  }
+  TMV.colors = out; return out;
+}
+const tmCol = k => TMV.colors.get(k) || TM_NONE;
+function tmRangeOf(view, day) { if (view === 'week') { const a = weekStartStr(day), b = addDays(a, 6); return { a, b, from: tMid(a), to: tMid(addDays(b, 1)) }; } return { a: day, b: day, from: tMid(day), to: tMid(addDays(day, 1)) }; }
+const tmDayEnts = d => ttAll(tMid(d), tMid(addDays(d, 1))).filter(e => ymd(new Date(e.start)) === d);
+const tmSum = ents => ents.reduce((s, e) => s + eMins(e), 0);
+const tmIdKey = e => e.taskId ? 't:' + e.taskId : e.pageId ? 'p:' + e.pageId : e.srcId ? 's:' + e.srcId : e.label ? 'l:' + e.label : e.note ? 'n:' + e.note : 'o';
+/* merge back-to-back entries of the same thing, then fold runs of quick switches */
+function tmBlocks(ents, fold) {
+  const bl = [];
+  for (const e of ents) {
+    const o = tmOwner(e), last = bl[bl.length - 1];
+    if (last && !last.live && last.key === o.key && last.id === tmIdKey(e) && e.start - last.end <= 2 * T_MIN && e.start >= last.start) { last.parts.push(e); last.end = Math.max(last.end, e.end); last.live = !!e.live; last.ro = last.ro && e.ro; last.srcs.add(e.src); continue; }
+    bl.push({ key: o.key, owner: o, id: tmIdKey(e), parts: [e], start: e.start, end: e.end, live: !!e.live, ro: !!e.ro, srcs: new Set([e.src]) });
+  }
+  for (const b of bl) b.mins = b.parts.reduce((s, e) => s + eMins(e), 0);
+  if (!fold) return bl;
+  const out = []; let run = [];
+  const flush = () => { if (run.length >= 2) out.push({ sw: true, parts: run.flatMap(b => b.parts), blocks: run, start: run[0].start, end: Math.max(...run.map(b => b.end)), mins: run.reduce((s, b) => s + b.mins, 0), key: 'sw:' + run[0].start }); else out.push(...run); run = []; };
+  for (const b of bl) { const short = b.mins < 5 && !b.live; if (short && (!run.length || b.start - run[run.length - 1].end <= 5 * T_MIN)) run.push(b); else { flush(); if (short) run.push(b); else out.push(b); } }
+  flush(); return out;
+}
+function tmLanes(items, minMs) {
+  minMs = minMs || 0;
+  const lanes = [], place = new Map(); let cluster = [], cEnd = 0;
+  const flush = () => { const n = Math.max(1, ...cluster.map(x => x.l + 1)); for (const x of cluster) place.set(x.b, { l: x.l, n }); cluster = []; lanes.length = 0; };
+  for (const b of [...items].sort((x, y) => x.start - y.start)) { if (cluster.length && b.start >= cEnd) flush(); let l = 0; while (lanes[l] && lanes[l] > b.start) l++; const ve = Math.max(b.end, b.start + minMs); lanes[l] = ve; cluster.push({ b, l }); cEnd = Math.max(cEnd, ve); }
+  flush(); return place;
+}
+const tmSrcIco = s => s === 'focus' ? 'late' : s === 'manual' ? 'edit' : s === 'timer' ? 'play' : 'zap';
+const tmSrcLab = b => b.live ? 'running' : b.srcs.has('focus') ? 'focus session' : b.srcs.has('manual') ? 'added by hand' : b.srcs.has('timer') ? 'timer' : 'auto';
+function tmOpenBlock(b, anchor) {
+  if (b.parts.length === 1) return ttEdit(b.parts[0]);
+  showMenuAt(anchor, b.parts.map(e => ({ label: `${tClock(e.start)}–${e.live ? 'now' : tClock(e.end)} · ${fmtHM(eMins(e))} · ${eLabel(e)}`, fn: () => ttEdit(e) })));
+}
+function tmFocusStats(d) {
+  const ss = FT().sessions.filter(s => s.date === d && s.actual >= 1);
+  return { n: ss.length, mins: ss.reduce((s, x) => s + x.actual, 0), planned: ss.reduce((s, x) => s + (x.planned || 0), 0) };
+}
+
+/* ---- Focus tabs: Timer · Overview · Time ---- */
+{ const _t = ttTabs; ttTabs = function () {
+  const el = _t.apply(this, arguments), tl = el.querySelector('.ft-tl'); if (!tl) return el;
+  const btns = [...tl.querySelectorAll('.ft-tab')], tlB = btns.find(b => b.textContent === 'Timeline'), rpB = btns.find(b => b.textContent === 'Reports');
+  const on = S.fvTab === 'time';
+  const tb = h('button', { class: 'ft-tab' + (on ? ' on' : ''), role: 'tab', 'aria-selected': String(on), onclick: () => { S.fvTab = 'time'; renderFocusView(); } }, 'Time');
+  if (tlB) tlB.replaceWith(tb); else tl.append(tb); if (rpB) rpB.remove();
+  if (on) tl.querySelectorAll('.ft-tab').forEach(b => { if (b !== tb) { b.classList.remove('on'); b.setAttribute('aria-selected', 'false'); } });
+  return el;
+}; }
+{ const _rf = renderFocusView; renderFocusView = function () {
+  if (S.fvTab === 'timeline' || S.fvTab === 'reports') S.fvTab = 'time';
+  if (S.fvTab !== 'time' || !$('.focusview')) { clearInterval(TMV.timer); return _rf.apply(this, arguments); }
+  tmRender($('.focusview'));
+}; }
+
+function tmRender(ov) {
+  const prev = ov.querySelector('.tv-body'), y = prev ? prev.scrollTop : 0;
+  const t = TT(), view = S.tmView || 'day', day = S.ttDay || (S.ttDay = todayStr()), R = tmRangeOf(view, day), wk = tmRangeOf('week', day);
+  const wkEnts = ttAll(wk.from, wk.to); tmPaint(wkEnts);
+  const dEnts = tmDayEnts(day), ents = view === 'week' ? wkEnts : dEnts;
+  ov.innerHTML = '';
+  ov.append(h('div', { class: 'tv-top' }, dashHead('Focus & Time', 'Time'), ttTabs()));
+  const body = h('div', { class: 'tv-body tm-body' }); ov.append(body);
+  /* toolbar */
+  const f = s => parseYmd(s).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const label = view === 'week' ? `${f(R.a)} – ${f(R.b)}` : (day === todayStr() ? 'Today · ' : '') + parseYmd(day).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  const step = n => { S.ttDay = addDays(day, view === 'week' ? 7 * n : n); renderFocusView(); };
+  body.append(h('div', { class: 'tm-bar' }, seg([['day', 'Day'], ['week', 'Week']], view, v => { S.tmView = v; renderFocusView(); }),
+    h('button', { class: 'ib', 'aria-label': view === 'week' ? 'Previous week' : 'Previous day', html: ICON.back, onclick: () => step(-1) }),
+    h('b', { class: 'tm-lbl' }, label),
+    h('button', { class: 'ib ft-fwd', 'aria-label': view === 'week' ? 'Next week' : 'Next day', html: ICON.back, onclick: () => step(1) }),
+    day !== todayStr() ? h('button', { class: 'mini', onclick: () => { S.ttDay = todayStr(); renderFocusView(); } }, 'Today') : null,
+    h('span', { class: 'ft-sp' }),
+    h('button', { class: 'btn', onclick: () => ttNewEntry(day) }, '+ Add time'),
+    h('button', { class: 'btn', onclick: () => { if (!ents.length) return toast('Nothing to export here'); download(new Blob([ttCsv(ents, R)], { type: 'text/csv' }), `corkboard-time-${R.a}${R.b !== R.a ? '_' + R.b : ''}.csv`); } }, 'Export CSV'),
+    h('button', { class: 'ib tm-gear', 'aria-label': 'Time settings', title: 'Time settings', onclick: tmSettings }, wsIco('gear', 16))));
+  /* tiles for the selected day */
+  const tot = tmSum(dEnts), run = ttRunning(), isToday = day === todayStr(), fs = tmFocusStats(day);
+  const longest = tmBlocks(dEnts, false).sort((a, b) => b.mins - a.mins)[0];
+  const gd = +t.goalDay || 0;
+  const tile = (l, v, s, cls) => h('div', { class: 'tm-tile' + (cls ? ' ' + cls : '') }, h('span', null, l), h('b', null, v), h('small', null, s));
+  body.append(h('div', { class: 'tm-tiles' },
+    tile(isToday ? 'Tracked today' : 'Tracked', fmtHM(tot), [gd ? 'goal ' + fmtHM(gd * 60) : '', isToday && run ? 'running now' : '', !gd && !(isToday && run) ? `${dEnts.length} entr${dEnts.length === 1 ? 'y' : 'ies'}` : ''].filter(Boolean).join(' · ')),
+    tile('Focus sessions', fs.n ? fmtHM(fs.mins) : '—', fs.n ? `${fs.n} session${fs.n === 1 ? '' : 's'}${fs.planned ? ' · ' + fmtHM(fs.planned) + ' planned' : ''}` : 'none this day'),
+    tile('Longest stretch', longest ? fmtHM(longest.mins) : '—', longest ? `${tClock(longest.start)}–${longest.live ? 'now' : tClock(longest.end)} · ${longest.owner.label}` : 'nothing tracked')));
+  /* needs a project */
+  const un = ents.filter(tmUnassigned);
+  if (un.length) {
+    const sug = e => { const all = ttAll(e.start - 864e5 / 2, e.end + 864e5 / 2).filter(x => x !== e && !tmUnassigned(x) && eBoard(x)); let best = null, bd = Infinity; for (const x of all) { const d = Math.min(Math.abs(x.end - e.start), Math.abs(e.end - x.start)); if (d < bd) { bd = d; best = x; } } return best ? eBoard(best) : null; };
+    body.append(h('div', { class: 'tm-need' }, h('span', { class: 'tm-need-i' }, wsIco('hand', 16)), h('b', null, `${un.length} entr${un.length === 1 ? 'y needs' : 'ies need'} a project`),
+      h('div', { class: 'tm-need-l' }, ...un.slice(0, 4).map(e => { const b = sug(e);
+        return h('div', { class: 'tm-need-r' }, h('span', null, `${view === 'week' ? parseYmd(ymd(new Date(e.start))).toLocaleDateString(undefined, { weekday: 'short' }) + ' ' : ''}${tClock(e.start)}–${e.live ? 'now' : tClock(e.end)} · ${fmtHM(eMins(e))}${e.note ? ' · ' + e.note : ''}`),
+          b ? h('button', { class: 'mini', title: 'Assign to ' + boardName(b), onclick: () => { checkpoint(); e.boardId = b; save(); ttRefresh(); toast('Assigned to ' + boardName(b)); } }, boardName(b) + '?') : null,
+          h('button', { class: 'mini', onclick: () => ttEdit(e) }, 'Pick…')); }),
+        un.length > 4 ? h('span', { class: 'hb-muted' }, `+${un.length - 4} more`) : null)));
+  }
+  /* main + side panel */
+  const main = h('div', { class: 'tm-main' }), grid = h('div', { class: 'tm-grid' }, main, tmRail(day, dEnts, wkEnts, wk));
+  body.append(grid);
+  if (view === 'week') tmWeek(main, wk, wkEnts, day); else tmDay(main, day, dEnts);
+  /* more reports */
+  const more = h('details', { class: 'tm-more' }); if (S.tmMore) more.open = true;
+  more.append(h('summary', null, 'More reports', h('span', null, 'Month and 30-day ranges · time by board, client, task and tag · planned vs actual · billable')));
+  more.addEventListener('toggle', () => { S.tmMore = more.open; if (more.open && !more.querySelector('.ft-panel')) tmMoreFill(more); });
+  if (more.open) tmMoreFill(more);
+  body.append(more);
+  body.scrollTop = y;
+  clearInterval(TMV.timer); TMV.timer = setInterval(() => { const o = $('.focusview'); if (!o || S.fvTab !== 'time') return clearInterval(TMV.timer); if (TMV.drag || document.querySelector('.modal-bg, .menu') || S.ttDay !== todayStr()) return; renderFocusView(); }, 60000);
+}
+function tmMoreFill(more) {
+  const box = h('div', { class: 'tm-morebox' }); ttReports(box);
+  const ps = box.querySelectorAll('.ft-panel'); const last = ps[ps.length - 1]; if (last && /Clients/.test(last.textContent)) last.remove();
+  more.append(box);
+}
+
+/* ---- Day view ---- */
+function tmDay(main, day, ents) {
+  const ppm = 56 / 60, a = tMid(day), isToday = day === todayStr(), nowM = (Date.now() - a) / T_MIN;
+  let min0 = 7 * 60, max0 = 18 * 60;
+  for (const e of ents) { min0 = Math.min(min0, Math.floor((e.start - a) / T_MIN / 60) * 60); max0 = Math.max(max0, Math.ceil((e.end - a) / T_MIN / 60) * 60); }
+  min0 = Math.max(0, min0); max0 = Math.min(24 * 60, max0);
+  const Y = ms => (Math.max(min0, Math.min(max0, (ms - a) / T_MIN)) - min0) * ppm, H = (max0 - min0) * ppm;
+  const col = h('div', { class: 'tm-col', style: { height: H + 'px' } });
+  for (let m = min0; m <= max0; m += 60) col.append(h('i', { class: 'tm-hl', style: { top: (m - min0) * ppm + 'px' } }), h('span', { class: 'tm-hr', style: { top: (m - min0) * ppm + 'px' } }, new Date(2000, 0, 1, m / 60 % 24).toLocaleTimeString([], { hour: 'numeric' })));
+  const open = S.tmOpenSw || (S.tmOpenSw = new Set());
+  let items = tmBlocks(ents, true); items = items.flatMap(x => x.sw && open.has(x.key) ? x.blocks : [x]);
+  const place = tmLanes(items, 24 / ppm * T_MIN);
+  /* untracked gaps */
+  const solid = [...items].sort((x, y) => x.start - y.start); let reach = null, bottom = 0;
+  for (const b of solid) {
+    if (reach != null && b.start - reach >= 20 * T_MIN) { const gs = reach, ge = b.start, gt = Math.max(Y(gs), bottom) + 3;
+      col.append(h('div', { class: 'tm-gap', style: { top: gt + 'px', height: Math.max(20, Y(ge) - gt - 3) + 'px' } }, h('span', null, 'Untracked · ' + fmtHM((ge - gs) / T_MIN)),
+        h('button', { class: 'mini', onclick: () => { const e = { id: uid(), start: gs, end: ge, src: 'manual', taskId: null, boardId: null, clientId: null, note: '', label: '' }; checkpoint(); TT().entries.push(e); save(); ttEdit(e); } }, '+ Add'))); }
+    reach = reach == null ? b.end : Math.max(reach, b.end); bottom = Math.max(bottom, Y(b.start) + Math.max(22, Y(b.end) - Y(b.start)));
+  }
+  for (const b of items) {
+    const p = place.get(b), top = Y(b.start) + 1, hh = Math.max(22, Y(b.end) - Y(b.start) - 2), pos = { top: top + 'px', height: hh + 'px', left: `calc(${p.l / p.n * 100}% + 2px)`, width: `calc(${100 / p.n}% - 4px)` };
+    if (b.sw) {
+      col.append(h('button', { class: 'tm-sw', style: pos, title: 'Show each switch', onclick: () => { open.add(b.key); renderFocusView(); } },
+        h('span', { class: 'tm-dots' }, ...b.blocks.slice(0, 8).map(x => h('i', { style: { background: tmCol(x.key) } }))), `${b.blocks.length} quick switches · ${fmtHM(b.mins)} · tap to show`));
+      continue;
+    }
+    const c = tmCol(b.key), one = hh < 34, e0 = b.parts[0], name = eLabel(e0), own = b.owner.none ? 'Needs a project' : b.owner.label, same = name === own;
+    const meta = `${same ? (b.owner.kind || '') : own}${same && !b.owner.kind ? '' : ' · '}${tClock(b.start)}–${b.live ? 'now' : tClock(b.end)} · ${fmtHM(b.mins)}${b.parts.length > 1 ? ' · ' + b.parts.length + ' pieces' : ''}`;
+    const el = h('div', { class: 'tm-blk' + (one ? ' one' : '') + (b.live ? ' live' : '') + (b.owner.none ? ' none' : '') + (b.ro ? ' ro' : ''), style: { ...pos, '--bc': c }, tabindex: '0', role: 'button', 'aria-label': `${name}, ${own}, ${fmtHM(b.mins)}` },
+      h('b', null, name), h('span', null, meta),
+      hh >= 60 ? h('small', null, wsIco(tmSrcIco(b.live ? 'timer' : [...b.srcs][0]), 11), tmSrcLab(b)) : null);
+    el.onclick = () => { if (el._moved) { el._moved = false; return; } tmOpenBlock(b, el); };
+    el.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); tmOpenBlock(b, el); } });
+    const e = e0;
+    if (b.parts.length === 1 && !e.ro) {
+      el.append(h('div', { class: 'tm-h t', 'data-h': 't' })); if (!e.live) el.append(h('div', { class: 'tm-h b', 'data-h': 'b' }));
+      el.addEventListener('pointerdown', ev => {
+        if (ev.button) return; const mode = ev.target.dataset && ev.target.dataset.h || 'body'; if (mode === 'body' && ev.pointerType === 'touch') return;
+        ev.preventDefault(); try { el.setPointerCapture(ev.pointerId); } catch (x) { } const y0 = ev.clientY, s0 = e.start, e1 = e.end, g = (TT().grid || 15) * T_MIN; let ns = s0, ne = e1; el._moved = false; TMV.drag = true;
+        const mv = m2 => {
+          const dy = m2.clientY - y0; if (Math.abs(dy) > 4) el._moved = true; if (!el._moved) return; const dm = Math.round(dy / ppm / (TT().grid || 15)) * (TT().grid || 15) * T_MIN;
+          if (mode === 't') { ns = Math.min(snapT(s0 + dm), e1 - g); ne = e1; } else if (mode === 'b') { ns = s0; ne = Math.max(snapT(e1 + dm), s0 + g); } else { ns = snapT(s0 + dm); ne = ns + (e1 - s0); }
+          el.style.top = Y(ns) + 1 + 'px'; el.style.height = Math.max(22, Y(ne) - Y(ns) - 2) + 'px';
+        };
+        const up = () => { TMV.drag = false; el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); if (el._moved) { checkpoint(); e.start = ns; e.end = ne; save(); setTimeout(() => { el._moved = false; }, 0); ttRefresh(); } };
+        el.addEventListener('pointermove', mv); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+      });
+    }
+    col.append(el);
+  }
+  if (isToday && nowM >= min0 && nowM <= max0) col.append(h('div', { class: 'tm-now', style: { top: (nowM - min0) * ppm + 'px' } }));
+  const head = h('div', { class: 'tm-ch' }, h('b', null, parseYmd(day).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })), h('span', null, `${fmtHM(tmSum(ents))} tracked · snap ${TT().grid || 15} min`));
+  main.append(h('section', { class: 'tm-card tm-daycard' }, head, ents.length ? h('div', { class: 'tm-colwrap' }, col) : h('div', { class: 'tv-empty' }, isToday ? 'Nothing tracked yet today. Time in tasks, pages, boards, projects and resources is logged automatically; use Track time for anything else.' : 'No time tracked on this day.')));
+  if (ents.length && isToday) requestAnimationFrame(() => { const body = main.closest('.tv-body'); if (body && !body.scrollTop) { const nowEl = col.querySelector('.tm-now'); if (nowEl && nowEl.getBoundingClientRect().top > innerHeight - 80) nowEl.scrollIntoView({ block: 'center' }); } });
+}
+
+/* ---- Week view ---- */
+function tmWeek(main, wk, ents, sel) {
+  const days = Array.from({ length: 7 }, (_, i) => addDays(wk.a, i)), byDay = new Map(days.map(d => [d, []]));
+  for (const e of ents) { const d = ymd(new Date(e.start)); if (byDay.has(d)) byDay.get(d).push(e); }
+  const pick = d => { S.ttDay = d; renderFocusView(); }, openDay = d => { S.ttDay = d; S.tmView = 'day'; renderFocusView(); };
+  const strip = list => { const m = new Map(); for (const e of list) { const k = tmOwner(e).key; m.set(k, (m.get(k) || 0) + eMins(e)); } return h('div', { class: 'tm-strip' }, ...[...m].sort((x, y) => y[1] - x[1]).map(([k, v]) => h('i', { style: { flex: String(v), background: tmCol(k) } }))); };
+  const head = d => { const list = byDay.get(d), tot = tmSum(list), dt = parseYmd(d);
+    return h('button', { class: 'tm-wh' + (d === sel ? ' on' : '') + (d === todayStr() ? ' today' : ''), title: 'Show this day in the side panel', onclick: () => pick(d), ondblclick: () => openDay(d) },
+      h('span', null, h('b', null, dt.toLocaleDateString(undefined, { weekday: 'short' })), ' ', dt.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })),
+      h('strong', null, tot ? fmtHM(tot) : '—'), strip(list)); };
+  if (innerWidth <= 700) {
+    main.append(h('section', { class: 'tm-card' }, h('div', { class: 'tm-ch' }, h('b', null, 'Week'), h('span', null, 'Tap a day to open it')),
+      h('div', { class: 'tm-wlist' }, ...days.map(d => { const el = head(d); el.onclick = () => openDay(d); el.ondblclick = null; return el; }))));
+    return;
+  }
+  const ppm = 46 / 60; let min0 = 7 * 60, max0 = 18 * 60;
+  for (const e of ents) { const a = tMid(ymd(new Date(e.start))); min0 = Math.min(min0, Math.floor((e.start - a) / T_MIN / 60) * 60); max0 = Math.max(max0, Math.ceil((e.end - a) / T_MIN / 60) * 60); }
+  min0 = Math.max(0, min0); max0 = Math.min(24 * 60, max0); const Hh = (max0 - min0) * ppm;
+  const axis = h('div', { class: 'tm-wax', style: { height: Hh + 'px' } }); for (let m = min0; m <= max0; m += 60) axis.append(h('span', { style: { top: (m - min0) * ppm + 'px' } }, new Date(2000, 0, 1, m / 60 % 24).toLocaleTimeString([], { hour: 'numeric' }).replace(/\s?([AP])M/i, (_, x) => x.toLowerCase())));
+  const cols = days.map(d => {
+    const a = tMid(d), Y = ms => (Math.max(min0, Math.min(max0, (ms - a) / T_MIN)) - min0) * ppm, list = byDay.get(d), bl = tmBlocks(list, false), place = tmLanes(bl, 7 / ppm * T_MIN);
+    const c = h('div', { class: 'tm-wcol' + (d === sel ? ' on' : ''), style: { height: Hh + 'px' }, ondblclick: ev => { if (!ev.target.closest('.tm-wb')) openDay(d); } });
+    for (let m = min0 + 60; m < max0; m += 60) c.append(h('i', { class: 'tm-hl', style: { top: (m - min0) * ppm + 'px' } }));
+    for (const b of bl) { const p = place.get(b), top = Y(b.start) + 1, hh = Math.max(5, Y(b.end) - Y(b.start) - 2), name = b.owner.none ? '' : b.owner.label;
+      c.append(h('button', { class: 'tm-wb' + (b.owner.none ? ' none' : '') + (b.live ? ' live' : ''), style: { top: top + 'px', height: hh + 'px', left: `calc(${p.l / p.n * 100}% + 3px)`, width: `calc(${100 / p.n}% - 6px)`, background: b.owner.none ? null : tmCol(b.key) }, title: `${eLabel(b.parts[0])} · ${b.owner.label} · ${tClock(b.start)}–${b.live ? 'now' : tClock(b.end)} · ${fmtHM(b.mins)}`, 'aria-label': `${b.owner.label}, ${fmtHM(b.mins)}`, onclick: ev => { ev.stopPropagation(); tmOpenBlock(b, ev.currentTarget); } }, hh >= 22 ? name : '')); }
+    if (d === todayStr()) { const nm = (Date.now() - a) / T_MIN; if (nm >= min0 && nm <= max0) c.append(h('i', { class: 'tm-wnow', style: { top: (nm - min0) * ppm + 'px' } })); }
+    return h('div', { class: 'tm-wd' }, head(d), c, h('button', { class: 'tm-wopen', onclick: () => openDay(d) }, 'Open day →'));
+  });
+  main.append(h('section', { class: 'tm-card' }, h('div', { class: 'tm-ch' }, h('b', null, 'Week of ' + parseYmd(wk.a).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })), h('span', null, 'Click a day to see it in the side panel · double-click or “Open day” to open it')),
+    h('div', { class: 'tm-week' }, h('div', { class: 'tm-waxw' }, axis), ...cols)));
+}
+
+/* ---- side panel ---- */
+function tmDonut(items, total, center) {
+  const sz = 140, th = 18, r = sz / 2 - th / 2, C = 2 * Math.PI * r; let off = 0, arcs = '';
+  for (const [c, m] of items) { const L = total ? m / total * C : 0; if (L > 0.5) arcs += `<circle cx="${sz / 2}" cy="${sz / 2}" r="${r}" fill="none" stroke="${c}" stroke-width="${th}" stroke-dasharray="${Math.max(0.5, L - 2).toFixed(1)} ${C.toFixed(1)}" stroke-dashoffset="${(-off).toFixed(1)}" transform="rotate(-90 ${sz / 2} ${sz / 2})"/>`; off += L; }
+  if (!total) arcs = `<circle cx="${sz / 2}" cy="${sz / 2}" r="${r}" fill="none" stroke="var(--line)" stroke-width="${th}"/>`;
+  return h('div', { class: 'tm-donut' }, h('span', { html: `<svg width="${sz}" height="${sz}" viewBox="0 0 ${sz} ${sz}" aria-hidden="true">${arcs}</svg>` }), h('div', null, h('b', null, center[0]), h('span', null, center[1])));
+}
+function tmRows(ents) {
+  const m = new Map(), info = new Map(); for (const e of ents) { const o = tmOwner(e); info.set(o.key, o); m.set(o.key, (m.get(o.key) || 0) + eMins(e)); }
+  const rows = [...m].sort((x, y) => y[1] - x[1]);
+  if (!rows.length) return h('div', { class: 'tm-empty' }, 'Nothing tracked.');
+  return h('div', { class: 'tm-rows' }, ...rows.map(([k, v]) => { const o = info.get(k), isPara = !o.none && !k.startsWith('b:') && !k.startsWith('c:') && !k.startsWith('hub:');
+    return h(isPara ? 'button' : 'div', { class: 'tm-row', title: o.kind ? o.kind + ' · ' + o.label : o.label, onclick: isPara ? () => { try { if (k.startsWith('src:')) svOpen(k.slice(4)); else wsOpen(k); } catch (_) { } } : null },
+      h('i', { class: o.none ? 'none' : '', style: { background: o.none ? null : tmCol(k) } }), h('span', null, o.label), h('b', null, fmtHM(v))); }));
+}
+function tmRail(day, dEnts, wkEnts, wk) {
+  const t = TT(), wtot = tmSum(wkEnts), gw = +t.goalWeek || 0;
+  const active = new Set(wkEnts.map(e => ymd(new Date(e.start)))).size;
+  const wkCard = h('section', { class: 'tm-card tm-wk' }, h('span', { class: 'tm-k' }, 'This week'), h('b', null, fmtHM(wtot)),
+    h('small', null, [`${active} day${active === 1 ? '' : 's'} tracked`, active ? 'avg ' + fmtHM(wtot / active) : '', gw ? 'goal ' + gw + 'h' : ''].filter(Boolean).join(' · ')),
+    gw ? h('div', { class: 'tm-goal' }, h('i', { style: { width: Math.min(100, wtot / (gw * 60) * 100) + '%' } })) : null);
+  const tot = tmSum(dEnts), cm = new Map(); for (const e of dEnts) { const c = tmOwner(e).ctx || '-'; cm.set(c, (cm.get(c) || 0) + eMins(e)); }
+  let cItems = [...cm].sort((x, y) => y[1] - x[1]).map(([c, v]) => { const x = c !== '-' && ctxById(c); return [x ? x.color : TM_NONE, v, x ? x.name : 'No context']; });
+  const noCtx = cItems.length <= 1 && cm.has('-');
+  if (noCtx) { const om = new Map(); for (const e of dEnts) { const k = tmOwner(e).key; om.set(k, (om.get(k) || 0) + eMins(e)); } cItems = [...om].sort((x, y) => y[1] - x[1]).map(([k, v]) => [tmCol(k), v, '']); }
+  const dayCard = h('section', { class: 'tm-card' }, h('div', { class: 'tm-ch' }, h('b', null, parseYmd(day).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })), h('span', null, 'Daily breakdown')),
+    h('div', { class: 'tm-dsplit' }, tmDonut(cItems.map(x => [x[0], x[1]]), tot, [fmtHM(tot), 'that day']), h('div', { class: 'tm-ctx' }, ...(noCtx ? [h('span', null, 'Set a Work, Freelance or Personal context on projects and areas to split the day by context.')] : cItems.length ? cItems.map(([c, v, n]) => h('span', null, h('i', { style: { background: c } }), h('b', null, fmtHM(v)), ' ' + n)) : [h('span', null, 'Nothing tracked')]))),
+    tmRows(dEnts));
+  const wwCard = h('section', { class: 'tm-card' }, h('div', { class: 'tm-ch' }, h('b', null, 'Where the week went'), h('span', null, parseYmd(wk.a).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' – ' + parseYmd(wk.b).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }))), tmRows(wkEnts));
+  return h('aside', { class: 'tm-rail' }, wkCard, dayCard, wwCard);
+}
+
+/* ---- settings ---- */
+function tmSettings() {
+  const t = TT(), bg = h('div', { class: 'modal-bg' }), m = h('div', { class: 'modal tm-set', role: 'dialog', 'aria-label': 'Time settings' }); bg.append(m);
+  const close = () => { bg.remove(); renderFocusView(); };
+  const sel = (val, opts, fn) => { const s = h('select', { class: 'tm-input' }, ...opts.map(([v, l]) => h('option', { value: String(v) }, l))); s.value = String(val); s.onchange = () => { fn(s.value); save(); }; return s; };
+  const num = (val, ph, fn) => { const i = h('input', { class: 'tm-input tm-num', type: 'number', min: 0, step: '0.5', placeholder: ph, value: val || '' }); i.onchange = () => { fn(+i.value > 0 ? +i.value : 0); save(); }; return i; };
+  const row = (l, ...c) => h('label', { class: 'tm-srow' }, h('span', null, l), ...c);
+  const clients = h('div', { class: 'tm-clients' });
+  const drawC = () => { clients.replaceChildren(...t.clients.map(c => {
+      const nm = h('input', { class: 'tm-input', value: c.name || '', placeholder: 'Client name', 'aria-label': 'Client name' }); nm.onchange = () => { c.name = nm.value.trim(); save(); };
+      const col = h('input', { type: 'color', class: 'ft-col', value: c.color || '#f26a1b', 'aria-label': 'Client color' }); col.onchange = () => { c.color = col.value; save(); };
+      const rate = h('input', { class: 'tm-input tm-num', type: 'number', min: 0, step: '0.5', placeholder: '$/h', value: c.rate || '', 'aria-label': 'Hourly rate' }); rate.onchange = () => { c.rate = +rate.value > 0 ? +rate.value : 0; save(); };
+      const del = h('button', { class: 'mini danger' }, 'Delete'); del.onclick = () => { if (!del.dataset.a) { del.dataset.a = '1'; del.textContent = 'Sure?'; return; } checkpoint(); t.clients = t.clients.filter(x => x !== c); for (const e of t.entries) if (e.clientId === c.id) e.clientId = null; for (const b of Object.keys(t.boardClient)) if (t.boardClient[b] === c.id) delete t.boardClient[b]; save(); drawC(); };
+      return h('div', { class: 'ft-cr' }, col, nm, rate, del); }),
+    h('button', { class: 'btn', onclick: () => { t.clients.push({ id: uid(), name: 'New client', color: TT_COLORS[t.clients.length % TT_COLORS.length], rate: 0 }); save(); drawC(); } }, '+ Add client')); };
+  drawC();
+  const auto = h('input', { type: 'checkbox' }); auto.checked = !!t.auto; auto.onchange = () => { t.auto = auto.checked; if (!t.auto) trClose(); save(); };
+  m.append(h('h3', null, 'Time settings'),
+    h('label', { class: 'tm-srow tm-chk' }, auto, h('span', null, 'Track time automatically while I work in tasks, pages, boards, projects, areas and resources')),
+    row('Idle after', sel(t.idleMin, [1, 2, 3, 5, 10].map(v => [v, v + ' min']), v => { t.idleMin = +v; })),
+    row('Snap blocks to', sel(t.grid || 15, [[1, '1 min'], [5, '5 min'], [6, '6 min'], [15, '15 min'], [30, '30 min']], v => { t.grid = +v; })),
+    row('Daily goal', num(t.goalDay, 'hours', v => { t.goalDay = v; }), h('small', null, 'hours · leave empty for none')),
+    row('Weekly goal', num(t.goalWeek, 'hours', v => { t.goalWeek = v; }), h('small', null, 'hours · leave empty for none')),
+    h('div', { class: 'tm-sh' }, 'Clients and rates'), h('p', { class: 'hb-muted' }, 'Rates drive the billable totals in More reports. A board can be mapped to a client there.'), clients,
+    h('div', { class: 'tm-sfoot' }, h('button', { class: 'btn primary', onclick: close }, 'Done')));
+  bg.addEventListener('pointerdown', ev => { if (ev.target === bg) close(); }); bg.addEventListener('keydown', ev => { if (ev.key === 'Escape') close(); });
+  document.body.append(bg); m.querySelector('select')?.focus();
+}
+
 /* one-time: move the old Home "Inbox" checklist and Unsorted tray items into the Inbox board */
 function oneInbox() {
   if (ST.settings.oneInbox) return; ST.settings.oneInbox = 1;
