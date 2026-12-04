@@ -16945,6 +16945,191 @@ function svEditInline(s, n) {
   document.body.append(mine);
 }; }
 
+/* ===== Release 22 · Today header: station board, weather, compact timer; "/" keyboard; fixes ===== */
+const SBD = { last: '', anim: false };
+const SBD_CH = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+const sbdReduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+function sbdLines(d) {
+  d = d || new Date(); let hh = d.getHours() % 12 || 12; const mm = String(d.getMinutes()).padStart(2, '0'), ap = d.getHours() < 12 ? 'AM' : 'PM';
+  const t = hh + ':' + mm + ' ' + ap;
+  const day = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'][d.getDay()], mon = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'][d.getMonth()];
+  return [t, `${day} ${String(d.getDate()).padStart(2, '0')} ${mon} ${d.getFullYear()}`];
+}
+function sbdTile(ch) { return h('span', { class: 'sbd-t' }, h('b', null, ch === ' ' ? ' ' : ch)); }
+/* flip one tile to a new character, passing through a few random letters like a real split-flap */
+function sbdFlip(tile, ch, delay, spins) {
+  const set = c => { const b = h('b', { class: 'fl' }, c === ' ' ? ' ' : c); tile.replaceChildren(b); };
+  if (sbdReduce()) { set(ch); return; }
+  let n = spins; const step = () => { if (!tile.isConnected) return; if (n-- > 0) { set(SBD_CH[Math.floor(Math.random() * SBD_CH.length)]); setTimeout(step, 70); } else set(ch); };
+  setTimeout(step, delay);
+}
+function sbdBoard(animate) {
+  const lines = sbdLines(), el = h('div', { class: 'sbd', role: 'img', 'aria-label': lines.map(x => x.trim()).join(', ') });
+  lines.forEach((ln, r) => { const row = h('div', { class: 'sbd-r', 'data-r': String(r) }); [...ln].forEach((ch, i) => { const t = sbdTile(animate ? ' ' : ch); row.append(t); if (animate) sbdFlip(t, ch, r * 180 + i * 45, ch === ' ' ? 0 : 2 + (i % 3)); }); el.append(row); });
+  SBD.last = lines.join('|'); return el;
+}
+setInterval(() => {
+  const el = document.querySelector('.sbd'); if (!el) return; const lines = sbdLines(), key = lines.join('|'); if (key === SBD.last) return;
+  const old = SBD.last.split('|'); SBD.last = key; el.setAttribute('aria-label', lines.map(x => x.trim()).join(', '));
+  lines.forEach((ln, r) => { const row = el.querySelector(`.sbd-r[data-r="${r}"]`); if (!row) return; const tiles = row.children, o = old[r] || '';
+    if (tiles.length !== ln.length) { row.replaceChildren(...[...ln].map(ch => sbdTile(ch))); return; }
+    let k = 0; [...ln].forEach((ch, i) => { if (o[i] !== ch) sbdFlip(tiles[i], ch, k++ * 60, ch === ' ' ? 0 : 2); }); });
+}, 1000);
+
+/* ---- weather (Open-Meteo; this device's location) ---- */
+const WX_KEY = 'corkboard.wx';
+const WX = { busy: false };
+const wxGet = () => { try { return JSON.parse(localStorage.getItem(WX_KEY) || 'null') || {}; } catch (_) { return {}; } };
+const wxPut = o => { try { localStorage.setItem(WX_KEY, JSON.stringify(o)); } catch (_) { } };
+function wxKind(code, day) {
+  if (code === 0 || code === 1) return day === 0 ? ['moon', code ? 'Mostly clear' : 'Clear'] : ['sun', code ? 'Mostly sunny' : 'Sunny'];
+  if (code === 2) return [day === 0 ? 'cloud' : 'csun', 'Partly cloudy']; if (code === 3) return ['cloud', 'Cloudy'];
+  if (code === 45 || code === 48) return ['fog', 'Fog']; if (code >= 51 && code <= 57) return ['rain', 'Drizzle'];
+  if ((code >= 61 && code <= 67) || (code >= 80 && code <= 82)) return ['rain', code >= 80 ? 'Showers' : 'Rain'];
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return ['snow', 'Snow']; if (code >= 95) return ['storm', 'Thunderstorms'];
+  return ['cloud', '—'];
+}
+const WX_SVG = {
+  sun: '<circle cx="12" cy="12" r="4.5" fill="#FBBF24" stroke="#FBBF24"/><path stroke="#FBBF24" d="M12 1.5v2.5M12 20v2.5M1.5 12H4M20 12h2.5M4.6 4.6l1.8 1.8M17.6 17.6l1.8 1.8M4.6 19.4l1.8-1.8M17.6 6.4l1.8-1.8"/>',
+  moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z" fill="#E2E8F0" stroke="#E2E8F0"/>',
+  csun: '<circle cx="9" cy="9" r="3.5" fill="#FBBF24" stroke="#FBBF24"/><path stroke="#FBBF24" d="M9 2v1.5M2 9h1.5M4 4l1 1M14 4l-1 1"/><path d="M7 19h10a4 4 0 0 0 0-8 5 5 0 0 0-9.6 1.6A3.2 3.2 0 0 0 7 19z" fill="#E2E8F0" stroke="#E2E8F0"/>',
+  cloud: '<path d="M6.5 19h11a4.5 4.5 0 0 0 0-9 6 6 0 0 0-11.4 1.9A3.6 3.6 0 0 0 6.5 19z" fill="#E2E8F0" stroke="#E2E8F0"/>',
+  fog: '<path stroke="#E2E8F0" d="M4 9h16M3 13h18M5 17h14"/>',
+  rain: '<path d="M6.5 15h11a4 4 0 0 0 0-8 5.5 5.5 0 0 0-10.5 1.7A3.2 3.2 0 0 0 6.5 15z" fill="#E2E8F0" stroke="#E2E8F0"/><path stroke="#60A5FA" d="M8 18l-1 3M12 18l-1 3M16 18l-1 3"/>',
+  snow: '<path d="M6.5 15h11a4 4 0 0 0 0-8 5.5 5.5 0 0 0-10.5 1.7A3.2 3.2 0 0 0 6.5 15z" fill="#E2E8F0" stroke="#E2E8F0"/><path stroke="#fff" d="M8 19h.01M12 21h.01M16 19h.01"/>',
+  storm: '<path d="M6.5 14h11a4 4 0 0 0 0-8 5.5 5.5 0 0 0-10.5 1.7A3.2 3.2 0 0 0 6.5 14z" fill="#CBD5E1" stroke="#CBD5E1"/><path d="M12 14l-2 4h3l-2 4" stroke="#FBBF24"/>'
+};
+const wxIco = (k, s) => h('span', { class: 'wx-ico', html: `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${WX_SVG[k] || WX_SVG.cloud}</svg>` });
+async function wxFetch(lat, lon) {
+  const u = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(2)}&longitude=${lon.toFixed(2)}&current=temperature_2m,weather_code,is_day&hourly=temperature_2m,weather_code,is_day&daily=temperature_2m_max,temperature_2m_min&temperature_unit=fahrenheit&timezone=auto&forecast_days=2`;
+  const r = await fetch(u); if (!r.ok) throw new Error('weather ' + r.status); return r.json();
+}
+async function wxPlace(lat, lon) {
+  try { const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&lat=${lat.toFixed(2)}&lon=${lon.toFixed(2)}`, { headers: { 'Accept-Language': 'en' } }); const j = await r.json(); const a = j.address || {}; return a.city || a.town || a.village || a.hamlet || a.county || ''; } catch (_) { return ''; }
+}
+async function wxCity(q) {
+  const r = await fetch(`https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&format=json&name=${encodeURIComponent(q)}`); const j = await r.json(); const x = j.results && j.results[0];
+  if (!x) throw new Error('City not found'); return { lat: x.latitude, lon: x.longitude, name: x.name };
+}
+async function wxLoad(force) {
+  const w = wxGet(); if (WX.busy) return; if (!force && w.data && Date.now() - (w.at || 0) < 30 * 60000) return;
+  if (w.lat == null) return; WX.busy = true;
+  try { const data = await wxFetch(w.lat, w.lon); const name = w.name || (w.src === 'device' ? await wxPlace(w.lat, w.lon) : ''); wxPut({ ...wxGet(), data, name, at: Date.now(), err: '' }); }
+  catch (e) { wxPut({ ...wxGet(), err: 'offline' }); }
+  WX.busy = false; wxPaint();
+}
+function wxLocate(manual) {
+  if (!navigator.geolocation) { wxPut({ ...wxGet(), denied: true }); return wxPaint(); }
+  navigator.geolocation.getCurrentPosition(p => { const o = wxGet(); const moved = o.lat == null || Math.abs(o.lat - p.coords.latitude) > .05 || Math.abs(o.lon - p.coords.longitude) > .05; wxPut({ ...o, lat: p.coords.latitude, lon: p.coords.longitude, src: 'device', denied: false, name: moved ? '' : o.name, asked: true }); wxLoad(moved || manual); },
+    () => { wxPut({ ...wxGet(), denied: true, asked: true }); wxPaint(); }, { timeout: 15000, maximumAge: 30 * 60000 });
+}
+function wxSetCity(anchor) {
+  askText(anchor, 'City for the weather', wxGet().src === 'city' ? wxGet().name : '', async v => { v = (v || '').trim(); if (!v) return; try { const c = await wxCity(v); wxPut({ ...wxGet(), ...c, src: 'city', denied: false, data: null, at: 0 }); wxLoad(true); } catch (e) { toast(e.message || 'City not found'); } });
+}
+function wxEl() {
+  const w = wxGet(), box = h('div', { class: 'wx' });
+  if (!w.data) {
+    if (w.denied || !navigator.geolocation) box.append(h('button', { class: 'wx-btn', onclick: () => wxLocate(true) }, 'Allow location for weather'), h('button', { class: 'wx-btn', onclick: e => wxSetCity(e.currentTarget) }, 'Set a city'));
+    else box.append(h('span', { class: 'wx-dim' }, 'Getting the weather…'));
+    return box;
+  }
+  const d = w.data, c = d.current || {}, k = wxKind(c.weather_code, c.is_day), dl = d.daily || {};
+  const H = d.hourly || {}, times = H.time || [], nowS = (c.time || '').slice(0, 13); let i0 = times.findIndex(t => t.slice(0, 13) >= nowS); if (i0 < 0) i0 = 0;
+  const next = []; for (let i = i0 + 1; i < times.length && next.length < 3; i++) { const hr = +times[i].slice(11, 13); if (hr % 3 === 0) next.push(i); }
+  const hl = h12 => { const n = +h12; return (n % 12 || 12) + (n < 12 ? 'a' : 'p'); };
+  box.append(wxIco(k[0], 30), h('b', { class: 'wx-t' }, Math.round(c.temperature_2m) + '°'),
+    h('span', { class: 'wx-c' }, h('b', null, k[1]), h('span', null, [dl.temperature_2m_max ? `H ${Math.round(dl.temperature_2m_max[0])}° · L ${Math.round(dl.temperature_2m_min[0])}°` : '', w.name].filter(Boolean).join(' · '))),
+    next.length ? h('i', { class: 'wx-sep' }) : null,
+    ...next.map(i => h('span', { class: 'wx-h', title: wxKind(H.weather_code[i], H.is_day[i])[1] }, h('span', null, hl(times[i].slice(11, 13))), h('b', null, Math.round(H.temperature_2m[i]) + '°'))),
+    h('button', { class: 'wx-more', 'aria-label': 'Weather options', title: 'Weather options', onclick: e => showMenuAt(e.currentTarget, [{ label: 'Refresh', fn: () => wxLoad(true) }, { label: 'Use this device’s location', fn: () => wxLocate(true) }, { label: 'Set a city…', fn: () => wxSetCity(e.target) }]) }, '⋯'));
+  return box;
+}
+function wxPaint() { const o = document.querySelector('.td2-cover .wx'); if (o) o.replaceWith(wxEl()); }
+function wxStart() { const w = wxGet(); if (w.src === 'city' || (w.lat != null && w.src !== 'device')) return wxLoad(false); if (w.denied) return; wxLocate(false); }
+setInterval(() => { if (document.querySelector('.td2-cover .wx')) wxLoad(false); }, 10 * 60000);
+
+/* ---- compact focus timer pill ---- */
+const PLAY_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M7 4v16l13-8z" fill="currentColor"/></svg>';
+const PAUSE_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor"/><rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor"/></svg>';
+function td4Ring(s) { const r = 18, C = 2 * Math.PI * r, col = TD3_MODE_COL[s.mode] || TD3_MODE_COL.focus;
+  return `<svg width="44" height="44" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="${r}" fill="none" stroke="rgba(255,255,255,.18)" stroke-width="4"/><circle cx="22" cy="22" r="${r}" fill="none" stroke="${s.a ? col : '#fff'}" stroke-width="4" stroke-linecap="round" stroke-dasharray="${(C * Math.min(1, s.frac)).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 22 22)"/><text x="22" y="26" text-anchor="middle" font-size="11" font-weight="700" fill="rgba(255,255,255,.75)">${s.mode === 'focus' ? 'F' : s.mode === 'short' ? 'S' : 'L'}</text></svg>`; }
+tdFocusPanel = function () {
+  const s = td3State(), { a, mode } = s;
+  const nx = mode === 'focus' ? (a && a.taskId ? { it: { text: timerTaskText(a.taskId) || 'Focus session' } } : a ? null : tdNext()) : null;
+  const go = () => { if (FT().active) return; if (mode === 'focus' && nx && nx.it.id) fx.task = nx.it.id; fxStart(); hbRender(); };
+  const stop = () => { const x = FT().active; if (!x) return; if (x.kind && x.kind !== 'focus') { cancelChime(); clearTimeout(TM.finishT); FT().active = null; save(); renderMini(); } else stopTimer(); hbRender(); };
+  const play = () => { const x = FT().active; if (!x) return go(); x.paused ? resumeTimer() : pauseTimer(); hbRender(); };
+  const pl = !a ? [PLAY_SVG, mode === 'focus' ? 'Start focus' : 'Start break'] : a.paused ? [PLAY_SVG, 'Resume'] : [PAUSE_SVG, 'Pause'];
+  const sub = a ? (a.paused ? 'Paused · ' : mode === 'focus' ? 'Now: ' : 'On a break') + (mode === 'focus' ? (nx ? nx.it.text : 'Focus session') : '') : mode === 'focus' ? (nx ? 'Next: ' + (nx.it.text || 'Untitled task') : 'Pick a task in Focus') : s.mm[1] + ' · ' + s.mm[2] + ' min';
+  return h('section', { class: 'td4-pill', 'aria-label': 'Focus timer' },
+    h('span', { class: 'td4-ring', html: td4Ring(s) }),
+    h('div', { class: 'td4-txt' }, h('b', { class: 'td4-time' }, fmtClock(s.rem)), h('span', { class: 'td4-sub', title: sub }, sub)),
+    h('div', { class: 'td4-modes', role: 'group', 'aria-label': 'Timer mode' }, ...FX_MODES.map(([k, l, m]) => h('button', { class: k === mode ? 'on' : '', 'aria-pressed': String(k === mode), disabled: a ? '' : null, title: `${l} · ${m} min`, onclick: () => { fx.mode = k; hbRender(); } }, l.replace(' break', '')))),
+    h('button', { class: 'td4-sm', 'aria-label': 'Restart this session', title: 'Restart this session', disabled: a ? null : '', onclick: td3Reset, html: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>' }),
+    a ? h('button', { class: 'td4-sm', 'aria-label': 'Stop timer', title: 'Stop timer', onclick: stop, html: '<svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg>' }) : null,
+    h('button', { class: 'td4-play', 'aria-label': pl[1], title: pl[1], onclick: play, html: pl[0] }));
+};
+setInterval(() => { if (!ST || hbOpen() !== 'today') return; const p = document.querySelector('.td4-pill'); if (!p) return; const s = td3State(); if (!s.a) return; const t = p.querySelector('.td4-time'), r = p.querySelector('.td4-ring'); if (t) t.textContent = fmtClock(s.rem); if (r) r.innerHTML = td4Ring(s); }, 1000);
+
+/* ---- Today cover: board top-left, timer top-right, weather above Capture ---- */
+{ const _th = tdHome; tdHome = function (ov) {
+  const again = !!ov.querySelector('.sbd'); _th.apply(this, arguments);
+  const cv = ov.querySelector('.td2-cover'); if (!cv) return; cv.classList.add('td4');
+  const cl = cv.querySelector('.td2-cl'), head = cl && cl.firstElementChild, cap = cl && cl.querySelector('.td2-cap');
+  if (head && !head.matches('.td2-cap')) head.replaceWith(sbdBoard(!again && !SBD.anim)); SBD.anim = true;
+  if (cap) cl.append(h('div', { class: 'td4-bot' }, wxEl(), cap));
+  const cr = cv.querySelector('.td2-cr'), top = cr && cr.querySelector('.td2-ctop'); if (top) cr.append(top);
+  if (!again) wxStart();
+}; }
+/* the flip plays again whenever Today is opened from another page */
+{ const _oh = openHub; openHub = function (k) { if (k === 'today' && hbOpen() !== 'today') SBD.anim = false; return _oh.apply(this, arguments); }; }
+/* no tab bar or breadcrumb on Today */
+{ const _wb = wsBarsOff; wsBarsOff = function () { if (!document.body.classList.contains('nobar') && $('.dashview') && hbOpen() === 'today' && !$('.pv-wrap,.tasksview,.dbfull')) return true; return _wb.apply(this, arguments); }; }
+
+/* ---- "/" menu outside pages: arrow keys, Enter, Esc, type to filter ---- */
+const RSL = { open: false };
+const RSL_ITEMS = [...RT_TURN.map(([k, l, g]) => [k, l, g]), ['divider', 'Divider', '—'], ['math', 'Equation', '√x']];
+const RSL_KEYS = { text: 'paragraph plain', h1: 'heading title big', h2: 'heading subtitle', h3: 'heading small', bullet: 'list bullets unordered', number: 'list numbered ordered', todo: 'checklist todo task checkbox', quote: 'quote blockquote', code: 'code block pre', divider: 'divider line hr rule', math: 'equation math latex formula' };
+function rslClose() { if (RSL.menu) RSL.menu.remove(); RSL.open = false; RSL.menu = null; }
+function rslQuery() {
+  const s = getSelection(); if (!s.rangeCount || !s.isCollapsed) return null; const r = s.getRangeAt(0);
+  if (r.startContainer !== RSL.node || r.startOffset <= RSL.off || RSL.node.data[RSL.off] !== '/') return null;
+  const q = RSL.node.data.slice(RSL.off + 1, r.startOffset); return /\s/.test(q) || q.length > 20 ? null : q;
+}
+function rslItems() { const q = (RSL.q || '').toLowerCase(); return RSL_ITEMS.filter(([k, l]) => !q || l.toLowerCase().includes(q) || k.includes(q) || (RSL_KEYS[k] || '').includes(q)); }
+function rslDraw() {
+  const items = rslItems(); RSL.items = items; RSL.cur = Math.min(RSL.cur || 0, Math.max(0, items.length - 1)); RSL.menu.innerHTML = '';
+  if (!items.length) RSL.menu.append(h('div', { class: 'sl-none' }, 'No results'));
+  items.forEach(([k, l, g], i) => RSL.menu.append(h('div', { class: 'sl-it' + (i === RSL.cur ? ' cur' : ''), role: 'option', 'aria-selected': String(i === RSL.cur), onmousedown: e => { e.preventDefault(); rslPick(k); } }, h('span', { class: 'sl-ic' }, g), h('div', { style: { flex: 1, minWidth: 0 } }, h('div', { class: 'sl-l' }, l)), i === RSL.cur ? h('span', { class: 'sl-kb' }, '↵') : null)));
+  const rc = caretRect() || RSL.ed.getBoundingClientRect(), mh = Math.min(340, RSL.menu.scrollHeight + 4), below = rc.bottom + 6 + mh < innerHeight;
+  placeEl(RSL.menu, rc.left, below ? rc.bottom + 6 : rc.top - mh - 6); RSL.menu.querySelector('.cur')?.scrollIntoView({ block: 'nearest' });
+}
+function rslPick(k) {
+  const ed = RSL.ed, node = RSL.node, off = RSL.off, s = getSelection(); const end = s.rangeCount && s.getRangeAt(0).startContainer === node ? s.getRangeAt(0).startOffset : off + 1; rslClose();
+  ed.focus({ preventScroll: true });
+  let wrap = null; if (node.parentNode === ed) { wrap = document.createElement('div'); ed.insertBefore(wrap, node); let n = node; while (n && n.nodeName !== 'BR' && !(n.nodeType === 1 && /^(DIV|P|UL|OL|H\d|BLOCKQUOTE|PRE|HR)$/.test(n.nodeName))) { const nx = n.nextSibling; wrap.append(n); n = nx; } }
+  const d = document.createRange(); d.setStart(node, off); d.setEnd(node, Math.max(off + 1, end)); d.deleteContents();
+  const c = document.createRange();
+  if (wrap && !wrap.textContent.length) { wrap.innerHTML = '<br>'; c.setStart(wrap, 0); } else c.setStart(node, off);
+  c.collapse(true); s.removeAllRanges(); s.addRange(c);
+  if (k === 'math') return rtMath(ed, ed); rtTurn(ed, k);
+}
+rtSlash = function (ed) {
+  const s = getSelection(); if (!s.rangeCount) return; const r = s.getRangeAt(0); if (r.startContainer.nodeType !== 3 || r.startOffset < 1) return;
+  rslClose(); Object.assign(RSL, { open: true, ed, node: r.startContainer, off: r.startOffset - 1, q: '', cur: 0, menu: h('div', { class: 'slashmenu rt-slash', role: 'listbox', 'aria-label': 'Turn this line into' }) });
+  document.body.append(RSL.menu); rslDraw();
+};
+window.addEventListener('keydown', e => {
+  if (!RSL.open) return; const n = Math.max(1, (RSL.items || []).length);
+  if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); RSL.cur = (RSL.cur + 1) % n; rslDraw(); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); RSL.cur = (RSL.cur - 1 + n) % n; rslDraw(); }
+  else if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); const it = RSL.items && RSL.items[RSL.cur]; if (it) rslPick(it[0]); else rslClose(); }
+  else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); rslClose(); }
+}, true);
+document.addEventListener('input', e => { if (!RSL.open) return; if (!RSL.ed.contains(e.target) && e.target !== RSL.ed) return; setTimeout(() => { if (!RSL.open) return; const q = rslQuery(); if (q == null) return rslClose(); RSL.q = q; RSL.cur = 0; rslDraw(); }, 0); });
+document.addEventListener('pointerdown', e => { if (RSL.open && !(RSL.menu && RSL.menu.contains(e.target))) rslClose(); }, true);
+document.addEventListener('focusout', () => setTimeout(() => { if (RSL.open && !RSL.ed.contains(document.activeElement)) rslClose(); }, 0));
+
 /* one-time: move the old Home "Inbox" checklist and Unsorted tray items into the Inbox board */
 function oneInbox() {
   if (ST.settings.oneInbox) return; ST.settings.oneInbox = 1;
