@@ -5514,3 +5514,11 @@ button.tm-row:hover>span{text-decoration:underline}
   .td2-cover.td4 .td2-cr{gap:10px}
 }
 @media (max-width:480px){.td4-modes{display:none}}
+/* ===== Release 22.1 · Today cover keeps its pre-R22 height ===== */
+.td2-cover.td4{min-height:623px}
+body.nobar .td2-cover.td4{min-height:661px}
+.td2-cover.td4 .td2-cl{flex:1}
+@media (max-width:760px){
+  body.nobar .td2-cover.td4,.td2-cover.td4{min-height:795px}
+  .td2-cover.td4 .td2-cl{justify-content:space-between}
+}
