@@ -17130,9 +17130,10 @@ document.addEventListener('input', e => { if (!RSL.open) return; if (!RSL.ed.con
 document.addEventListener('pointerdown', e => { if (RSL.open && !(RSL.menu && RSL.menu.contains(e.target))) rslClose(); }, true);
 document.addEventListener('focusout', () => setTimeout(() => { if (RSL.open && !RSL.ed.contains(document.activeElement)) rslClose(); }, 0));
 
-/* ===== Release 23 · Today planning: day ribbon, Top 3, Up next, Backlog by project ===== */
+/* ===== Release 23 · Today planning: day ribbon, Top 3, Up next, Backlog by project (Release 24: paged Up next, column sizing) ===== */
 const TP = { H0: 7, H1: 18, min: -1 };
-Object.assign(tdUI, { proj: null, tab: 'all', bk: 'project', q: '', qOpen: false });
+Object.assign(tdUI, { proj: null, tab: 'all', bk: 'project', q: '', qOpen: false, page: 0 });
+const TP_PER = 10;
 const TP_SVG = {
   plus: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
   cal: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>',
@@ -17235,7 +17236,7 @@ function tpBlockMenu(btn, it, t) {
     { label: 'Remove block', fn: () => { const x = f(); if (!x) return; checkpoint(); delete x.item.block; save(); refreshTaskViews([x.card.id]); hbRender(); } }]);
 }
 function tpGapMenu(btn, t, a, b, rows) {
-  const pick = rows.filter(x => x.it && !x.placed).slice(0, 8);
+  const pick = tpSort(tpFilter(rows.filter(x => x.it && !x.placed && !x.top))).slice(0, 8);
   showMenuAt(btn, [...pick.map(x => ({ label: x.e.text.length > 44 ? x.e.text.slice(0, 43) + '…' : x.e.text, fn: () => tpPlace(x, t, a, Math.min(tpLen(x.it), b - a)) })),
     ...(pick.length ? [] : [{ label: 'No tasks to place', fn: () => { } }]), '-', { label: 'Open Plan', fn: () => openHub('plan') }]);
 }
@@ -17293,7 +17294,7 @@ function tpTop3(t, rows) {
       : it && !done ? h('button', { class: 'tp-sub tp-sublink', onclick: () => tpPlace(x, t) }, tpI('plus'), 'Find a time') : h('span', { class: 'tp-sub' }, done ? 'Done' : 'Not scheduled');
     const c = h('div', { class: 'tp-g tp-top' + (done ? ' done' : '') },
       h('button', { class: 'tp-chk' + (done ? ' on' : ''), 'aria-label': (done ? 'Mark not done: ' : 'Complete: ') + e.text, onclick: () => { entryMove(e.key, done ? 'todo' : 'done'); hbRender(); } }, done ? tpI('chk') : null),
-      h('div', { class: 'tp-topm' }, h('button', { class: 'tp-tt', title: e.text, onclick: () => entryOpen(e) }, e.text), sub),
+      h('div', { class: 'tp-topm' }, h('button', { class: 'tp-tt', onmouseenter: ev => { const b = ev.currentTarget; b.title = b.scrollWidth > b.clientWidth + 1 ? e.text : ''; }, onclick: () => entryOpen(e) }, e.text), sub),
       h('button', { class: 'tp-x', title: 'Remove from Top 3', 'aria-label': 'Remove from Top 3: ' + e.text, onclick: () => tpTopSet(t, keys.filter(y => y !== k)) }, tpI('x')),
       h('b', { class: 'tp-n' }, String(i + 1).padStart(2, '0')));
     if (it && !done) tpDraggable(c, x);
@@ -17324,7 +17325,7 @@ function tpRow(x, t) {
   const late = x.urg === 'overdue', s = x.it ? tpSlot(t, x.it) : null;
   const el = h('div', { class: 'tp-row' },
     h('i', { class: 'tp-dot', style: { background: tdCatColor(x.cat) || '#8A8F98' }, title: x.cat || 'No category' }),
-    h('button', { class: 'tp-tt', title: x.e.text + (x.proj ? ' · ' + tpProjName(x.proj) : ''), onclick: () => entryOpen(x.e) }, x.e.text),
+    h('button', { class: 'tp-tt', onmouseenter: ev => { const b = ev.currentTarget; b.title = b.scrollWidth > b.clientWidth + 1 ? x.e.text : ''; }, onclick: () => entryOpen(x.e) }, x.e.text),
     x.e.due ? h('span', { class: 'tp-due' + (late ? ' late' : '') }, dueLabel(x.e.due, t)) : null,
     x.it ? h('button', { class: 'tp-add', disabled: s ? null : '', title: s ? `Schedule ${tpClk(s.m)}–${tpClk(s.m + s.len)}` : 'No free time left today', 'aria-label': s ? `Schedule ${x.e.text} at ${tpClk(s.m)}` : 'No free time left today', onclick: () => tpPlace(x, t) }, tpI('plus'), s ? tpClk(s.m) : 'Full') : null,
     h('button', { class: 'tp-more', 'aria-label': 'More for ' + x.e.text, onclick: ev => tpRowMenu(ev.currentTarget, x, t) }, '⋯'));
@@ -17334,14 +17335,36 @@ function tpRow(x, t) {
 function tpChip(label, fn, color) {
   return h('button', { class: 'tp-pill tp-fchip', 'aria-label': 'Clear filter ' + label, onclick: fn }, color ? h('i', { class: 'tp-dot', style: { background: color } }) : null, label, h('span', { class: 'tp-fx' }, tpI('x')));
 }
+function tpGo(pg) { tdUI.page = pg; const sec = $('.tp-next'); if (!sec) return hbRender(); const t = todayStr(), nw = tpUpNext(t, tpRows(t)); sec.replaceWith(nw); }
+function tpListEl(shown, t, rows, pages) {
+  const el = h('div', { class: 'tp-list' + (pages > 1 ? ' paged' : '') }, ...(shown.length ? shown.map(x => tpRow(x, t)) : [h('p', { class: 'tp-none' }, rows.length ? 'No tasks match these filters.' : 'No open tasks.')]));
+  /* swipe sideways on touch screens to change page */
+  if (pages > 1) { let sx = null, sy = 0;
+    el.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse') { sx = e.clientX; sy = e.clientY; } });
+    el.addEventListener('pointerup', e => { if (sx == null) return; const dx = e.clientX - sx, dy = e.clientY - sy; sx = null; if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) { const p = tdUI.page + (dx < 0 ? 1 : -1); if (p >= 0 && p < pages) tpGo(p); } });
+    el.addEventListener('pointercancel', () => { sx = null; }); }
+  return el;
+}
+function tpPager(n, p0, pages) {
+  const cur = tdUI.page, nums = [];
+  for (let i = 0; i < pages; i++) if (i === 0 || i === pages - 1 || Math.abs(i - cur) <= 1) nums.push(i); else if (nums[nums.length - 1] !== '…') nums.push('…');
+  const btn = (lab, pg, aria, on, dis) => h('button', { class: 'tp-pg' + (on ? ' on' : ''), disabled: dis ? '' : null, 'aria-label': aria, 'aria-current': on ? 'page' : null, onclick: () => tpGo(pg) }, lab);
+  return h('nav', { class: 'tp-pager', 'aria-label': 'Up next pages' },
+    h('span', { class: 'tp-mut' }, `${p0 + 1}–${Math.min(n, p0 + TP_PER)} of ${n}`), h('span', { class: 'hb-gap' }),
+    btn('‹', cur - 1, 'Previous page', false, cur === 0),
+    ...nums.map(i => i === '…' ? h('span', { class: 'tp-ell' }, '…') : btn(String(i + 1), i, 'Page ' + (i + 1), i === cur, false)),
+    btn('›', cur + 1, 'Next page', false, cur >= pages - 1));
+}
 function tpUpNext(t, rows) {
   const base = tpFilter(rows.filter(x => !x.placed && !x.top));
   const n = { all: base.length, soon: base.filter(tpSoon).length, quick: base.filter(tpQuick).length };
-  const list = tpSort(base.filter(x => tdUI.tab === 'soon' ? tpSoon(x) : tdUI.tab === 'quick' ? tpQuick(x) : true)), shown = tdUI.all ? list : list.slice(0, 6);
-  const tab = (k, l) => h('button', { class: 'tp-pill' + (tdUI.tab === k ? ' on' : ''), 'aria-pressed': String(tdUI.tab === k), onclick: () => { tdUI.tab = k; tdUI.all = false; hbRender(); } }, l, h('b', null, String(n[k])));
+  const list = tpSort(base.filter(x => tdUI.tab === 'soon' ? tpSoon(x) : tdUI.tab === 'quick' ? tpQuick(x) : true)), pages = Math.max(1, Math.ceil(list.length / TP_PER));
+  tdUI.page = Math.max(0, Math.min(pages - 1, tdUI.page || 0));
+  const p0 = tdUI.page * TP_PER, shown = list.slice(p0, p0 + TP_PER);
+  const tab = (k, l) => h('button', { class: 'tp-pill' + (tdUI.tab === k ? ' on' : ''), 'aria-pressed': String(tdUI.tab === k), onclick: () => { tdUI.tab = k; tdUI.page = 0; hbRender(); } }, l, h('b', null, String(n[k])));
   const sort = h('select', { class: 'tp-pill tp-sort', 'aria-label': 'Sort tasks' }, ...[['urgency', 'Urgency'], ['due', 'Due date'], ['project', 'Project'], ['category', 'Category'], ['title', 'A–Z']].map(([v, l]) => h('option', { value: v }, l)));
   sort.value = ['urgency', 'due', 'project', 'category', 'title'].includes(tdUI.sort) ? tdUI.sort : 'urgency';
-  sort.addEventListener('change', () => { tdUI.sort = sort.value; hbRender(); });
+  sort.addEventListener('change', () => { tdUI.sort = sort.value; tdUI.page = 0; hbRender(); });
   const chips = [];
   if (tdUI.proj !== null) chips.push(['Project', tpChip(tpProjName(tdUI.proj || null), () => { tdUI.proj = null; hbRender(); }, tpProjColor(tdUI.proj || null))]);
   if (tdUI.cat !== 'all') chips.push(['Category', tpChip(tdUI.cat || 'No category', () => { tdUI.cat = 'all'; hbRender(); }, tdCatColor(tdUI.cat) || '#8A8F98')]);
@@ -17349,14 +17372,14 @@ function tpUpNext(t, rows) {
   let qIn = null;
   if (tdUI.qOpen || tdUI.q) {
     qIn = h('input', { class: 'tp-q', placeholder: 'Find a task', value: tdUI.q, 'aria-label': 'Find a task' });
-    qIn.addEventListener('input', () => { tdUI.q = qIn.value; const sec = qIn.closest('.tp-next'), pos = qIn.selectionStart; const nw = tpUpNext(t, rows); sec.replaceWith(nw); const ni = nw.querySelector('.tp-q'); if (ni) { ni.focus(); ni.setSelectionRange(pos, pos); } });
+    qIn.addEventListener('input', () => { tdUI.q = qIn.value; tdUI.page = 0; const sec = qIn.closest('.tp-next'), pos = qIn.selectionStart; const nw = tpUpNext(t, rows); sec.replaceWith(nw); const ni = nw.querySelector('.tp-q'); if (ni) { ni.focus(); ni.setSelectionRange(pos, pos); } });
     qIn.addEventListener('keydown', ev => { if (ev.key === 'Escape') { ev.stopPropagation(); tdUI.q = ''; tdUI.qOpen = false; hbRender(); } });
   }
   return h('div', { class: 'tp-col tp-next' },
     h('div', { class: 'tp-ch' }, h('span', { class: 'tp-lbl' }, 'Up next'), h('span', { class: 'hb-gap' }), tab('all', 'All'), tab('soon', 'Due soon'), tab('quick', 'Quick wins'), sort),
     chips.length || qIn ? h('div', { class: 'tp-fl' }, ...chips.flatMap(([l, c]) => [h('span', null, l), c]), qIn) : null,
-    h('div', { class: 'tp-list' + (tdUI.all ? ' all' : '') }, ...(shown.length ? shown.map(x => tpRow(x, t)) : [h('p', { class: 'tp-none' }, rows.length ? 'No tasks match these filters.' : 'No open tasks.')])),
-    list.length > 6 ? h('button', { class: 'tp-link', onclick: () => { tdUI.all = !tdUI.all; hbRender(); } }, tdUI.all ? 'Show fewer' : `Show all ${list.length}`) : null);
+    tpListEl(shown, t, rows, pages),
+    pages > 1 ? tpPager(list.length, p0, pages) : null);
 }
 
 /* ---- Backlog: counts by category or project, click to filter ---- */
@@ -17366,17 +17389,17 @@ function tpBacklog(rows) {
     const m = new Map(); for (const x of rows) m.set(x.proj || '', (m.get(x.proj || '') || 0) + 1);
     const ks = [...m.keys()].filter(Boolean).sort((a, b) => m.get(b) - m.get(a) || tpProjName(a).localeCompare(tpProjName(b)));
     if (m.has('')) ks.push('');
-    for (const k of ks) items.push({ label: tpProjName(k || null), color: tpProjColor(k || null), n: m.get(k), on: tdUI.proj === k, go: () => { tdUI.proj = tdUI.proj === k ? null : k; tdUI.cat = 'all'; tdUI.all = false; hbRender(); } });
+    for (const k of ks) items.push({ label: tpProjName(k || null), color: tpProjColor(k || null), n: m.get(k), on: tdUI.proj === k, go: () => { tdUI.proj = tdUI.proj === k ? null : k; tdUI.cat = 'all'; tdUI.page = 0; hbRender(); } });
   } else {
     const n = c => rows.filter(x => x.cat === c).length;
-    for (const c of tdCats()) items.push({ label: c.name, color: c.color, n: n(c.name), on: tdUI.cat === c.name, go: () => { tdUI.cat = tdUI.cat === c.name ? 'all' : c.name; tdUI.proj = null; tdUI.all = false; hbRender(); } });
-    items.push({ label: 'No category', color: '#8A8F98', n: n(''), on: tdUI.cat === '', go: () => { tdUI.cat = tdUI.cat === '' ? 'all' : ''; tdUI.proj = null; tdUI.all = false; hbRender(); } });
+    for (const c of tdCats()) items.push({ label: c.name, color: c.color, n: n(c.name), on: tdUI.cat === c.name, go: () => { tdUI.cat = tdUI.cat === c.name ? 'all' : c.name; tdUI.proj = null; tdUI.page = 0; hbRender(); } });
+    items.push({ label: 'No category', color: '#8A8F98', n: n(''), on: tdUI.cat === '', go: () => { tdUI.cat = tdUI.cat === '' ? 'all' : ''; tdUI.proj = null; tdUI.page = 0; hbRender(); } });
   }
   const seg = h('div', { class: 'tp-seg', role: 'group', 'aria-label': 'Group backlog by' }, ...[['category', 'Category'], ['project', 'Project']].map(([k, l]) => h('button', { class: mode === k ? 'on' : '', 'aria-pressed': String(mode === k), onclick: () => { tdUI.bk = k; hbRender(); } }, l)));
   return h('div', { class: 'tp-col' },
-    h('div', { class: 'tp-ch' }, h('span', { class: 'tp-lbl' }, 'Backlog'), h('span', { class: 'tp-mut' }, String(rows.length)), h('span', { class: 'hb-gap' }), seg,
+    h('div', { class: 'tp-ch' }, h('span', { class: 'tp-lbl', title: rows.length + ' open tasks' }, 'Backlog'), h('span', { class: 'hb-gap' }), seg,
       h('button', { class: 'tp-ib' + (tdUI.qOpen || tdUI.q ? ' on' : ''), title: 'Find a task', 'aria-label': 'Find a task', onclick: () => { tdUI.qOpen = !(tdUI.qOpen || tdUI.q); if (!tdUI.qOpen) tdUI.q = ''; hbRender(); if (tdUI.qOpen) setTimeout(() => $('.tp-q')?.focus(), 0); } }, tpI('srch'))),
-    h('div', { class: 'tp-bks' }, ...(items.length ? items.map(i => h('button', { class: 'tp-bk' + (i.on ? ' on' : ''), 'aria-pressed': String(i.on), onclick: i.go }, h('i', { class: 'tp-dot', style: { background: i.color } }), h('span', null, i.label), h('b', null, String(i.n)))) : [h('p', { class: 'tp-none' }, 'Nothing in the backlog.')])));
+    h('div', { class: 'tp-bkw' }, h('div', { class: 'tp-bks' }, ...(items.length ? items.map(i => h('button', { class: 'tp-bk' + (i.on ? ' on' : ''), 'aria-pressed': String(i.on), onclick: i.go }, h('i', { class: 'tp-dot', style: { background: i.color } }), h('span', null, i.label), h('b', null, String(i.n)))) : [h('p', { class: 'tp-none' }, 'Nothing in the backlog.')]))));
 }
 
 /* ---- the section ---- */
