@@ -2935,12 +2935,12 @@ function togglePin(tid) {
 }
 function renderTop3(root) {
   const items = top3();
-  const anyPinned = items.some(x => x.it.pinned);
+  const anyPinned = items.some(x => tpIsTop(x.it.id));
   const head = h('div', { class: 't3-head' }, h('div', { class: 'vp-title' }, 'Top 3 priorities'),
     h('div', { class: 'vp-sub' }, anyPinned ? 'Pinned tasks first, then auto-picked' : 'Auto-picked: overdue → urgent + important → soonest due. Pin a task to choose it yourself.'));
   const row = h('div', { class: 't3-row' });
   items.forEach(({ it, c, why }, i) => {
-    const card = h('div', { class: 't3-card' + (it.pinned ? ' pinned' : '') + (why === 'Overdue' ? ' late' : ''), 'data-tid': it.id },
+    const card = h('div', { class: 't3-card' + (tpIsTop(it.id) ? ' pinned' : '') + (why === 'Overdue' ? ' late' : ''), 'data-tid': it.id },
       h('div', { class: 't3-n' }, String(i + 1)),
       h('button', { class: 'chk', title: 'Mark complete', onclick: e => { e.stopPropagation(); toggleTask(it.id); } }),
       h('div', { class: 't3-main' },
@@ -13177,7 +13177,7 @@ function rvRender(ov) {
   const s4 = step(4, 'Next 7 days', next.length, 'What is coming up. Reschedule or pin to Top 3.',
     ...more(next, 10, ([it, c]) => row(it.text || 'Untitled task', `${boardName(c.boardId)} · ${fmtD(it.due)}${it.time ? ' ' + clockHM(it.time) : ''}`,
       (() => { const b = hbBtn('Reschedule', e => { e.stopPropagation(); showMenuAt(b, [['Today', 0], ['Tomorrow', 1], ['+ 2 days', 2], ['+ 1 week', 7]].map(([l, n]) => ({ label: l, fn: () => rvSetDue(it.id, n === 0 ? t : n === 1 ? addDays(t, 1) : addDays(it.due, n)) }))); }); return b; })(),
-      c.virtual ? null : hbBtn(it.pinned ? 'In Top 3 ✓' : 'Top 3', () => { togglePin(it.id); hbRender(); }))));
+      c.virtual ? null : hbBtn(tpIsTop(it.id) ? 'In Top 3 ✓' : 'Top 3', () => { togglePin(it.id); hbRender(); }))));
   const hr = rvHabitRows();
   const s5 = step(5, 'Habits this week', null, hr.length ? 'Completed vs scheduled, Sunday to today.' : 'No active habits.', ...hr);
   const ta = (k, ph) => { const x = h('textarea', { class: 'ds-sum', rows: '3', placeholder: ph, 'aria-label': ph }); x.value = draft[k] || ''; x.addEventListener('input', () => { draft[k] = x.value; save(); }); return x; };
@@ -17421,6 +17421,137 @@ setInterval(() => {
   if ($('.menu')) return;
   el.replaceWith(tdPlanner(todayStr()));
 }, 15000);
+
+/* ===== Release 25 · Task window: glass two-pane layout, Top 3 today, schedule picker ===== */
+function tpIsTop(id) { return !!id && tpTop(todayStr()).includes(id); }
+/* the old "Pin to Top 3" now means today's Top 3 (old pin data is left in place, unused) */
+togglePin = function (tid) {
+  const f = findTask(tid); if (!f) return; const t = todayStr(), keys = tpTop(t);
+  if (keys.includes(tid)) tpTopSet(t, keys.filter(k => k !== tid)); else tpTopAdd(t, tid);
+  refreshTaskViews([f.card.id]);
+};
+top3 = function () {
+  const pool = openTaskPool(), keys = tpTop(todayStr());
+  const mine = pool.filter(x => keys.includes(x.it.id)).sort((a, b) => keys.indexOf(a.it.id) - keys.indexOf(b.it.id)).slice(0, 3);
+  const rest = pool.filter(x => !mine.includes(x)).sort(autoRank);
+  return [...mine.map(x => ({ ...x, why: 'Top 3 today' })), ...rest.slice(0, 3 - mine.length).map(x => ({ ...x, why: autoWhy(x.it) }))];
+};
+
+const TW_I = {
+  due: '<path d="M3 5h18v16H3z" fill="none"/><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>',
+  start: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18M8 15h3"/>',
+  when: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  cat: '<circle cx="12" cy="12" r="4"/>',
+  flag: '<path d="M4 22V4h12l-2 4 2 4H4"/>',
+  top: '<path d="M12 17v5M9 3h6l-1 6 3 3H7l3-3z"/>',
+  tag: '<path d="M20 12l-8 8-9-9V3h8z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
+  plan: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0116 0"/>',
+  page: '<path d="M6 2h9l5 5v15H6z"/><path d="M14 2v6h6"/>',
+  time: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4M9 2h6"/>',
+  more: '<path d="M4 6h16M4 12h16M4 18h10"/>'
+};
+const twIco = k => h('span', { class: 'tw-ic', html: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${TW_I[k] || TW_I.more}</svg>` });
+const twRow = (icon, label, ...els) => h('div', { class: 'tw-row' }, twIco(icon), h('span', { class: 'tw-lb' }, label), h('div', { class: 'tw-v' }, ...els.filter(Boolean)));
+const twDay = d => d === todayStr() ? 'Today' : d === addDays(todayStr(), 1) ? 'Tomorrow' : parseYmd(d).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+function twBlockLabel(it) {
+  const b = it && it.block; if (!b || b.date < todayStr()) return null;
+  return `${twDay(b.date)} ${tpClk(plMin(b.start))}–${tpClk(plMin(b.start) + b.mins)}`;
+}
+
+{ const _ot = openTask; openTask = function (tid, opts) {
+  const r = _ot.apply(this, arguments);
+  try { twLayout(tid); } catch (e) { console.warn('task window', e); }
+  return r;
+}; }
+
+function twLayout(tid) {
+  const bg = [...document.querySelectorAll('.modal-bg')].pop(), wrap = bg && bg.querySelector('.modal.tm-wrap'), m = wrap && wrap.querySelector('.task-modal');
+  if (!m || m.dataset.tw) return; m.dataset.tw = '1';
+  bg.classList.add('tw-bg'); wrap.classList.add('tw');
+  const head = m.querySelector(':scope > .tm-head'), grid = m.querySelector(':scope > .tm-grid'), secs = [...m.querySelectorAll(':scope > .tm-sec')], foot = m.querySelector(':scope > .tm-foot');
+  if (!head || !grid) return;
+  /* collect the old label → controls pairs; the controls keep their own listeners */
+  const rows = []; let cur = null;
+  for (const el of [...grid.children]) { if (el.classList.contains('tm-label')) { cur = { label: el.textContent.trim(), els: [] }; rows.push(cur); } else if (cur) cur.els.push(el); }
+  const take = l => { const i = rows.findIndex(x => x.label === l); return i < 0 ? [] : rows.splice(i, 1)[0].els; };
+  const board = take('Board'), list = take('List'), color = take('Color'), dates = take('Dates'), quick = take(''), plan = take('Plan'), when = take('When'), cat = take('Category'), flags = take('Flags'), tags = take('Tags'), page = take('Page'), time = take('Time');
+
+  /* left: title, board › list, color, subtasks, notes */
+  const bSel = board[0] && board[0].querySelector('select'), lSel = list[0] && list[0].querySelector('select'), nb = board.find(x => x.classList.contains('tm-span'));
+  const crumb = h('div', { class: 'tw-crumb' }, bSel ? h('span', { class: 'tw-sel' }, bSel) : null, h('span', { class: 'tw-sep', 'aria-hidden': 'true' }, '›'), lSel ? h('span', { class: 'tw-sel' }, lSel) : null);
+  if (bSel) bSel.setAttribute('aria-label', 'Board'); if (lSel) lSel.setAttribute('aria-label', 'List');
+  const left = h('div', { class: 'tw-l' }, head, crumb, nb || null,
+    color.length ? h('div', { class: 'tw-color' }, h('span', { class: 'tw-cap' }, 'Color'), ...color) : null, ...secs);
+
+  /* right: details */
+  const dl = dates[0], labs = dl ? [...dl.querySelectorAll('label.tm-df')] : [];
+  const startL = labs.find(l => /start/i.test(l.textContent)), dueL = labs.find(l => /due/i.test(l.textContent));
+  const inp = l => l && l.querySelector('input');
+  const flagRow = flags[0]; if (flagRow) flagRow.querySelectorAll('.flagbtn.pin').forEach(x => x.remove());
+  const f0 = findTask(tid), key = tid;
+  const topBtn = h('button', { class: 'tw-chip' });
+  const paintTop = () => { const on = tpIsTop(key); topBtn.classList.toggle('on', on); topBtn.textContent = on ? 'In today’s Top 3' : 'Add to today’s Top 3'; topBtn.setAttribute('aria-pressed', String(on)); };
+  topBtn.onclick = () => { const t = todayStr(), k = tpTop(t); if (k.includes(key)) tpTopSet(t, k.filter(x => x !== key)); else { if (k.length >= 3) return toast('Top 3 is full. Remove one on Today first.'); tpTopSet(t, [...k, key]); } paintTop(); };
+  paintTop();
+  if (f0 && f0.card.virtual) topBtn.disabled = true;
+
+  const det = h('div', { class: 'tw-det' },
+    h('div', { class: 'tw-cap' }, 'Details'),
+    twRow('due', 'Due', inp(dueL)), quick.length ? h('div', { class: 'tw-sub' }, ...quick) : null,
+    twRow('start', 'Start', inp(startL)),
+    twRow('when', 'When', ...when),
+    h('div', { class: 'tw-hr' }),
+    twRow('cat', 'Category', ...cat),
+    twRow('flag', 'Priority', flagRow),
+    twRow('top', 'Top 3', topBtn),
+    twRow('tag', 'Tags', ...tags),
+    h('div', { class: 'tw-hr' }),
+    twRow('plan', 'Plan', ...plan),
+    twRow('page', 'Page', ...page),
+    twRow('time', 'Time', ...time),
+    ...rows.filter(x => x.els.length).map(x => twRow('more', x.label || 'More', ...x.els)));
+  /* actions */
+  const sched = h('button', { class: 'tw-go' });
+  const paintSched = () => { const it = (findTask(tid) || {}).item, lab = twBlockLabel(it); sched.replaceChildren(h('span', { class: 'tp-i', html: TP_SVG.cal }), lab || 'Schedule'); sched.classList.toggle('booked', !!lab); sched.title = lab ? 'Booked ' + lab + ' · change' : 'Pick a day and time'; };
+  sched.onclick = e => twSched(e.currentTarget, tid, paintSched); paintSched();
+  const focus = h('button', { class: 'tw-go pri', onclick: () => { const c = bg.closeOverlay; if (c) c(); closePageView(); closeDashes(); S.fvTab = 'timer'; openFocusView(); plStartFocus(tid); } }, h('span', { class: 'tp-i', html: '<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg>' }), 'Start focus');
+  const right = h('div', { class: 'tw-r' }, det, h('div', { class: 'tw-acts' }, focus, sched));
+  m.replaceChildren(h('div', { class: 'tw-body' }, left, right), ...(foot ? [foot] : []));
+}
+
+/* ---- pick a day, length and start time ---- */
+function twSched(anchor, tid, after) {
+  closeTransient();
+  const f = findTask(tid); if (!f) return;
+  const t = todayStr(), it = f.item, opts = [15, 30, 45, 60, 90];
+  let day = it.block && it.block.date >= t ? it.block.date : t;
+  let len = (it.block && it.block.mins) || it.est || 60; if (!opts.includes(len)) opts.push(len), opts.sort((a, b) => a - b);
+  const pop = h('div', { class: 'pop tw-sp', role: 'dialog', 'aria-label': 'Schedule task' });
+  const book = (d, m, l) => { plSet(tid, d, m, l); toast(`Scheduled ${twDay(d)} ${tpClk(m)}–${tpClk(m + l)}`); pop.remove(); after && after(); if (hbOpen() === 'today') hbRender(); };
+  const paint = () => {
+    const days = [...Array(7)].map((_, i) => addDays(t, i));
+    const dIn = h('input', { type: 'date', class: 'tw-din', value: day, min: t, 'aria-label': 'Other day' });
+    dIn.onchange = () => { if (dIn.value) { day = dIn.value < t ? t : dIn.value; paint(); } };
+    const free = plFree(day, len, 16);
+    const tIn = h('input', { type: 'time', class: 'tw-tin', step: '900', 'aria-label': 'Start time', value: free.length ? plHM(free[0]) : '09:00' });
+    const cur = it.block && it.block.date >= t ? it.block : null;
+    pop.replaceChildren(...[
+      h('div', { class: 'tw-sph' }, h('b', null, 'Schedule'), h('span', { class: 'hb-gap' }), h('button', { class: 'tw-x', 'aria-label': 'Close', onclick: () => pop.remove() }, '×')),
+      cur ? h('div', { class: 'tw-spcur' }, h('span', null, 'Booked ' + twBlockLabel(it)), h('button', { onclick: () => { const x = findTask(tid); if (!x) return; checkpoint(); delete x.item.block; x.card.updatedAt = now(); save(); refreshTaskViews([x.card.id]); toast('Removed from the schedule'); pop.remove(); after && after(); if (hbOpen() === 'today') hbRender(); } }, 'Remove')) : null,
+      h('div', { class: 'tw-spl' }, 'Day'),
+      h('div', { class: 'tw-days' }, ...days.map((d, i) => h('button', { class: 'tw-dy' + (d === day ? ' on' : ''), 'aria-pressed': String(d === day), onclick: () => { day = d; paint(); } }, i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : parseYmd(d).toLocaleDateString(undefined, { weekday: 'short' }) + ' ' + parseYmd(d).getDate())), dIn),
+      h('div', { class: 'tw-spl' }, 'Length'),
+      h('div', { class: 'tw-lens' }, ...opts.map(o => h('button', { class: 'tw-dy' + (o === len ? ' on' : ''), 'aria-pressed': String(o === len), onclick: () => { len = o; paint(); } }, tpDur(o)))),
+      h('div', { class: 'tw-spl' }, 'Open times · ' + twDay(day)),
+      free.length ? h('div', { class: 'tw-slots' }, ...free.map(m => h('button', { class: 'tw-slot', onclick: () => book(day, m, len) }, tpClk(m) + (m < 720 ? ' am' : ' pm')))) : h('p', { class: 'tw-none' }, 'No open time left on this day.'),
+      h('div', { class: 'tw-cust' }, h('span', null, 'Or start at'), tIn, h('button', { class: 'tw-go pri', onclick: () => { if (!tIn.value) return tIn.focus(); book(day, plMin(tIn.value), len); } }, 'Book'))].filter(Boolean));
+  };
+  paint();
+  document.body.append(pop);
+  const r = anchor.getBoundingClientRect(); placeEl(pop, Math.max(8, r.right - 340), r.top - 8 - Math.min(pop.offsetHeight, 520) < 8 ? r.bottom + 6 : r.top - 6 - pop.offsetHeight);
+  pop.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); pop.remove(); anchor.focus(); } });
+  setTimeout(() => pop.querySelector('.tw-dy.on')?.focus(), 0);
+}
 
 /* one-time: move the old Home "Inbox" checklist and Unsorted tray items into the Inbox board */
 function oneInbox() {
