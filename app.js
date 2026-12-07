@@ -17606,8 +17606,8 @@ function cdDialog(c) {
   const d = c ? { name: c.name, date: c.date, cover: c.cover ? { ...c.cover } : null } : { name: '', date: todayStr(), cover: null };
   const name = h('input', { type: 'text', class: 'hb-search', placeholder: 'Event name', 'aria-label': 'Event name', value: d.name });
   const date = h('input', { type: 'date', class: 'hb-search', 'aria-label': 'Date', value: d.date });
-  const prev = h('div', { class: 'cd-prev' }); const paint = () => { prev.style.backgroundImage = d.cover && d.cover.blobId ? `url("${Blobs.url(d.cover.blobId)}")` : ''; prev.textContent = d.cover ? '' : 'No cover photo'; };
-  paint();
+  const prev = h('div', { class: 'cd-prev' }); const paint = () => { prev.style.backgroundImage = d.cover && d.cover.blobId ? `url("${Blobs.url(d.cover.blobId)}")` : ''; prev.textContent = d.cover ? '' : 'No cover photo'; cdPosPaint(prev, d.cover); };
+  paint(); cdPosAttach(prev, () => d.cover);
   const pick = hbBtn('Choose photo', () => pickFiles('image/*', async files => { const f = await resizeImage(files[0], 1600); const id = await Blobs.put(f); d.cover = { blobId: id }; paint(); }));
   const rm = hbBtn('Remove photo', () => { d.cover = null; paint(); });
   let bg; const close = () => bg.remove();
@@ -17620,13 +17620,13 @@ function cdDialog(c) {
   const del = c ? hbBtn('Delete', () => { checkpoint(); ST.countdowns = cds().filter(x => x.id !== c.id); save(); close(); renderFocusView(); toast('Countdown deleted. Undo with ' + (navigator.platform.includes('Mac') ? '⌘Z' : 'Ctrl+Z')); }) : null;
   name.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') ok(); if (e.key === 'Escape') close(); });
   date.addEventListener('keydown', e => e.stopPropagation());
-  bg = h('div', { class: 'modal-bg' }, h('div', { class: 'modal hab-modal' }, h('h3', null, c ? 'Edit countdown' : 'New countdown'), name, h('label', { class: 'src-f' }, h('span', null, 'Date'), date), prev, h('div', { class: 'hb-row' }, pick, rm), h('div', { class: 'hb-row' }, del, hbBtn('Cancel', close), hbBtn('Save', ok, 'hb-solid'))));
+  bg = h('div', { class: 'modal-bg' }, h('div', { class: 'modal hab-modal' }, h('h3', null, c ? 'Edit countdown' : 'New countdown'), name, h('label', { class: 'src-f' }, h('span', null, 'Date'), date), prev, h('div', { class: 'hb-row' }, pick, cdCenterBtn(prev, () => d.cover), rm), h('div', { class: 'hb-row' }, del, hbBtn('Cancel', close), hbBtn('Save', ok, 'hb-solid'))));
   bg.addEventListener('pointerdown', e => { if (e.target === bg) close(); });
   document.body.append(bg); setTimeout(() => name.focus(), 0);
 }
 function cdCard({ c, n }) {
   const cv = c.cover && c.cover.blobId ? `url("${Blobs.url(c.cover.blobId)}")` : null;
-  const b = h('button', { class: 'cd-card', 'aria-label': `${c.name}, ${n >= 0 ? (n === 0 ? 'today' : 'in ' + cdPlural(n)) : cdPlural(-n) + ' ago'}`, style: { backgroundImage: cv || CD_BG[cdHue(c)] }, onclick: () => cdDialog(c) },
+  const b = h('button', { class: 'cd-card', 'aria-label': `${c.name}, ${n >= 0 ? (n === 0 ? 'today' : 'in ' + cdPlural(n)) : cdPlural(-n) + ' ago'}`, style: { backgroundImage: cv || CD_BG[cdHue(c)], backgroundPosition: cv ? cdPos(c.cover) : '' }, onclick: () => cdDialog(c) },
     h('span', { class: 'cd-top' }, n > 0 ? 'In ' + cdPlural(n) : n === 0 ? 'Today' : cdPlural(-n) + ' ago'),
     h('span', { class: 'cd-bot' }, h('span', { class: 'cd-date' }, (n >= 0 ? 'Starts ' : 'On ') + cdFmt(c.date)), h('b', null, c.name)));
   return b;
@@ -17847,5 +17847,31 @@ function fvGlass() {
   else { ov.style.removeProperty('--fv-img'); ov.style.removeProperty('--fv-pos'); }
 }
 { const _rf = renderFocusView; renderFocusView = function () { const r = _rf.apply(this, arguments); try { fvGlass(); } catch (e) { console.warn('focus glass', e); } return r; }; }
+
+/* ===== Release 27 · countdown cover photo position ===== */
+const cdPos = cv => `${cv && cv.x != null ? cv.x : 50}% ${cv && cv.y != null ? cv.y : 50}%`;
+function cdPosPaint(prev, cv) {
+  prev.style.backgroundPosition = cv ? cdPos(cv) : '';
+  prev.classList.toggle('cd-pos', !!cv); prev.tabIndex = cv ? 0 : -1;
+  prev.setAttribute('role', cv ? 'slider' : 'img');
+  prev.setAttribute('aria-label', cv ? 'Cover photo position. Drag, or use the arrow keys.' : 'No cover photo');
+  if (cv) { prev.setAttribute('aria-valuetext', `${Math.round(cv.x ?? 50)}% across, ${Math.round(cv.y ?? 50)}% down`); prev.append(h('span', { class: 'cd-hint' }, 'Drag to reposition')); }
+  if (cv && cv.blobId) { const im = new Image(); im.onload = () => { prev._nat = [im.naturalWidth, im.naturalHeight]; }; im.src = Blobs.url(cv.blobId); }
+}
+function cdPosAttach(prev, get) {
+  const clamp = v => Math.max(0, Math.min(100, v));
+  /* how far (px) the photo can travel each way, so a drag moves it with the pointer */
+  const room = () => { const r = prev.getBoundingClientRect(), n = prev._nat; if (!n) return [r.width, r.height]; const s = Math.max(r.width / n[0], r.height / n[1]); return [Math.max(1, n[0] * s - r.width), Math.max(1, n[1] * s - r.height)]; };
+  let drag = null;
+  prev.addEventListener('pointerdown', e => { const cv = get(); if (!cv || e.button > 0) return; e.preventDefault(); prev.setPointerCapture(e.pointerId); drag = { sx: e.clientX, sy: e.clientY, x0: cv.x ?? 50, y0: cv.y ?? 50, rm: room() }; prev.classList.add('dragging'); prev.focus({ preventScroll: true }); });
+  prev.addEventListener('pointermove', e => { if (!drag) return; const cv = get(); if (!cv) return; cv.x = clamp(drag.x0 - (e.clientX - drag.sx) / drag.rm[0] * 100); cv.y = clamp(drag.y0 - (e.clientY - drag.sy) / drag.rm[1] * 100); prev.style.backgroundPosition = cdPos(cv); });
+  const end = () => { if (!drag) return; drag = null; prev.classList.remove('dragging'); const cv = get(); if (cv) { cv.x = Math.round(cv.x); cv.y = Math.round(cv.y); prev.setAttribute('aria-valuetext', `${cv.x}% across, ${cv.y}% down`); } };
+  prev.addEventListener('pointerup', end); prev.addEventListener('pointercancel', end);
+  prev.addEventListener('keydown', e => {
+    const cv = get(); if (!cv) return; const st = e.shiftKey ? 10 : 2, k = { ArrowLeft: [-st, 0], ArrowRight: [st, 0], ArrowUp: [0, -st], ArrowDown: [0, st] }[e.key]; if (!k) return;
+    e.preventDefault(); e.stopPropagation(); cv.x = clamp((cv.x ?? 50) + k[0]); cv.y = clamp((cv.y ?? 50) + k[1]); prev.style.backgroundPosition = cdPos(cv); prev.setAttribute('aria-valuetext', `${cv.x}% across, ${cv.y}% down`);
+  });
+}
+function cdCenterBtn(prev, get) { return hbBtn('Center', () => { const cv = get(); if (!cv) return toast('Choose a photo first'); cv.x = 50; cv.y = 50; prev.style.backgroundPosition = cdPos(cv); prev.setAttribute('aria-valuetext', '50% across, 50% down'); }); }
 
 init().then(() => { const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });
