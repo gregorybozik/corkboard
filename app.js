@@ -17790,4 +17790,62 @@ for (const k of SR_TYPES) {
   return _ct(c);
 }; }
 
+/* ===== Release 26 · Focus & Time: frosted glass, countdowns left, red/green timer ===== */
+const FX_ACC = { focus: '#EF4444', short: '#22C55E', long: '#22C55E' };
+/* dial: thinner outer ring, smaller center, accent progress ring on the face edge */
+fxClockSvg = function (timeText, sub, elapsed) {
+  const P = (r, deg) => { const a = deg * Math.PI / 180; return [200 + r * Math.sin(a), 200 - r * Math.cos(a)]; }, f = n => n.toFixed(1);
+  const RO = 192, RW = 145.2, RF = 71.4, RN = (RO + RW) / 2;            /* outer edge, white ring edge, center face, number radius */
+  let nums = ''; for (let n = 1; n <= 12; n++) { const [x, y] = P(RN, n * 30); nums += `<text x="${f(x)}" y="${f(y + 6)}" text-anchor="middle" font-size="17" font-weight="600" class="fxc-num">${n}</text>`; }
+  const e = Math.max(0, Math.min(1, elapsed)), RA = RW - 4.5, C = 2 * Math.PI * RA;
+  let t1 = '', t2 = ''; for (let i = 1; i < 60; i++) { const big = i % 5 === 0, p = P(big ? 124 : 131, i * 6), q = P(139, i * 6), s = `M${f(p[0])} ${f(p[1])}L${f(q[0])} ${f(q[1])}`; if (big) t2 += s; else t1 += s; }
+  const z1 = P(122, 0), z2 = P(140, 0), m1 = P(122, e * 360), m2 = P(140, e * 360);
+  const rw = (RW + RF) / 2;
+  return `<svg viewBox="0 0 400 400" role="img" aria-label="Timer, ${timeText} ${sub.toLowerCase()}"><defs><radialGradient id="fxcg" cx="50%" cy="50%" r="50%"><stop offset="76%" style="stop-color:var(--c-bg);stop-opacity:.55"/><stop offset="100%" style="stop-color:var(--c-bg);stop-opacity:.85"/></radialGradient></defs>`
+    + `<circle cx="200" cy="200" r="${RO}" fill="url(#fxcg)" class="fxc-bgl"/>${nums}`
+    + `<circle cx="200" cy="200" r="${f(rw)}" fill="none" class="fxc-ring" stroke-width="${f(RW - RF)}"/>`
+    + `<circle cx="200" cy="200" r="${f(RA)}" fill="none" style="stroke:var(--acc);stroke-opacity:.22" stroke-width="7"/>`
+    + (e > 0.002 ? `<circle cx="200" cy="200" r="${f(RA)}" fill="none" style="stroke:var(--acc)" stroke-width="7" stroke-linecap="round" stroke-dasharray="${f(C * e)} ${f(C)}" transform="rotate(-90 200 200)"/>` : '')
+    + `<path d="${t1}" class="fxc-t1" stroke-width="1.6"/><path d="${t2}" class="fxc-t2" stroke-width="3.2" stroke-linecap="round"/>`
+    + `<path d="M${f(z1[0])} ${f(z1[1])}L${f(z2[0])} ${f(z2[1])}" style="stroke:var(--acc)" stroke-width="4.5" stroke-linecap="round"/>`
+    + (e > 0.002 ? `<path d="M${f(m1[0])} ${f(m1[1])}L${f(m2[0])} ${f(m2[1])}" style="stroke:var(--acc)" stroke-width="4.5" stroke-linecap="round"/>` : '')
+    + `<circle cx="200" cy="200" r="${RF}" class="fxc-face"/><text x="200" y="211" text-anchor="middle" font-size="${timeText.length > 5 ? 30 : 37}" font-weight="700" class="fxc-time">${timeText}</text>`
+    + `<text x="200" y="232" text-anchor="middle" font-size="10.5" font-weight="700" letter-spacing="1.8" style="fill:var(--acc)">${sub.toUpperCase()}</text></svg>`;
+};
+
+function fxPickMenu(anchor) {
+  const pool = openTaskPool().sort(autoRank).slice(0, 12);
+  showMenuAt(anchor, pool.length ? [
+    ...pool.map(({ it }) => ({ label: (it.id === fx.task ? '✓ ' : '') + ((it.text || 'Untitled task').length > 48 ? it.text.slice(0, 47) + '…' : (it.text || 'Untitled task')), fn: () => { fx.task = it.id; const cur = FT().active; if (cur && cur.kind === 'focus') { cur.taskId = it.id; save(); } renderFocusView(); } })),
+    ...(fx.task ? ['-', { label: 'Clear task', fn: () => { fx.task = null; const cur = FT().active; if (cur && cur.kind === 'focus') { cur.taskId = null; save(); } renderFocusView(); } }] : [])
+  ] : [{ label: 'No open tasks', fn: () => { } }]);
+}
+
+/* timer tab: countdowns + year on the left, timer + focus tasks on the right */
+{ const _fx = fxRender; fxRender = function () {
+  _fx.apply(this, arguments);
+  const ov = $('.focusview'), body = ov && ov.querySelector('.fx-body'), timer = body && body.querySelector('.fx-timer'); if (!timer) return;
+  const a = FT().active, mode = (a && a.kind) || fx.mode || 'focus';
+  timer.style.setProperty('--acc', FX_ACC[mode] || FX_ACC.focus); timer.classList.add('fx-v26');
+  const cd = timer.querySelector('.cd-sec'), mid = timer.querySelector('.fx-mid'), modes = timer.querySelector('.fx-modes');
+  const side = mid && mid.querySelector('.fx-side'), ctrl = side && side.querySelector('.hb-row');
+  if (side && modes) side.prepend(modes);
+  if (ctrl && mode === 'focus') ctrl.append(hbBtn('Pick a task', ev => fxPickMenu(ev.currentTarget)));
+  const dots = body.querySelector('.fx-dots'), panel = body.querySelector('.fx-panel');
+  const cdp = h('section', { class: 'fx-cdp' }, ...(cd ? [cd] : []));
+  timer.replaceChildren(...(mid ? [mid] : []));
+  const left = h('div', { class: 'fx-l' }, cdp, ...(dots ? [dots] : [])), right = h('div', { class: 'fx-r' }, timer, ...(panel ? [panel] : []));
+  body.replaceChildren(left, right); body.classList.add('fx-v26b');
+}; }
+
+/* glass background across the whole Focus & Time view */
+function fvGlass() {
+  const ov = $('.focusview'); if (!ov) return;
+  ov.classList.add('fvg');
+  const css = tdCoverCss();
+  if (css && css.backgroundImage) { ov.style.setProperty('--fv-img', css.backgroundImage); ov.style.setProperty('--fv-pos', css.backgroundPosition || 'center'); }
+  else { ov.style.removeProperty('--fv-img'); ov.style.removeProperty('--fv-pos'); }
+}
+{ const _rf = renderFocusView; renderFocusView = function () { const r = _rf.apply(this, arguments); try { fvGlass(); } catch (e) { console.warn('focus glass', e); } return r; }; }
+
 init().then(() => { const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });
