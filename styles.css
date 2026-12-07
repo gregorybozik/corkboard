@@ -5809,3 +5809,7 @@ select.tp-sort option{color:#121315}
   .fx-timer.fx-v26 .fx-modes{align-self:center}
 }
 @media (max-width:600px){.fx-cdp .cd-grid{grid-template-columns:minmax(0,1fr)}.fx-cdp .cd-grid>.cd-card:first-child{height:200px}}
+/* ===== Release 26.1 · countdown cards without borders ===== */
+.cd-card{border:0}
+.cd-card:hover{border-color:transparent;filter:brightness(1.06)}
+.cd-card:focus-visible{outline:2px solid #fff;outline-offset:2px}
