@@ -18447,4 +18447,28 @@ function fxCustomPop(anchor) {
   return el;
 }; }
 
+/* ===== Release 31 · area Tasks dropdown; no tab bar or breadcrumb on full-page sections ===== */
+
+/* ---------- 1 · area Tasks: one "Show" dropdown instead of chips ---------- */
+{ const _wa = wkArea; wkArea = function (key) {
+  const el = _wa.apply(this, arguments), chips = el.querySelector && el.querySelector('.wk-chips'); if (!chips) return el;
+  const all = wkEntries(key), projs = areaProjects(key).slice().sort((a, b) => refInfo(a).title.localeCompare(refInfo(b).title));
+  let f = wsUI.wkf[key] || 'all'; if (f !== 'all' && f !== 'area' && !projs.includes(f)) f = 'all';
+  const n = v => v === 'all' ? all.length : all.filter(x => x.own === (v === 'area' ? key : v)).length;
+  const opt = (v, label) => h('option', { value: v }, `${label} (${n(v)})`);
+  const sel = h('select', { class: 'wk-sel', 'aria-label': 'Show tasks from' }, opt('all', 'All tasks'), opt('area', 'This area'),
+    projs.length ? h('optgroup', { label: 'Projects' }, ...projs.map(p => opt(p, refInfo(p).title))) : null);
+  sel.value = f; sel.addEventListener('change', () => { wsUI.wkf[key] = sel.value; hbRender(); });
+  const dot = f === 'all' ? null : h('i', { class: 'wk-seld', style: { background: f === 'area' ? '#94A3B8' : hbColor(f, refInfo(f)) } });
+  chips.replaceWith(h('label', { class: 'wk-show' }, h('span', null, 'Show'), h('span', { class: 'wk-selw' }, dot, sel)));
+  return el;
+}; }
+
+/* ---------- 2 · full-page sections hide the tab bar and breadcrumb bar ---------- */
+{ const _wb = wsBarsOff; wsBarsOff = function () {
+  if (document.body.classList.contains('nobar')) return false;
+  if ($('.dashview') || $('.tasksview')) return true;
+  return _wb.apply(this, arguments);
+}; }
+
 init().then(() => { const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });
