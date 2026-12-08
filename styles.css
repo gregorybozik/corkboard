@@ -5935,3 +5935,32 @@ body.ms-on .pv-body ::selection,.pv-body.ms-dragging ::selection{background:tran
 .js-phi:focus-visible,.js-phadd:focus-visible{outline:2px solid rgba(237,230,214,.6);outline-offset:2px}
 .pv-body:not(.jn3-body) .js-phadd{border-color:var(--line);color:var(--muted)}
 @media (max-width:760px){.js-phi img{height:76px}.js-phadd{height:76px}}
+/* ===== Release 30 ===== */
+/* Focus: custom length */
+.fx-modes .fx-cust{display:inline-flex;flex-direction:column;align-items:center}
+.fx-modes .fx-cust span{display:block}
+.fxc-pop{position:fixed;z-index:32000;width:280px;padding:12px;display:flex;flex-direction:column;gap:10px}
+.fxc-h{font-size:13px;font-weight:700}
+.fxc-chips{display:flex;flex-wrap:wrap;gap:6px}
+.fxc-chip{height:30px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:none;color:var(--text);font:600 12.5px var(--sans,Inter),system-ui,sans-serif;cursor:pointer}
+.fxc-chip:hover{background:var(--hover)}
+.fxc-chip.on{background:var(--text);color:var(--canvas);border-color:var(--text)}
+.fxc-row{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}
+.fxc-in{width:78px;height:34px;border-radius:8px;border:1px solid var(--line);background:var(--hover);color:var(--text);padding:0 10px;font:600 14px var(--sans,Inter),system-ui,sans-serif}
+.fxc-go{margin-left:auto;height:34px;padding:0 14px;border-radius:8px;border:0;background:var(--text);color:var(--canvas);font:600 13px var(--sans,Inter),system-ui,sans-serif;cursor:pointer}
+.fxc-reset{align-self:flex-start;border:0;background:none;padding:0;color:var(--muted);font-size:12.5px;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.fxc-note{margin:0;font-size:12px;color:var(--muted)}
+
+/* Today journal: three smaller buttons on one row */
+.td3-nbgo,.td3-nbopen{height:34px;font-size:13px;border-radius:9px}
+.td3-nbgo{padding:0 13px}
+.td3-nbopen{padding:0 11px}
+.td3-nbrow{gap:8px}
+
+/* Today habits: frosted glass like the planner */
+.td3-hab.tg{position:relative;isolation:isolate;overflow:hidden;background:transparent;border:1px solid rgba(255,255,255,.1);color:#F1F2F4;
+  --text:#F1F2F4;--muted:rgba(241,242,244,.62);--line:rgba(255,255,255,.12);--hover:rgba(255,255,255,.07);--card:rgba(255,255,255,.05)}
+.td3-hab.tg .hb-btn{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.14);color:#F1F2F4}
+.td3-hab.tg .hb-btn:hover{background:rgba(255,255,255,.14)}
+.fx-timer.fx-v26 .fx-modes button.fx-cust.on{background:transparent;color:#fff;box-shadow:inset 0 0 0 1.5px var(--acc)}
+.fx-timer.fx-v26 .fx-modes button.fx-cust.on span{color:var(--acc);font-weight:700}

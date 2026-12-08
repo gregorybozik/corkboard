@@ -18333,4 +18333,118 @@ function jsPhMenu(anchor, p, b, i) {
   return el;
 }; }
 
+/* ===== Release 30 · refresh keeps your place; Distill/Express removed; custom focus length; Journal button + glass habits on Today ===== */
+
+/* ---------- 1 · refresh reopens the view you were on ---------- */
+function rkUnder() {
+  const k = hbOpen();
+  if (k === 'ws' && wsUI.key) return 'd:ws:' + wsUI.key;
+  if (k === 'srcv' && typeof svUI !== 'undefined' && svUI.id) return 'd:src:' + svUI.id;
+  if (k) return 'd:hb:' + k;
+  if ($('.tasksview')) return 'd:tasks'; if ($('.dashview.notesview')) return 'd:notes'; if ($('.dashview.focusview')) return 'd:focus';
+  return null;
+}
+{ const _co = curOverlay; curOverlay = function () { if ($('.dbfull') && S.dbFull && !$('.pv-wrap')) return 'db:' + JSON.stringify(S.dbFull); return _co.apply(this, arguments); }; }
+{ const _tl = tabLabel; tabLabel = function (t) {
+  if (t.o && t.o.startsWith('db:')) { let db = null; try { const pl = placeObj(JSON.parse(t.o.slice(3))); db = pl && ST.dbs[pl.dbId]; } catch (_) { } return [db ? (db.title || 'Untitled database') : 'Database', null, (db && db.icon) || '▤']; }
+  return _tl.apply(this, arguments);
+}; }
+{ const _ts = tabSync; tabSync = function () {
+  const r = _ts.apply(this, arguments);
+  if (!TABS.ready || TABS.switching) return r;
+  const t = tabList()[ST.settings.tabCur]; if (!t) return r;
+  const o = t.o || '', u = (o.startsWith('p:') || o.startsWith('db:')) ? rkUnder() : null;
+  if ((t.u || null) !== u) { if (u) t.u = u; else delete t.u; save(); }
+  return r;
+}; }
+{ const _ta = tabApply; tabApply = function (t) {
+  const o = (t && t.o) || '', isOv = o.startsWith('p:') || o.startsWith('db:');
+  if (!isOv) return _ta.apply(this, arguments);
+  const under = t.u || null;
+  _ta.call(this, Object.assign({}, t, { o: under }));
+  TABS.switching = true;
+  try {
+    if (o.startsWith('p:')) { const pid = o.slice(2); if (ST.pages[pid] && pageIsLive(pid)) openPage(pid); else { t.o = under; delete t.u; } }
+    else { let loc = null; try { loc = JSON.parse(o.slice(3)); } catch (_) { } if (loc && placeObj(loc)) openDbFull(loc); else { t.o = under; delete t.u; } }
+  } finally { TABS.switching = false; }
+  save(); renderTabs();
+}; }
+/* remember the tab as it was saved, before start-up resets it to a plain board */
+const RK = { done: false, ref: null, saved: null, idx: -1 };
+{ const _ra = renderAll; renderAll = function () {
+  if (!RK.done && !TABS.ready) { RK.done = true; try { const s = ST.settings, t = (s.tabs || [])[s.tabCur]; if (t) { RK.ref = t; RK.idx = s.tabCur; RK.saved = { b: t.b, o: t.o || null, u: t.u || null }; } } catch (_) { } }
+  return _ra.apply(this, arguments);
+}; }
+tdLaunch = function () {
+  fxApplyLens(); const st = ST.settings; if (st.guideShown) st.guideDone = true;
+  const first = !st.rkSeen; st.rkSeen = 1;
+  const tabs = tabList(); let cur = null;
+  if (!first && RK.saved && RK.saved.o !== 'd:hb:today' && ST.boards[RK.saved.b]) {
+    cur = tabs.includes(RK.ref) ? RK.ref : null;
+    if (!cur) { cur = { b: RK.saved.b }; tabs.splice(Math.min(Math.max(RK.idx, 0), tabs.length), 0, cur); }
+    cur.b = RK.saved.b; cur.o = RK.saved.o; if (RK.saved.u) cur.u = RK.saved.u; else delete cur.u;
+  }
+  let i = tabs.findIndex(x => x.o === 'd:hb:today');
+  if (i < 0) tabs.unshift({ b: ST.rootId, o: 'd:hb:today' }); else if (i > 0) tabs.unshift(tabs.splice(i, 1)[0]);
+  tabNormalize();
+  let k = cur ? tabs.indexOf(cur) : -1;
+  if (k < 0) k = tabs.findIndex(x => x.o === 'd:hb:today');
+  st.tabCur = k; tabApply(tabs[k]); save();
+};
+
+/* ---------- 2 · Distill and Express are gone from navigation ---------- */
+const RK_GONE = ['distill', 'express'];
+{ const _oh = openHub; openHub = function (kind) { if (RK_GONE.includes(kind)) kind = 'resources'; return _oh.call(this, kind); }; }
+function rkStrip() {
+  for (const k of RK_GONE) $$(`#sbDyn .sb-item[data-nv="${k}"]`).forEach(b0 => { const row = b0.parentElement && b0.parentElement.classList.contains('hb-sbrow') ? b0.parentElement : b0, nx = row.nextElementSibling; if (nx && nx.classList.contains('nv-kids')) nx.remove(); row.remove(); });
+  $$('#sbTop .nvt').forEach(x => { const t = x.textContent.replace(/\s*\d+$/, '').replace(' ▾', '').trim(); if (t === 'Distill' || t === 'Express') x.remove(); });
+}
+{ const _sr = sbReorder; sbReorder = function () { const r = _sr.apply(this, arguments); try { rkStrip(); } catch (_) { } return r; }; }
+{ const _tb = nvTopBar; nvTopBar = function () { const r = _tb.apply(this, arguments); try { rkStrip(); } catch (_) { } return r; }; }
+
+/* ---------- 3 · Focus: a custom length for the next timer ---------- */
+{ const _fs = fxStart; fxStart = function (len) {
+  if (!(typeof len === 'number' && len > 0) && fx.custom && !FT().active) { const m = fx.custom; fx.custom = null; return _fs.call(this, m); }
+  return _fs.apply(this, arguments);
+}; }
+{ const _fr = fxRender; fxRender = function () {
+  const a = FT().active, row = FX_MODES.find(m => m[0] === fx.mode), keep = row && row[2];
+  const use = !a && fx.custom && row; if (use) row[2] = fx.custom;
+  try { _fr.apply(this, arguments); } finally { if (use) row[2] = keep; }
+  const modes = $('.focusview .fx-modes'); if (!modes) return;
+  if (use) { const b = [...modes.querySelectorAll('button')].find(x => x.classList.contains('on')); const sp = b && b.querySelector('span'); if (sp) sp.textContent = keep + ' min'; }
+  const btn = h('button', { class: 'fx-cust' + (use ? ' on' : ''), disabled: a ? '' : null, 'aria-pressed': String(!!use), title: 'Pick a length for the next timer', onclick: e => fxCustomPop(e.currentTarget) }, 'Custom', h('span', null, use ? fx.custom + ' min' : 'Set'));
+  modes.append(btn);
+}; }
+function fxCustomPop(anchor) {
+  closeTransient(); const cur = fx.custom || FX_MODES.find(m => m[0] === fx.mode)[2];
+  const pop = h('div', { class: 'pop fxc-pop', role: 'dialog', 'aria-label': 'Timer length' });
+  const set = v => { v = Math.max(1, Math.min(180, Math.round(+v || 0))); if (!v) return; fx.custom = v === FX_MODES.find(m => m[0] === fx.mode)[2] ? null : v; pop.remove(); renderFocusView(); };
+  const inp = h('input', { type: 'number', min: '1', max: '180', class: 'fxc-in', value: String(cur), 'aria-label': 'Minutes' });
+  inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') set(inp.value); if (e.key === 'Escape') pop.remove(); });
+  pop.append(h('div', { class: 'fxc-h' }, `Next ${fx.mode === 'focus' ? 'focus' : 'break'} length`),
+    h('div', { class: 'fxc-chips' }, ...[10, 15, 20, 30, 45, 60, 90].map(m => h('button', { class: 'fxc-chip' + (m === cur ? ' on' : ''), onclick: () => set(m) }, m + ' min'))),
+    h('div', { class: 'fxc-row' }, inp, h('span', null, 'minutes'), h('button', { class: 'fxc-go', onclick: () => set(inp.value) }, 'Set')),
+    fx.custom ? h('button', { class: 'fxc-reset', onclick: () => { fx.custom = null; pop.remove(); renderFocusView(); } }, 'Use the usual length') : null,
+    h('p', { class: 'fxc-note' }, 'Applies to the next timer you start.'));
+  document.body.append(pop);
+  const r = anchor.getBoundingClientRect(), w = 280;
+  pop.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left)) + 'px'; pop.style.top = Math.min(innerHeight - 260, r.bottom + 6) + 'px';
+  setTimeout(() => { inp.focus(); inp.select(); }, 0);
+}
+
+/* ---------- 4 · Today: Journal button ---------- */
+{ const _tj = td3Journal; td3Journal = function (t) {
+  const el = _tj.apply(this, arguments), open = el.querySelector && el.querySelector('.td3-nbopen');
+  if (open) open.after(h('button', { class: 'td3-nbopen td3-nbjn', title: 'Open the Journal section', onclick: () => openHub('journal') }, 'Journal'));
+  return el;
+}; }
+
+/* ---------- 5 · Today: habits on glass ---------- */
+{ const _th = td3Habits; td3Habits = function (t) {
+  const el = _th.apply(this, arguments); if (!el || !el.classList) return el;
+  el.classList.add('tg'); el.prepend(h('div', { class: 'tp-bg tg-bg', style: tdCoverCss() || {} }), h('div', { class: 'tp-ov tg-ov' }));
+  return el;
+}; }
+
 init().then(() => { const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });
