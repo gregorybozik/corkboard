@@ -5820,3 +5820,45 @@ select.tp-sort option{color:#121315}
 .cd-prev:focus-visible{outline:2px solid var(--accent,#94A3B8);outline-offset:2px}
 .cd-hint{position:absolute;left:50%;bottom:8px;transform:translateX(-50%);padding:4px 10px;border-radius:999px;background:rgba(0,0,0,.55);color:#fff;font-size:11.5px;font-weight:600;pointer-events:none;white-space:nowrap;transition:opacity .2s}
 .cd-prev.dragging .cd-hint{opacity:0}
+/* ===== Release 28 · Journal: text on the lines, sections as sheets ===== */
+/* every line sits on a ruled line: no extra block padding */
+.jn3-body .bc{padding-top:0;padding-bottom:0}
+.jn3-body .bt,.jn3-body .bm,.jn3-body .bchk,.jn3-body .btog{margin-top:0;margin-bottom:0}
+.jn3-body .bchk,.jn3-body .btog{align-self:center}
+.jn3-body .b-quote .bc,.jn3-body .b-callout .bc{margin-top:0;margin-bottom:0}
+.jn3-body .b-quote .bt{padding-top:0;padding-bottom:0}
+.jn3-body .b-callout .bc{padding:0 10px}
+.jn3-body .b-image .bc,.jn3-body .b-video .bc,.jn3-body .b-file .bc{padding-top:8px}
+/* sheets */
+.jn3-body.jsx{background:none;padding:0 0 24px;margin-left:0}
+.jn3-body.jsx>.blk{margin-left:0!important}
+.jn3-body.jsx>.blk:not(.jsec){padding-left:calc(18px + var(--ind,0px));padding-right:18px;box-sizing:border-box;
+  background:repeating-linear-gradient(180deg,transparent 0 31px,rgba(237,230,214,.10) 31px 32px),#24221F;
+  border-left:1px solid rgba(237,230,214,.08);border-right:1px solid rgba(237,230,214,.08)}
+.jn3-body.jsx>.blk:not(.jsec)>.bh{left:-2px}
+.jn3-body.jsx>.blk:last-child:not(.jsec){border-bottom:1px solid rgba(237,230,214,.08);border-radius:0 0 14px 14px;padding-bottom:8px;box-shadow:0 10px 22px rgba(0,0,0,.22)}
+.jn3-body.jsx>.blk.jsec{display:block;margin:0;padding:0;background:none}
+.jsec>.bh{display:none!important}
+.jsec>.bc{display:block;padding:0}
+.js-end{height:10px;background:#24221F;border:1px solid rgba(237,230,214,.08);border-top:0;border-radius:0 0 14px 14px;box-shadow:0 10px 22px rgba(0,0,0,.22)}
+.js-gap{height:14px}
+.js-head{display:flex;align-items:center;gap:9px;height:44px;box-sizing:border-box;padding:6px 10px 0 18px;background:#24221F;border:1px solid rgba(237,230,214,.08);border-bottom:1px solid rgba(237,230,214,.10);border-radius:14px 14px 0 0;font-family:var(--sans,Inter),system-ui,sans-serif;user-select:none}
+.js-time{border:0;background:none;padding:0;color:#C9C0AE;font:700 12px var(--sans,Inter),system-ui,sans-serif;cursor:pointer;font-variant-numeric:tabular-nums}
+.js-time:hover,.js-title:hover{text-decoration:underline;text-underline-offset:3px}
+.js-dot{width:4px;height:4px;border-radius:50%;background:#7d7566;flex:none}
+.js-title{border:0;background:none;padding:0;color:#EDE6D6;font:600 15px var(--serif);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.js-tag{font-size:10.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;padding:2px 7px;border-radius:999px;background:rgba(237,230,214,.08);color:#9d9585;white-space:nowrap}
+.js-ib{width:30px;height:30px;border-radius:8px;border:0;background:none;color:#9d9585;display:grid;place-items:center;cursor:pointer;flex:none}
+.js-ib:hover{background:rgba(237,230,214,.08);color:#EDE6D6}
+.js-ib:focus-visible,.js-time:focus-visible,.js-title:focus-visible{outline:2px solid rgba(237,230,214,.5);outline-offset:2px;border-radius:6px}
+/* the full page view shows a plain labelled divider */
+.pv-body:not(.jn3-body) .blk.jsec .js-end,.pv-body:not(.jn3-body) .blk.jsec .js-gap{display:none}
+.pv-body:not(.jn3-body) .blk.jsec .js-head{background:none;border:0;border-bottom:1px solid var(--line);border-radius:0;padding-left:0}
+.pv-body:not(.jn3-body) .blk.jsec .js-time,.pv-body:not(.jn3-body) .blk.jsec .js-tag{color:var(--muted)}
+.pv-body:not(.jn3-body) .blk.jsec .js-title{color:var(--text)}
+/* menu */
+.js-mi{display:flex;flex-direction:column;gap:1px;padding:2px 0}
+.js-mi b{font:600 14px var(--serif)}
+.js-mi span{font-size:11.5px;color:var(--muted)}
+.jn3-acts .js-new{font-weight:600}
+@media (max-width:760px){.jn3-body.jsx>.blk:not(.jsec){padding-left:calc(12px + var(--ind,0px));padding-right:12px}.js-head{padding-left:12px}}

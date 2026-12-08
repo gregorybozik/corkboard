@@ -17874,4 +17874,117 @@ function cdPosAttach(prev, get) {
 }
 function cdCenterBtn(prev, get) { return hbBtn('Center', () => { const cv = get(); if (!cv) return toast('Choose a photo first'); cv.x = 50; cv.y = 50; prev.style.backgroundPosition = cdPos(cv); prev.setAttribute('aria-valuetext', '50% across, 50% down'); }); }
 
+/* ===== Release 28 · Journal: text on the lines, timestamped sections as sheets, photos per section ===== */
+const JS_TPLS = [...new Set(Object.values(JN_TPL).map(x => x[0]))];
+const jsTime = ms => new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+const jsBlock = (label, kind, at) => nb('divider', '', { jsec: { at: at || now(), label: label || 'Free write', kind: kind || 'free' } });
+const jsIs = b => !!(b && b.type === 'divider' && b.jsec);
+const jsCount = p => p ? p.blocks.filter(jsIs).length : 0;
+function jsCardOf(p) { return Object.values(ST.cards).find(c => c.type === 'page' && c.data && c.data.pageId === p.id); }
+
+/* new day pages start with a Free write section */
+{ const _je = jnEnsure; jnEnsure = function (d) {
+  const had = jnEntry(d), p = _je.apply(this, arguments);
+  if (!had && p && !p.blocks.some(jsIs)) { p.blocks.unshift(jsBlock('Free write', 'free', now())); p.jsx = 1; }
+  return p;
+}; }
+
+/* older entries become one sheet: stamped when the entry was started; a first heading becomes its title */
+function jsMigrate(p) {
+  if (!p || p.jsx || p.blocks.some(jsIs)) { if (p && !p.jsx) p.jsx = 1; return; }
+  const c = jsCardOf(p), at = (c && c.createdAt) || p.createdAt || p.updatedAt || now();
+  let label = 'Free write', kind = 'free'; const f = p.blocks[0];
+  if (f && ['h1', 'h2', 'h3'].includes(f.type) && strip(f.html || '').trim()) { label = strip(f.html).trim(); kind = JS_TPLS.includes(label) ? 'tpl' : 'free'; p.blocks.shift(); if (!p.blocks.length) p.blocks.push(nb('text')); }
+  p.blocks.unshift(jsBlock(label, kind, at)); p.jsx = 1; save();
+}
+
+/* section range helpers */
+function jsRange(p, id) { const i = p.blocks.findIndex(b => b.id === id); if (i < 0) return null; let j = i + 1; while (j < p.blocks.length && !jsIs(p.blocks[j])) j++; return [i, j]; }
+function jsAddPhoto(p, id) {
+  const r = jsRange(p, id); if (!r) return; const last = p.blocks[r[1] - 1];
+  pickFiles('image/*', async files => { const im = files.filter(f => /^image\//.test(f.type)); if (!im.length) return; if (PE.page !== p) return toast('Open the entry first'); await dropFilesIntoPage(im, last.id); jn3RefreshIdx(); });
+}
+function jsSetTime(anchor, p, b) {
+  const cur = jsTime(b.jsec.at);
+  askText(anchor, 'Time (e.g. 7:41 AM)', cur, v => {
+    const m = String(v || '').trim().match(/^(\d{1,2})(?::(\d{2}))?\s*([ap])?\.?m?\.?$/i); if (!m) return toast('Try a time like 7:41 AM');
+    let hh = +m[1], mm = +(m[2] || 0); const ap = (m[3] || '').toLowerCase(); if (ap === 'p' && hh < 12) hh += 12; if (ap === 'a' && hh === 12) hh = 0; if (hh > 23 || mm > 59) return toast('Try a time like 7:41 AM');
+    const dt = parseYmd(p.journal || ymd(new Date(b.jsec.at))); dt.setHours(hh, mm, 0, 0);
+    checkpoint(); b.jsec.at = dt.getTime(); p.updatedAt = now(); save(); hbRender();
+  });
+}
+function jsRename(anchor, p, b) { askText(anchor, 'Section title', b.jsec.label, v => { v = String(v || '').trim(); if (!v) return; checkpoint(); b.jsec.label = v; p.updatedAt = now(); save(); hbRender(); }); }
+function jsRemove(p, b) { const i = p.blocks.indexOf(b); if (i <= 0) return; checkpoint(); p.blocks.splice(i, 1); p.updatedAt = now(); save(); hbRender(); toast('Section joined to the one above. Undo with ' + (navigator.platform.includes('Mac') ? '⌘Z' : 'Ctrl+Z')); }
+
+/* the section header, drawn in place of a plain divider */
+const JS_I = {
+  cam: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
+  more: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>'
+};
+{ const _be = blockEl; blockEl = function (b, n) {
+  const el = _be.apply(this, arguments);
+  if (b.indent) el.style.setProperty('--ind', (b.indent * 26) + 'px');
+  if (!jsIs(b)) return el;
+  const p = PE.page, s = b.jsec, first = p && p.blocks[0] === b;
+  el.classList.add('jsec'); el.contentEditable = 'false';
+  const stop = e => e.stopPropagation();
+  const more = h('button', { class: 'js-ib', title: 'Section options', 'aria-label': 'Section options: ' + s.label, html: JS_I.more, onclick: e => { stop(e); const pp = PE.page; if (!pp) return; showMenuAt(e.currentTarget, [
+    { label: 'Rename…', fn: () => jsRename(more, pp, b) }, { label: 'Change time…', fn: () => jsSetTime(more, pp, b) }, { label: 'Add photo', fn: () => jsAddPhoto(pp, b.id) },
+    ...(pp.blocks[0] === b ? [] : ['-', { label: 'Remove section (keeps the writing)', fn: () => jsRemove(pp, b) }])]); } });
+  const head = h('div', { class: 'js-head' },
+    h('button', { class: 'js-time', title: 'Change time', onclick: e => { stop(e); if (PE.page) jsSetTime(e.currentTarget, PE.page, b); } }, jsTime(s.at)),
+    h('i', { class: 'js-dot', 'aria-hidden': 'true' }),
+    h('button', { class: 'js-title', title: 'Rename', onclick: e => { stop(e); if (PE.page) jsRename(e.currentTarget, PE.page, b); } }, s.label),
+    h('span', { class: 'js-tag' }, s.kind === 'tpl' ? 'Template' : 'Free write'),
+    h('span', { class: 'hb-gap' }),
+    h('button', { class: 'js-ib', title: 'Add a photo to this section', 'aria-label': 'Add a photo to ' + s.label, html: JS_I.cam, onclick: e => { stop(e); if (PE.page) jsAddPhoto(PE.page, b.id); } }), more);
+  ['pointerdown', 'mousedown'].forEach(k => head.addEventListener(k, stop));
+  const bc = el.querySelector(':scope > .bc'); bc.replaceChildren(first ? '' : h('div', { class: 'js-end', 'aria-hidden': 'true' }), first ? '' : h('div', { class: 'js-gap', 'aria-hidden': 'true' }), head);
+  [...bc.childNodes].forEach(x => { if (x.nodeType === 3 && !x.textContent) x.remove(); });
+  return el;
+}; }
+
+/* journal body: sheet styling flag + photos padded to whole lines */
+const JS_RO = typeof ResizeObserver === 'function' ? new ResizeObserver(es => { for (const e of es) { const blk = e.target.closest('.blk'); if (!blk) continue; const hgt = e.target.getBoundingClientRect().height, pad = (32 - (Math.round(hgt) % 32)) % 32; blk.style.paddingBottom = pad + 'px'; } }) : null;
+{ const _rc = renderContainer; renderContainer = function (arr, el) {
+  _rc.apply(this, arguments);
+  if (el && el.classList && el.classList.contains('jn3-body')) { el.classList.toggle('jsx', arr.some(jsIs)); if (JS_RO) el.querySelectorAll(':scope > .blk:not(.b-text):not(.b-h1):not(.b-h2):not(.b-h3):not(.jsec) > .bc').forEach(x => JS_RO.observe(x)); }
+}; }
+{ const _re = typeof replaceEl === 'function' ? replaceEl : null; if (_re) replaceEl = function (b) { const r = _re.apply(this, arguments); const bd = PE.body; if (bd && bd.classList.contains('jn3-body') && JS_RO) { const x = bd.querySelector(`.blk[data-bid="${b.id}"]:not(.b-text):not(.jsec) > .bc`); if (x) JS_RO.observe(x); } return r; }; }
+
+/* new sections */
+function jsNew(d, label, kind) {
+  checkpoint(); let p = jnEntry(d); const fresh = !p; if (!p) p = jnEnsure(d); jsMigrate(p);
+  const blank = !jn3Text(p) && !p.blocks.some(b => ['image', 'video', 'file'].includes(b.type));
+  let target;
+  if (blank) { const s = p.blocks.find(jsIs); s.jsec = { at: now(), label, kind }; const rest = [nb('text'), nb('text')]; p.blocks = [s, ...rest]; target = rest[0]; }
+  else { const s = jsBlock(label, kind, now()); target = nb('text'); p.blocks.push(s, target, nb('text')); }
+  p.updatedAt = now(); save(); if (fresh) renderBoard(); hbRender();
+  setTimeout(() => { focusBlock(target.id, 0); const el = document.querySelector(`.jn3-body .blk[data-bid="${target.id}"]`); if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, 40);
+}
+jnTplApply = function (d, name) { jsNew(d, name, 'tpl'); };
+function jsMenu(d, anchor) {
+  const wd = parseYmd(d).getDay(), sug = JN_TPL[wd] ? JN_TPL[wd][0] : null;
+  const days = n => Object.entries(JN_TPL).filter(([, v]) => v[0] === n).map(([, v]) => v[1]).join(' & ');
+  const order = [...JS_TPLS.filter(n => n === sug), ...JS_TPLS.filter(n => n !== sug && n !== 'Free writing')];
+  const item = (b, s) => h('span', { class: 'js-mi' }, h('b', null, b), h('span', null, s));
+  showMenuAt(anchor, [
+    { label: item('Free write', 'Blank section, stamped ' + jsTime(now())), fn: () => jsNew(d, 'Free write', 'free') }, '-',
+    ...order.map(n => ({ label: item(n, days(n) + (n === sug ? ' · suggested today' : '')), fn: () => jsNew(d, n, 'tpl') }))]);
+}
+{ const _jp = jn3Page; jn3Page = function (d) {
+  const pg = jnEntry(d); if (pg) jsMigrate(pg);
+  const s = _jp.apply(this, arguments), acts = s.querySelector('.jn3-acts'); if (!acts) return s;
+  [...acts.querySelectorAll('button')].forEach(b => { if (b.textContent.trim() === 'Template') b.remove(); });
+  const add = acts.querySelector('.jn3-solid'), btn = h('button', { class: 'js-new', onclick: e => jsMenu(d, e.currentTarget) }, '+ New section');
+  if (add) add.after(btn); else acts.prepend(btn);
+  return s;
+}; }
+/* clicking the blank lines on an empty day starts a Free write section (jnEnsure adds it) */
+{ const _jr = jn3Row; jn3Row = function (d, p, sel) {
+  const el = _jr.apply(this, arguments), n = jsCount(p);
+  if (n > 1) { const m = el.querySelector('.jn3-meta'); if (m) m.append((m.textContent.trim() ? ' · ' : '') + n + ' sections'); }
+  return el;
+}; }
+
 init().then(() => { const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });
