@@ -18471,4 +18471,298 @@ function fxCustomPop(anchor) {
   return _wb.apply(this, arguments);
 }; }
 
+/* ===== Release 32 · video resources: Layout A in glass, transcript tab, breakdown with Claude ===== */
+const vrIds = s => { const u = (s && (s.url || s.embed)) || ''; const y = ytId(u); return { yt: y, vm: !y && vimeoId(u) }; };
+const vrIs = s => !!(s && s.type === 'video' && (vrIds(s).yt || vrIds(s).vm));
+const vrData = s => { if (!s.vr || typeof s.vr !== 'object') s.vr = {}; return s.vr; };
+const VR_TABS = [['overview', 'Overview'], ['takeaways', 'Takeaways'], ['examples', 'Examples & strategies'], ['actions', 'Action plan'], ['research', 'Research'], ['notes', 'Notes'], ['transcript', 'Transcript']];
+const VR = { busy: null, follow: 0, q: '' };
+svUI.vrTab = svUI.vrTab || 'overview';
+const vrClock = t => t == null ? '' : rsClock(t);
+
+/* ---------- transcript ---------- */
+function vrParseTr(raw) {
+  const lines = String(raw || '').replace(/\r/g, '').split('\n').map(l => l.trim()).filter(Boolean);
+  const segs = []; let cur = null, timed = 0;
+  for (const l of lines) {
+    if (/^WEBVTT/i.test(l) || /^\d+$/.test(l) || /^NOTE\b/.test(l)) continue;
+    let m = /^((?:\d{1,2}:)?\d{1,2}:\d{2})[.,]\d+\s*-->/.exec(l);
+    if (m) { cur = { t: rsParseTime(m[1]), text: '' }; segs.push(cur); timed++; continue; }
+    m = /^\[?\(?((?:\d{1,2}:)?\d{1,2}:\d{2})\)?\]?\s*[-–—:]?\s*(.*)$/.exec(l);
+    if (m && rsParseTime(m[1]) != null) { cur = { t: rsParseTime(m[1]), text: m[2] || '' }; segs.push(cur); timed++; continue; }
+    if (/^(\d+\s+(hours?|minutes?|seconds?),?\s*)+$/i.test(l)) continue;
+    if (cur) cur.text += (cur.text ? ' ' : '') + l; else { cur = { t: null, text: l }; segs.push(cur); }
+  }
+  let out = segs.map(x => ({ t: x.t, text: x.text.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim() })).filter(x => x.text);
+  if (!timed) out = svParas(raw).map(text => ({ t: null, text }));
+  const words = out.reduce((n, x) => n + x.text.split(/\s+/).filter(Boolean).length, 0);
+  return { segs: out, words, timed: timed > 0 };
+}
+function vrSetTr(s, raw) {
+  const d = vrData(s); raw = String(raw || '').trim();
+  checkpoint(); if (!raw) d.tr = null; else { const p = vrParseTr(raw); d.tr = { segs: p.segs, words: p.words, timed: p.timed, at: now() }; }
+  s.updatedAt = now(); save(); vrPaint(s);
+}
+function vrTrText(s, timed) { const tr = vrData(s).tr; if (!tr) return ''; return tr.segs.map(x => (timed && x.t != null ? '[' + rsClock(x.t) + '] ' : '') + x.text).join(timed ? '\n' : ' '); }
+
+/* ---------- metrics ---------- */
+function vrStudy(s) {
+  let wk = 0, all = 0; const from = tMid(weekStartStr(todayStr()));
+  try { for (const e of ttAll(0, Infinity)) if (e.srcId === s.id) { const m = eMins(e); all += m; if (e.start >= from) wk += m; } } catch (_) { }
+  return { wk, all };
+}
+function vrActs(s) { const a = (vrData(s).bd || {}).actions || []; return { n: a.length, sent: a.filter(x => x.taskId && findTask(x.taskId)).length }; }
+function vrMoments(s) {
+  const bd = vrData(s).bd || {}, out = [];
+  for (const x of bd.takeaways || []) if (x.t != null) out.push({ t: x.t, label: x.title, kind: 'Takeaway' });
+  for (const x of bd.examples || []) if (x.t != null) out.push({ t: x.t, label: x.title, kind: 'Example' });
+  for (const n of s.anch || []) if (n.a && n.a.t === 'time') out.push({ t: n.a.v, label: (n.text || n.quote || 'Note').slice(0, 80), kind: n.kind === 'hl' ? 'Highlight' : n.kind === 'task' ? 'Task' : 'Note' });
+  return out.sort((a, b) => a.t - b.t);
+}
+
+/* ---------- breakdown with Claude ---------- */
+function vrPrompt(s) {
+  const d = vrData(s), me = (ST.settings.aboutMe || '').trim();
+  const links = [...(s.projects || []), ...(s.areas || [])].filter(refExists).map(k => (nvItems('areas').includes(k) ? 'Area: ' : 'Project: ') + refInfo(k).title);
+  const tr = vrTrText(s, d.tr && d.tr.timed); const clip = tr.length > 150000 ? tr.slice(0, 150000) + '\n[transcript cut for length]' : tr;
+  return `You are helping someone study a video and turn it into notes they will act on.
+
+VIDEO: ${srcTitle(s)}${s.author ? ' — ' + s.author : ''}${s.prog && s.prog.dur ? ' (' + rsClock(s.prog.dur) + ')' : ''}
+ABOUT THE VIEWER: ${me || '(not given)'}
+LINKED TO: ${links.join('; ') || '(nothing)'}
+
+TRANSCRIPT${d.tr && d.tr.timed ? ' (each line starts with its [m:ss] time)' : ''}:
+${clip}
+
+Write a breakdown. Use only what the video says; do not invent facts, names or numbers. Write plainly, in short sentences.
+${d.tr && d.tr.timed ? 'For each takeaway and example give "time": the [m:ss] where it is discussed, copied from the transcript.' : 'There are no times in this transcript, so set every "time" to null.'}
+Reply with JSON only, no other text:
+{"overview":"3-4 sentences: what the video covers and its main argument",
+ "fit":{"level":"high|medium|low","text":"1-2 sentences on how this applies to the viewer and what they are linked to${me ? '' : ' (no profile was given, so say who it suits)'}"},
+ "takeaways":[{"title":"max 8 words","desc":"one sentence","time":"m:ss or null"}],
+ "examples":[{"title":"max 8 words","desc":"one sentence on the example or strategy used","time":"m:ss or null"}],
+ "process":["short step names, in order, for any process the video lays out; [] if none"],
+ "actions":["3-6 concrete next steps for the viewer, imperative, max 14 words"],
+ "research":[{"topic":"max 6 words","why":"one sentence on why it would deepen understanding"}]}
+Give 4-8 takeaways, 3-8 examples and 3-6 research topics.`;
+}
+async function vrBreakdown(s, btn) {
+  const d = vrData(s);
+  if (!d.tr || !d.tr.segs.length) { svUI.vrTab = 'transcript'; vrPaint(s); return toast('Add the transcript first'); }
+  const key = aiGet(AI_KEY); if (!key) return toast('Add your Anthropic API key in Settings → AI first', 5000);
+  const go = async () => {
+    VR.busy = s.id; vrPaint(s);
+    try {
+      const j = await aiCall({ model: aiModel(), max_tokens: 4000, messages: [{ role: 'user', content: vrPrompt(s) }] }, key);
+      const text = (j.content || []).filter(b => b.type === 'text').map(b => b.text).join(''); const m = text.match(/\{[\s\S]*\}/);
+      let o; try { o = JSON.parse(m ? m[0] : text); } catch (_) { throw new Error('The reply could not be read. Try again.'); }
+      const tm = v => { const t = v == null ? null : rsParseTime(String(v).replace(/[\[\]]/g, '')); return t == null || isNaN(t) ? null : t; };
+      const str = v => String(v == null ? '' : v).trim();
+      const items = a => (Array.isArray(a) ? a : []).map(x => ({ id: uid(), title: str(x.title), desc: str(x.desc), t: tm(x.time) })).filter(x => x.title);
+      const lv = str(o.fit && o.fit.level).toLowerCase();
+      checkpoint();
+      const keepSent = new Map(((d.bd || {}).actions || []).filter(a => a.taskId).map(a => [a.text, a.taskId]));
+      d.bd = { overview: str(o.overview), fit: { level: ['high', 'medium', 'low'].includes(lv) ? lv : 'medium', text: str(o.fit && o.fit.text) },
+        takeaways: items(o.takeaways), examples: items(o.examples),
+        process: (Array.isArray(o.process) ? o.process : []).map(str).filter(Boolean).slice(0, 10),
+        actions: (Array.isArray(o.actions) ? o.actions : []).map(str).filter(Boolean).slice(0, 8).map(text => ({ id: uid(), text, taskId: keepSent.get(text) || null })),
+        research: (Array.isArray(o.research) ? o.research : []).map(x => ({ id: uid(), topic: str(x.topic), why: str(x.why) })).filter(x => x.topic),
+        at: now(), model: aiModel() };
+      if (s.status === 'queued') s.status = 'progress';
+      s.updatedAt = now(); save(); svUI.vrTab = 'overview'; toast('Breakdown ready');
+    } catch (e) { toast(e.message || 'The breakdown did not work', 6000); }
+    finally { VR.busy = null; if (svCur() === s) { vrPaint(s); svPaint(s); } }
+  };
+  if (d.bd) showMenuAt(btn, [{ info: 'Replace the breakdown? Your notes stay.' }, { label: 'Replace it', fn: go }, { label: 'Cancel', fn: () => { } }]);
+  else go();
+}
+
+/* ---------- small editors ---------- */
+function vrDlg(title, fields, cb) {
+  const els = {}, bg = h('div', { class: 'modal-bg' }), close = () => { bg.remove(); document.removeEventListener('keydown', onKey, true); };
+  const onKey = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
+  const body = fields.map(f => { const el = f.long ? h('textarea', { class: 'tm-input', rows: '4' }) : h('input', { class: 'tm-input', placeholder: f.ph || '' }); el.value = f.v == null ? '' : f.v; el.addEventListener('keydown', e => e.stopPropagation()); els[f.k] = el; return h('label', { class: 'vr-fl' }, h('span', null, f.label), el); });
+  const ok = () => { const out = {}; for (const k in els) out[k] = els[k].value.trim(); close(); cb(out); };
+  bg.append(h('div', { class: 'modal pn-modal sv-dlg', role: 'dialog', 'aria-label': title }, h('div', { class: 'pn-head' }, h('b', null, title)), h('div', { class: 'pn-body vr-dlgb' }, ...body), h('div', { class: 'pn-foot' }, hbBtn('Cancel', close), hbBtn('Save', ok, 'hb-solid'))));
+  document.body.append(bg); document.addEventListener('keydown', onKey, true); bg.addEventListener('mousedown', e => { if (e.target === bg) close(); });
+  setTimeout(() => { const f = Object.values(els)[0]; f && f.focus(); }, 30);
+}
+const vrEdit = (s, fn) => { checkpoint(); fn(); s.updatedAt = now(); save(); vrPaint(s); };
+function vrItemMenu(btn, s, list, x, kind) {
+  const edit = () => vrDlg(kind === 'research' ? 'Edit topic' : 'Edit', kind === 'research' ? [{ k: 'topic', label: 'Topic', v: x.topic }, { k: 'why', label: 'Why it matters', v: x.why, long: true }]
+    : [{ k: 'title', label: 'Title', v: x.title }, { k: 'desc', label: 'Description', v: x.desc, long: true }, { k: 't', label: 'Time in the video', v: vrClock(x.t), ph: 'm:ss' }],
+    o => vrEdit(s, () => { if (kind === 'research') { x.topic = o.topic || x.topic; x.why = o.why; } else { x.title = o.title || x.title; x.desc = o.desc; x.t = o.t ? rsParseTime(o.t) : null; } }));
+  showMenuAt(btn, [{ label: 'Edit', fn: edit }, x.t != null ? { label: 'Add a note at ' + rsClock(x.t), fn: () => { svSeek({ t: 'time', v: x.t }); svUI.vrTab = 'notes'; vrPaint(s); setTimeout(() => $('.sv-in')?.focus(), 50); } } : null,
+    '-', { label: 'Delete', danger: true, fn: () => vrEdit(s, () => list.splice(list.indexOf(x), 1)) }].filter(Boolean));
+}
+const vrMore = fn => h('button', { class: 'vr-ib', 'aria-label': 'More', title: 'More', onclick: e => { e.stopPropagation(); fn(e.currentTarget); } }, wsIco('more', 14));
+const vrTs = t => t == null ? null : h('button', { class: 'vr-ts', title: 'Jump to ' + rsClock(t), onclick: e => { e.stopPropagation(); svSeek({ t: 'time', v: t }); } }, rsClock(t));
+
+/* ---------- panels ---------- */
+function vrItems(s, list, kind, num) {
+  if (!list.length) return h('p', { class: 'vr-empty' }, 'Nothing here yet.');
+  return h('div', { class: 'vr-list' }, ...list.map((x, i) => h('div', { class: 'vr-it' }, num ? h('span', { class: 'vr-n' }, String(i + 1)) : null,
+    h('div', { class: 'vr-itx' }, h('b', null, x.title), x.desc ? h('p', null, x.desc) : null), vrTs(x.t), vrMore(b => vrItemMenu(b, s, list, x, kind)))));
+}
+function vrAddBtn(s, label, list, kind) {
+  return hbBtn(label, () => vrDlg(label.replace('+ ', ''), kind === 'research' ? [{ k: 'topic', label: 'Topic' }, { k: 'why', label: 'Why it matters', long: true }]
+    : [{ k: 'title', label: 'Title' }, { k: 'desc', label: 'Description', long: true }, { k: 't', label: 'Time in the video', ph: 'm:ss', v: (() => { const a = svAnchorNow(); return a ? a.label : ''; })() }],
+    o => { if (!(o.title || o.topic)) return; vrEdit(s, () => list.push(kind === 'research' ? { id: uid(), topic: o.topic, why: o.why } : { id: uid(), title: o.title, desc: o.desc, t: o.t ? rsParseTime(o.t) : null })); }));
+}
+function vrEnsureBd(s) { const d = vrData(s); if (!d.bd) d.bd = { overview: '', fit: null, takeaways: [], examples: [], process: [], actions: [], research: [], at: null }; return d.bd; }
+function vrSetup(s) {
+  const d = vrData(s), has = d.tr && d.tr.segs.length, key = !!aiGet(AI_KEY), busy = VR.busy === s.id;
+  const step = (n, done, title, sub, act) => h('div', { class: 'vr-step' + (done ? ' done' : '') }, h('span', { class: 'vr-sn' }, done ? '✓' : String(n)), h('div', { class: 'vr-itx' }, h('b', null, title), h('p', null, sub)), act);
+  return h('div', { class: 'vr-setup' }, h('div', { class: 'vr-sec' }, 'Get started'),
+    step(1, has, has ? 'Transcript added' : 'Add the transcript', has ? `${d.tr.words.toLocaleString()} words${d.tr.timed ? ', with times' : ''}.` : 'Paste it from YouTube’s “Show transcript” panel, or from Vimeo’s transcript.', hbBtn(has ? 'View' : 'Paste transcript', () => { svUI.vrTab = 'transcript'; vrPaint(s); }, has ? '' : 'hb-solid')),
+    step(2, false, busy ? 'Writing the breakdown…' : 'Break it down with Claude', key ? 'Writes the overview, takeaways, examples, action plan and research topics. You can edit all of it.' : 'Add your Anthropic API key in Settings → AI first.', h('button', { class: 'hb-btn hb-solid', disabled: has && key && !busy ? null : '', onclick: e => vrBreakdown(s, e.currentTarget) }, busy ? 'Working…' : 'Break down')));
+}
+function vrOverview(s) {
+  const bd = vrData(s).bd; if (!bd || !bd.at && !bd.overview) return vrSetup(s);
+  const fit = bd.fit || {}, me = (ST.settings.aboutMe || '').trim();
+  return h('div', { class: 'vr-pane' },
+    h('div', null, h('div', { class: 'vr-sec' }, 'Overview', h('span', { class: 'hb-gap' }), vrMore(b => showMenuAt(b, [{ label: 'Edit overview', fn: () => svTextDialog('Overview', '', bd.overview, v => vrEdit(s, () => { bd.overview = v.trim(); }), 'Save') }]))), h('p', { class: 'vr-ov' }, bd.overview || 'No overview yet.')),
+    h('div', { class: 'vr-fit ' + (fit.level || '') }, h('div', { class: 'vr-sec' }, 'How it fits you', fit.level ? h('span', { class: 'vr-lv' }, fit.level[0].toUpperCase() + fit.level.slice(1) + ' fit') : null, h('span', { class: 'hb-gap' }), vrMore(b => showMenuAt(b, [{ label: 'Edit', fn: () => vrDlg('How it fits you', [{ k: 'level', label: 'Fit (high, medium or low)', v: fit.level || '' }, { k: 'text', label: 'Why', v: fit.text || '', long: true }], o => vrEdit(s, () => { const l = o.level.toLowerCase(); bd.fit = { level: ['high', 'medium', 'low'].includes(l) ? l : (fit.level || 'medium'), text: o.text }; })) }]))),
+      h('p', null, fit.text || '—'), !me ? h('p', { class: 'vr-hint' }, 'Add an About me line in Settings → AI to make this personal, then Re-analyze.') : null),
+    h('div', null, h('div', { class: 'vr-sec' }, 'Top takeaways', h('span', { class: 'hb-gap' }), bd.takeaways.length > 3 ? h('button', { class: 'vr-lnk', onclick: () => { svUI.vrTab = 'takeaways'; vrPaint(s); } }, `All ${bd.takeaways.length} →`) : null), vrItems(s, bd.takeaways.slice(0, 3), 'takeaways', true)),
+    h('p', { class: 'vr-meta' }, bd.at ? `Written by Claude on ${new Date(bd.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}. Edit anything with ⋯.` : ''));
+}
+function vrActionsPane(s) {
+  const bd = vrEnsureBd(s);
+  const send = a => { const it = svMakeTask(s, { text: a.text, a: null }); if (it) { checkpoint(); a.taskId = it.id; save(); vrPaint(s); } };
+  const proc = bd.process.length ? h('div', null, h('div', { class: 'vr-sec' }, 'Process from the video'), h('div', { class: 'vr-flow' }, ...bd.process.flatMap((p, i) => [i ? h('em', null, '→') : null, h('span', null, p)]).filter(Boolean))) : null;
+  const rows = bd.actions.map(a => {
+    const f = a.taskId && findTask(a.taskId), done = !!(f ? f.item.done : a.done);
+    return h('div', { class: 'vr-it vr-act' + (done ? ' done' : '') },
+      h('button', { class: 'vr-cb' + (done ? ' on' : ''), role: 'checkbox', 'aria-checked': String(done), 'aria-label': 'Done: ' + a.text, onclick: () => vrEdit(s, () => { if (f) { f.item.done = !f.item.done; if (f.item.done) f.item.doneAt = now(); f.card.updatedAt = now(); scheduleSidebar(); } else a.done = !a.done; }) }, done ? '✓' : ''),
+      h('div', { class: 'vr-itx' }, h('b', null, a.text), f ? h('p', null, '✓ In tasks' + (f.item.due ? ' · due ' + dueLabel(f.item.due, todayStr()) : '')) : null),
+      f ? h('button', { class: 'vr-chip ok', onclick: () => openTask(a.taskId) }, 'Open task') : h('button', { class: 'vr-chip', onclick: () => send(a) }, '+ Add to tasks'),
+      vrMore(b => showMenuAt(b, [{ label: 'Edit', fn: () => askText(b, 'Action', a.text, v => { v = (v || '').trim(); if (v) vrEdit(s, () => { a.text = v; }); }) }, '-', { label: 'Delete', danger: true, fn: () => vrEdit(s, () => bd.actions.splice(bd.actions.indexOf(a), 1)) }])));
+  });
+  const open = bd.actions.filter(a => !(a.taskId && findTask(a.taskId)));
+  return h('div', { class: 'vr-pane' }, proc,
+    h('div', null, h('div', { class: 'vr-sec' }, 'Your action plan'), rows.length ? h('div', { class: 'vr-list' }, ...rows) : h('p', { class: 'vr-empty' }, 'No actions yet.')),
+    h('div', { class: 'hb-row' }, open.length ? hbBtn(`+ Add all ${open.length} to tasks`, () => { open.forEach(a => { const it = svMakeTask(s, { text: a.text, a: null }); if (it) a.taskId = it.id; }); checkpoint(); save(); vrPaint(s); toast(`Added ${open.length} task${open.length === 1 ? '' : 's'}`); }, 'hb-solid') : null,
+      hbBtn('+ Add a step', () => askText($('.vr-pane .hb-row .hb-btn:last-child') || document.body, 'New action', '', v => { v = (v || '').trim(); if (v) vrEdit(s, () => bd.actions.push({ id: uid(), text: v, taskId: null })); })),
+      hbBtn('Edit process', () => svTextDialog('Process steps', 'One step per line, in order.', bd.process.join('\n'), v => vrEdit(s, () => { bd.process = v.split('\n').map(x => x.trim()).filter(Boolean); }), 'Save'))),
+    h('p', { class: 'vr-meta' }, 'Tasks go to ' + ((s.projects.find(refExists) || s.areas.find(refExists)) ? refInfo(s.projects.find(refExists) || s.areas.find(refExists)).title + '’s task list.' : 'your Inbox. Link a project above to send them there.')));
+}
+function vrResearch(s) {
+  const bd = vrEnsureBd(s);
+  return h('div', { class: 'vr-pane' }, h('div', { class: 'vr-sec' }, 'Topics to look into'),
+    bd.research.length ? h('div', { class: 'vr-list' }, ...bd.research.map(x => h('div', { class: 'vr-it' }, h('span', { class: 'vr-dia' }, '◆'), h('div', { class: 'vr-itx' }, h('b', null, x.topic), x.why ? h('p', null, x.why) : null),
+      h('a', { class: 'vr-chip', href: 'https://www.google.com/search?q=' + encodeURIComponent(x.topic), target: '_blank', rel: 'noopener' }, 'Search ↗'),
+      h('button', { class: 'vr-chip', onclick: () => { capAddText(`${x.topic}${x.why ? ' — ' + x.why : ''}\n(From “${srcTitle(s)}”)`); save(); scheduleSidebar(); toast('Saved to Capture'); } }, 'Capture'),
+      vrMore(b => vrItemMenu(b, s, bd.research, x, 'research'))))) : h('p', { class: 'vr-empty' }, 'No topics yet.'),
+    h('div', { class: 'hb-row' }, vrAddBtn(s, '+ Add a topic', bd.research, 'research')));
+}
+function vrTranscript(s) {
+  const tr = vrData(s).tr;
+  if (!tr) {
+    const ta = h('textarea', { class: 'tm-input vr-ta', rows: '12', placeholder: 'Paste the transcript here…', 'aria-label': 'Transcript' }); ta.addEventListener('keydown', e => e.stopPropagation());
+    const { yt } = vrIds(s);
+    return h('div', { class: 'vr-pane' }, h('div', { class: 'vr-sec' }, 'Add the transcript'),
+      h('ol', { class: 'vr-how' }, ...(yt ? ['On YouTube, open the description and click “Show transcript”.', 'Click inside the transcript panel, select all of it (drag from the first line to the last), and copy.', 'Paste it below. The times come along, so lines will follow the video.']
+        : ['On Vimeo, open the video’s Transcript panel (only if the creator turned it on), or download its captions file.', 'Copy all of it, or open the .vtt / .srt file and copy its text.', 'Paste it below.']).map(t => h('li', null, t))),
+      ta, h('div', { class: 'hb-row' }, hbBtn('Save transcript', () => { if (!ta.value.trim()) return toast('Paste the transcript first'); vrSetTr(s, ta.value); toast('Transcript saved'); }, 'hb-solid')));
+  }
+  const q = VR.q.trim().toLowerCase();
+  const search = h('input', { class: 'tm-input vr-q', placeholder: 'Search the transcript', value: VR.q, 'aria-label': 'Search the transcript' });
+  search.addEventListener('keydown', e => e.stopPropagation()); search.addEventListener('input', () => { VR.q = search.value; const qq = VR.q.trim().toLowerCase(); let first = null; $$('.vr-tr').forEach(r => { const hit = !qq || r.dataset.x.includes(qq); r.classList.toggle('miss', !hit); if (hit && qq && !first) first = r; }); const c = $('.vr-trs'); if (c) c.dataset.n = qq ? String($$('.vr-tr:not(.miss)').length) : ''; if (first) first.scrollIntoView({ block: 'center' }); });
+  const rows = tr.segs.map((x, i) => { const r = h('div', { class: 'vr-tr' + (q && !x.text.toLowerCase().includes(q) ? ' miss' : ''), 'data-i': String(i), 'data-x': x.text.toLowerCase(), role: x.t != null ? 'button' : null, tabindex: x.t != null ? '0' : null }, h('span', null, x.t != null ? rsClock(x.t) : ''), h('div', null, x.text));
+    if (x.t != null) { const go = () => svSeek({ t: 'time', v: x.t }); r.addEventListener('click', go); r.addEventListener('keydown', e => { if (e.key === 'Enter') go(); }); } return r; });
+  const list = h('div', { class: 'vr-trs', role: 'list' }, ...rows);
+  ['wheel', 'touchmove', 'keydown'].forEach(k => list.addEventListener(k, () => { VR.follow = Date.now(); }, { passive: true }));
+  return h('div', { class: 'vr-pane vr-trp' }, h('div', { class: 'vr-trbar' }, search,
+    hbBtn('Copy', () => { try { navigator.clipboard.writeText(vrTrText(s, tr.timed)); toast('Transcript copied'); } catch (_) { toast('Copy did not work'); } }),
+    vrMore(b => showMenuAt(b, [{ label: 'Replace transcript', fn: () => svTextDialog('Replace transcript', 'Paste the new transcript.', '', v => { if (v.trim()) vrSetTr(s, v); }, 'Save') }, '-', { label: 'Remove transcript', danger: true, fn: () => vrSetTr(s, '') }]))),
+    h('div', { class: 'vr-meta' }, `${tr.words.toLocaleString()} words · about ${Math.max(1, Math.round(tr.words / 230))} min to read` + (tr.timed ? ' · follows the video; click a line to jump' : ' · no times in this transcript')), list);
+}
+function vrPanel(s, tab) {
+  const bd = vrData(s).bd;
+  if (tab === 'overview') return vrOverview(s);
+  if (tab === 'takeaways' || tab === 'examples') { const b = vrEnsureBd(s), L = b[tab]; return h('div', { class: 'vr-pane' }, h('div', { class: 'vr-sec' }, tab === 'takeaways' ? 'Main takeaways' : 'Examples & strategies used'), vrItems(s, L, tab, tab === 'takeaways'), h('div', { class: 'hb-row' }, vrAddBtn(s, tab === 'takeaways' ? '+ Add a takeaway' : '+ Add an example', L, tab), !bd || !bd.at ? hbBtn('Break down with Claude', e => vrBreakdown(s, e.currentTarget)) : null)); }
+  if (tab === 'actions') return vrActionsPane(s);
+  if (tab === 'research') return vrResearch(s);
+  if (tab === 'transcript') return vrTranscript(s);
+  return null;
+}
+function vrGlance(s) {
+  const p = rsProg(s), st = vrStudy(s), tr = vrData(s).tr, bd = vrData(s).bd, ac = vrActs(s), mo = (s.anch || []).filter(n => n.a && n.a.t === 'time').length;
+  const cell = (k, v, sm, cls) => h('div', { class: 'vr-m' + (cls ? ' ' + cls : '') }, h('i', null, k), h('b', null, v), sm ? h('small', null, sm) : null);
+  return h('div', { class: 'vr-gp vr-glance' }, h('div', { class: 'vr-sec' }, 'At a glance'), h('div', { class: 'vr-mx' },
+    cell('Watched', Math.round(p.pct * 100) + '%', s.prog.dur ? `${Math.round((s.prog.t || 0) / 60)} of ${Math.round(s.prog.dur / 60)} min` : 'not started'),
+    cell('Study time', fmtHM(st.wk) || '0m', st.all > st.wk ? fmtHM(st.all) + ' total' : 'this week'),
+    cell('Fit', bd && bd.fit ? bd.fit.level[0].toUpperCase() + bd.fit.level.slice(1) : '—', bd && bd.fit ? (refExists(s.projects[0] || '') ? refInfo(s.projects[0]).title : 'for you') : 'after breakdown', bd && bd.fit ? 'fit-' + bd.fit.level : ''),
+    cell('Notes', String((s.anch || []).length), mo ? mo + ' at a time' : 'none yet'),
+    cell('Transcript', tr ? tr.words.toLocaleString() : '—', tr ? `words · ${Math.max(1, Math.round(tr.words / 230))} min read` : 'not added'),
+    cell('Actions', ac.n ? `${ac.sent} / ${ac.n}` : '—', ac.n ? 'in tasks' : 'after breakdown')));
+}
+function vrMomentsEl(s) {
+  const m = vrMoments(s); if (!m.length) return null;
+  return h('div', { class: 'vr-gp vr-moments' }, h('div', { class: 'vr-sec' }, 'Key moments', h('span', { class: 'vr-cnt' }, String(m.length))),
+    h('div', { class: 'vr-mlist' }, ...m.slice(0, 12).map(x => h('button', { class: 'vr-mo', onclick: () => svSeek({ t: 'time', v: x.t }) }, h('span', { class: 'vr-ts' }, rsClock(x.t)), h('b', null, x.label), h('em', null, x.kind)))));
+}
+function vrTabsEl(s) {
+  const d = vrData(s), bd = d.bd || {}, n = { takeaways: (bd.takeaways || []).length, examples: (bd.examples || []).length, actions: (bd.actions || []).length, research: (bd.research || []).length, notes: (s.anch || []).length };
+  return h('div', { class: 'vr-tabs', role: 'tablist', 'aria-label': 'Study tabs' }, ...VR_TABS.map(([k, l]) => h('button', { role: 'tab', 'aria-selected': String(svUI.vrTab === k), class: svUI.vrTab === k ? 'on' : '', onclick: () => { svUI.vrTab = k; vrPaint(s); } }, k === 'examples' ? 'Examples' : l, n[k] ? h('em', null, String(n[k])) : k === 'transcript' && !d.tr ? h('em', { class: 'vr-dot', title: 'Not added yet' }, '•') : null)));
+}
+function vrPaint(s) {
+  const w = $('.sv-wrap.vr'); if (!w || w.dataset.id !== s.id) return;
+  const L = w.querySelector('.vr-l'), R = w.querySelector('.vr-r'), nb = w.querySelector('.sv-nb'), body = R.querySelector('.vr-body');
+  const g = L.querySelector('.vr-glance'); if (g) g.replaceWith(vrGlance(s)); else { const ch = L.querySelector('.sv-chaps'); ch ? ch.before(vrGlance(s)) : L.append(vrGlance(s)); }
+  const mo = L.querySelector('.vr-moments'), nm = vrMomentsEl(s); if (mo) nm ? mo.replaceWith(nm) : mo.remove(); else if (nm) L.querySelector('.vr-glance').after(nm);
+  R.querySelector('.vr-tabs').replaceWith(vrTabsEl(s));
+  const tab = svUI.vrTab, pane = vrPanel(s, tab), keep = body.scrollTop;
+  nb.hidden = tab !== 'notes'; body.querySelectorAll(':scope > .vr-pane, :scope > .vr-setup').forEach(x => x.remove());
+  if (pane) body.prepend(pane); if (tab !== 'transcript') body.scrollTop = keep; else VR.lastIdx = -1;
+  vrHead(s);
+}
+function vrHead(s) {
+  const w = $('.sv-wrap.vr'); if (!w) return; const pa = w.querySelector('.sv-head .sv-pa'); if (!pa || pa.dataset.vr === (VR.busy === s.id ? 'b' : vrData(s).bd ? 'r' : 'n')) return;
+  const { yt } = vrIds(s), busy = VR.busy === s.id; pa.dataset.vr = busy ? 'b' : vrData(s).bd ? 'r' : 'n';
+  pa.replaceChildren(s.url ? h('a', { class: 'hb-btn', href: s.url, target: '_blank', rel: 'noopener' }, wsIco('ext', 13), yt ? 'Open on YouTube' : 'Open on Vimeo') : null,
+    h('button', { class: 'hb-btn hb-solid', disabled: busy ? '' : null, onclick: e => vrBreakdown(s, e.currentTarget) }, busy ? 'Working…' : vrData(s).bd && vrData(s).bd.at ? 'Re-analyze' : 'Break down'));
+}
+function vrBgUrl(s) { const { yt } = vrIds(s); return yt ? `https://i.ytimg.com/vi/${yt}/hqdefault.jpg` : (s.image || ''); }
+function vrBuild(ov, s) {
+  const w = ov.querySelector('.sv-wrap'); if (!w || w.classList.contains('vr')) return;
+  const head = w.querySelector('.sv-head'), body = w.querySelector('.sv-body'), stage = body.querySelector('.sv-stage'), nb = body.querySelector('.sv-nb');
+  w.classList.add('vr'); w.classList.remove('hb-scroll');
+  const bgUrl = vrBgUrl(s), cov = !bgUrl && typeof tdCoverCss === 'function' ? tdCoverCss() : null;
+  const bg = h('div', { class: 'vr-bg', style: bgUrl ? { backgroundImage: `url("${bgUrl}")` } : (cov || {}) }), shade = h('div', { class: 'vr-shade' });
+  const L = h('div', { class: 'vr-l' }), R = h('section', { class: 'vr-gp vr-r', 'aria-label': 'Study tabs' }, h('div', { class: 'vr-tabs' }), h('div', { class: 'vr-body' }));
+  const grid = h('div', { class: 'vr-grid' }, L, R);
+  body.replaceWith(grid); L.append(stage); R.querySelector('.vr-body').append(nb);
+  w.prepend(bg, shade);
+  vrPaint(s);
+  clearInterval(VR.tick); const tid = VR.tick = setInterval(() => {
+    if (!w.isConnected) return clearInterval(tid);
+    const s2 = svCur(); if (!s2 || s2.id !== w.dataset.id) return;
+    if (++VR.n % 10 === 0) { const g = w.querySelector('.vr-glance'); if (g) g.replaceWith(vrGlance(s2)); }
+    if (svUI.vrTab !== 'transcript') return; const tr = vrData(s2).tr; if (!tr || !tr.timed) return;
+    const a = svAnchorNow(); if (!a) return; const cur = a.v; let idx = -1; tr.segs.forEach((x, i) => { if (x.t != null && x.t <= cur) idx = i; });
+    if (idx === VR.lastIdx) return; VR.lastIdx = idx;
+    w.querySelectorAll('.vr-tr.on').forEach(r => r.classList.remove('on')); const row = w.querySelector(`.vr-tr[data-i="${idx}"]`);
+    if (row) { row.classList.add('on'); if (Date.now() - VR.follow > 6000) { const c = w.querySelector('.vr-body'); const top = row.offsetTop - c.clientHeight / 3; c.scrollTo({ top, behavior: 'smooth' }); } }
+  }, 1000); VR.n = 0;
+}
+{ const _sr = svRender; svRender = function (ov) {
+  const s = svCur(); const r = _sr.apply(this, arguments);
+  if (s && vrIs(s) && svCur() === s) { const w = ov.querySelector('.sv-wrap'); if (w && !w.classList.contains('vr')) vrBuild(ov, s); else vrPaint(s); }
+  return r;
+}; }
+{ const _pl = svPaintList; svPaintList = function (s) { const r = _pl.apply(this, arguments); if (s && $('.sv-wrap.vr')) { const w = $('.sv-wrap.vr'); const R = w.querySelector('.vr-r'); if (R) R.querySelector('.vr-tabs').replaceWith(vrTabsEl(s)); const g = w.querySelector('.vr-glance'); if (g) g.replaceWith(vrGlance(s)); const mo = w.querySelector('.vr-moments'), nm = vrMomentsEl(s); if (mo) nm ? mo.replaceWith(nm) : mo.remove(); else if (nm && g) w.querySelector('.vr-glance').after(nm); } return r; }; }
+{ const _sp = svPaint; svPaint = function (s) { const r = _sp.apply(this, arguments); if (s && $('.sv-wrap.vr')) vrHead(s); return r; }; }
+
+/* ---------- Settings → AI: About me ---------- */
+{ const _as = aiSettingsSection; aiSettingsSection = function () {
+  const out = _as.apply(this, arguments);
+  const ta = h('textarea', { class: 'tm-input vr-about', rows: '3', placeholder: 'e.g. I lead a team of seven cinematographers making medical education videos. Focused on production planning and team leadership.', 'aria-label': 'About me' });
+  ta.value = ST.settings.aboutMe || ''; let t = 0; ta.addEventListener('keydown', e => e.stopPropagation());
+  ta.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { ST.settings.aboutMe = ta.value.trim(); save(); }, 500); });
+  out.push(h('div', { class: 'dd-sep' }), h('div', { class: 'dd-h' }, 'About me'), h('div', { class: 'dd-sub' }, 'One or two sentences about your role and focus. Video breakdowns use it for “How it fits you”. It is sent to Anthropic only when you break down a video.'), ta);
+  return out;
+}; }
+
 init().then(() => { const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });
