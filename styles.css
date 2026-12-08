@@ -5862,3 +5862,76 @@ select.tp-sort option{color:#121315}
 .js-mi span{font-size:11.5px;color:var(--muted)}
 .jn3-acts .js-new{font-weight:600}
 @media (max-width:760px){.jn3-body.jsx>.blk:not(.jsec){padding-left:calc(12px + var(--ind,0px));padding-right:12px}.js-head{padding-left:12px}}
+/* ===== Release 29 ===== */
+/* one selection look: a single blue band, no native highlight on top */
+.pv-body .blk.msel>.bc{background:none!important;box-shadow:none!important}
+.pv-body .blk.msel{background:rgba(61,124,245,.2);border-radius:0}
+.pv-body .blk.msel.ms-a{border-top-left-radius:7px;border-top-right-radius:7px}
+.pv-body .blk.msel.ms-z{border-bottom-left-radius:7px;border-bottom-right-radius:7px}
+.pv-body .blk.msel:not(.ms-z){box-shadow:0 1px 0 rgba(61,124,245,.2)}
+body.ms-on .pv-body ::selection,.pv-body.ms-dragging ::selection{background:transparent;color:inherit}
+.jn3-body.jsx>.blk.msel:not(.jsec){background:linear-gradient(rgba(61,124,245,.22),rgba(61,124,245,.22)),repeating-linear-gradient(180deg,transparent 0 31px,rgba(237,230,214,.10) 31px 32px),#24221F;box-shadow:none;border-radius:0}
+.msbar .ms-n{font-weight:600;color:var(--text)}
+.msbar .fb.ms-copy,.msbar .fb.ms-move{width:auto;padding:0 9px;font-size:12.5px;white-space:nowrap}
+.msbar .fb.ms-move{color:var(--text);font-weight:600}
+
+/* the line left behind when something moves to the task list */
+.blk.b-moved>.bc .bt{color:var(--muted);font-size:13px;cursor:pointer;text-decoration:underline;text-decoration-color:transparent;text-underline-offset:3px;transition:text-decoration-color .12s}
+.blk.b-moved>.bc .bt:hover,.blk.b-moved>.bc .bt:focus-visible{text-decoration-color:currentColor;outline:none}
+.blk.b-moved>.bc .bt::before{content:"↗ ";opacity:.8}
+
+/* page chip + card menu on the kanbans */
+.wk-meta{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-top:2px}
+.wk-page{display:inline-flex;align-items:center;gap:4px;max-width:100%;height:20px;padding:0 7px;border-radius:6px;font-size:11px;font-weight:600;background:rgba(61,124,245,.14);color:#9DB7F5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wk-page>span{display:inline-flex;flex:none}
+.wsp-ktx:hover .wk-page{background:rgba(61,124,245,.22)}
+.wk-tag{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 7px;border-radius:6px;font-size:11px;font-weight:600;background:var(--line);color:var(--text);max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wk-tag i{width:7px;height:7px;border-radius:50%;flex:none}
+.wk-meta em{font-style:normal;font-size:11px;color:var(--muted)}
+.wk-meta em.late{color:#F87171}
+.wk-more{width:26px;height:26px;margin:-3px -4px 0 0;border:0;border-radius:7px;background:none;color:var(--muted);display:grid;place-items:center;flex:none;cursor:pointer;opacity:0;transition:opacity .1s}
+.wsp-kcard:hover .wk-more,.wk-more:focus-visible{opacity:1}
+.wk-more:hover{background:var(--line);color:var(--text)}
+@media (hover:none){.wk-more{opacity:1}}
+
+/* area Tasks tab */
+.wk-top{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.wk-chips{display:flex;flex-wrap:wrap;gap:6px;flex:1;min-width:0}
+.wk-chip{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:none;color:var(--text);font:600 12.5px var(--sans,Inter),system-ui,sans-serif;cursor:pointer;max-width:260px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wk-chip i{width:7px;height:7px;border-radius:50%;flex:none}
+.wk-chip span{color:var(--muted);font-weight:600}
+.wk-chip:hover{background:var(--hover)}
+.wk-chip.on{background:var(--text);border-color:var(--text);color:var(--canvas)}
+.wk-chip.on span{color:inherit;opacity:.7}
+.wk-sum{font-size:12.5px;color:var(--muted);white-space:nowrap}
+.wsp-kgrid.wk-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+.wk-card.done .wk-tx{text-decoration:line-through;color:var(--muted)}
+.wk-tx{overflow-wrap:anywhere}
+.wk-empty{font-size:12px;color:var(--muted);padding:10px 4px}
+.wk-add{height:34px;border:1px dashed var(--line);border-radius:9px;background:none;color:var(--text);padding:0 10px;font:12.5px var(--sans,Inter),system-ui,sans-serif}
+.wk-add::placeholder{color:var(--muted)}
+.wk-alldone{align-self:flex-start;font-size:12px}
+@media (max-width:1180px){.wsp-kgrid.wk-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:760px){.wsp-kgrid.wk-grid{grid-template-columns:minmax(0,1fr)}.wk-col{min-height:0}}
+
+/* journal: drag handle sits in the margin beside the paper */
+.jn3-body.jsx>.blk:not(.jsec)>.bh{left:-50px}
+@media (max-width:760px){
+  .jn3-body.jsx>.blk:not(.jsec){padding-left:calc(30px + var(--ind,0px))}
+  .jn3-body.jsx>.blk:not(.jsec)>.bh{left:2px}
+  .jn3-body.jsx>.blk:not(.jsec)>.bh .bh-drag{width:26px;min-width:26px}
+  .jn3-body.jsx>.blk:not(.jsec)>.bh button:not(.bh-drag){display:none}
+}
+/* journal: photos sit just above their section */
+.js-photos{display:flex;align-items:flex-end;gap:8px;overflow-x:auto;padding:2px 2px 10px;scrollbar-width:thin}
+.js-ph{position:relative;flex:none}
+.js-phi{display:block;border:0;padding:0;background:none;cursor:zoom-in;border-radius:10px;overflow:hidden;box-shadow:0 6px 16px rgba(0,0,0,.3)}
+.js-phi img{display:block;height:96px;width:auto;max-width:200px;object-fit:cover}
+.js-phm{position:absolute;top:5px;right:5px;width:24px;height:24px;border:0;border-radius:7px;background:rgba(15,15,17,.66);color:#fff;display:grid;place-items:center;cursor:pointer;opacity:0;transition:opacity .1s}
+.js-ph:hover .js-phm,.js-phm:focus-visible{opacity:1}
+@media (hover:none){.js-phm{opacity:1}}
+.js-phadd{flex:none;width:44px;height:96px;border-radius:10px;border:1px dashed rgba(237,230,214,.22);background:none;color:#9d9585;font-size:20px;cursor:pointer}
+.js-phadd:hover{background:rgba(237,230,214,.06);color:#EDE6D6}
+.js-phi:focus-visible,.js-phadd:focus-visible{outline:2px solid rgba(237,230,214,.6);outline-offset:2px}
+.pv-body:not(.jn3-body) .js-phadd{border-color:var(--line);color:var(--muted)}
+@media (max-width:760px){.js-phi img{height:76px}.js-phadd{height:76px}}

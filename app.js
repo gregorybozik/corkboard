@@ -4019,7 +4019,7 @@ function renderPvTop() {
   const top = w.querySelector('.pv-top'); top.innerHTML = '';
   const crumbs = h('div', { class: 'pv-crumbs' });
   const bid = pageBoardId(p.id), b = bid && ST.boards[bid];
-  if (b) crumbs.append(h('button', { class: 'pv-cr', title: 'Back to the board', onclick: () => { closePageView(); if (S.boardId !== b.id) openBoard(b.id); } }, h('span', { class: 'tr-bic', style: { background: b.color || '#5f8ff0' } }, b.icon || ''), b.title || 'Untitled'));
+  if (b) crumbs.append(h('button', { class: 'pv-cr', title: 'Back to the board', onclick: () => pvToBoard(b.id) }, h('span', { class: 'tr-bic', style: { background: b.color || '#5f8ff0' } }, b.icon || ''), b.title || 'Untitled'));
   const rdb = rowDb(pageRoot(p.id));
   if (rdb) { const own = dbOwnerLoc(rdb); if (own && own.kind === 'block') for (const pp of pagePath(own.pageId)) crumbs.append(h('span', { class: 'crumb-sep' }, '/'), h('button', { class: 'pv-cr', onclick: () => openPage(pp.id) }, pp.icon ? pp.icon + ' ' : '', pp.title || 'Untitled')); crumbs.append(h('span', { class: 'crumb-sep' }, '/'), h('button', { class: 'pv-cr', title: 'Open the database', onclick: () => { if (own) openDbFull(own); } }, (rdb.icon ? rdb.icon + ' ' : '▤ ') + (rdb.title || 'Untitled database'))); }
   for (const pp of pagePath(p.id)) { crumbs.append(h('span', { class: 'crumb-sep' }, '/')); crumbs.append(h('button', { class: 'pv-cr' + (pp.id === p.id ? ' cur' : ''), onclick: () => openPage(pp.id) }, pp.icon ? pp.icon + ' ' : '', pp.title || 'Untitled')); }
@@ -5911,7 +5911,7 @@ function renderDbFull() {
   const sc = ov.querySelector('.dbv-scroll'), pos = sc ? [sc.scrollLeft, sc.scrollTop] : null, vid0 = (ov.querySelector('.dbv') || { dataset: {} }).dataset.vid; ov.innerHTML = ''; ov.className = 'dbfull ' + (S.dbMode === 'full' ? 'full' : 'peek');
   const bid = S.dbFull.kind === 'card' ? ST.cards[S.dbFull.id].boardId : pageBoardId(S.dbFull.pageId), b = ST.boards[bid], key = 'd:' + db.id;
   const crumbs = h('div', { class: 'pv-crumbs' });
-  if (b) crumbs.append(h('button', { class: 'pv-cr', onclick: () => { closeDbFull(); if (S.boardId !== b.id) openBoard(b.id); } }, h('span', { class: 'tr-bic', style: { background: b.color || '#5f8ff0' } }, b.icon || ''), b.title || 'Untitled'));
+  if (b) crumbs.append(h('button', { class: 'pv-cr', onclick: () => pvToBoard(b.id) }, h('span', { class: 'tr-bic', style: { background: b.color || '#5f8ff0' } }, b.icon || ''), b.title || 'Untitled'));
   if (S.dbFull.kind === 'block') for (const pp of pagePath(S.dbFull.pageId)) crumbs.append(h('span', { class: 'crumb-sep' }, '/'), h('button', { class: 'pv-cr', onclick: () => { S.dbFullFrom = null; closeDbFull(); openPage(pp.id); } }, pp.icon ? pp.icon + ' ' : '', pp.title || 'Untitled'));
   crumbs.append(h('span', { class: 'crumb-sep' }, '/'), h('span', { class: 'pv-cr cur' }, (db.icon ? db.icon + ' ' : '') + (db.title || 'Untitled database')));
   ov.append(h('div', { class: 'dbfull-sheet' }, h('div', { class: 'pv-top' }, h('button', { class: 'tbtn', onclick: closeDbFull }, h('span', { html: ICON.back, style: { width: '16px', height: '16px', display: 'block' } }), h('span', { class: 'tl' }, 'Back')), crumbs,
@@ -17984,6 +17984,352 @@ function jsMenu(d, anchor) {
 { const _jr = jn3Row; jn3Row = function (d, p, sel) {
   const el = _jr.apply(this, arguments), n = jsCount(p);
   if (n > 1) { const m = el.querySelector('.jn3-meta'); if (m) m.append((m.textContent.trim() ? ' · ' : '') + n + ' sections'); }
+  return el;
+}; }
+
+/* ===== Release 29 · Pages: one selection look, copy/paste that keeps lines apart, move to-dos to tasks; area Tasks kanban; pages stay in the view; journal photos above sections ===== */
+
+/* ---------- 1 · paste parsing: each line its own item ---------- */
+const PZ_TODO0 = /^(?:[-*+•◦▪–]\s*)?\[\s?\]\s*|^[☐□◻⬜❏❑]\s*/;
+const PZ_TODO1 = /^(?:[-*+•◦▪–]\s*)?\[[xX✓✔]\]\s*|^[☑✅✔✓☒]\s*/;
+const PZ_BUL = /^[-*+•◦▪·–]\s+/;
+const PZ_NUM = /^\d+[.)]\s+/;
+function pzKind(txt) {
+  const s = String(txt || '').replace(/ /g, ' ').replace(/^\s+/, '');
+  let m;
+  if ((m = PZ_TODO1.exec(s))) return { type: 'todo', checked: true, cut: m[0].length };
+  if ((m = PZ_TODO0.exec(s))) return { type: 'todo', checked: false, cut: m[0].length };
+  if ((m = PZ_NUM.exec(s))) return { type: 'number', cut: m[0].length };
+  if ((m = PZ_BUL.exec(s))) return { type: 'bullet', cut: m[0].length };
+  return null;
+}
+{ const _ml = mdLineToBlock; mdLineToBlock = function (line) {
+  const m = /^(\s*)(.*)$/.exec(String(line || '')), k = pzKind(m[2]);
+  if (k && (k.type === 'todo' || /^[•◦▪·–]/.test(m[2]))) { const indent = Math.min(6, Math.floor(m[1].replace(/\t/g, '  ').length / 2)); return nb(k.type, esc(m[2].slice(k.cut)), Object.assign({ indent }, k.type === 'todo' ? { checked: k.checked } : {})); }
+  return _ml.apply(this, arguments);
+}; }
+/* drop the first n visible characters from a piece of html, keeping the formatting around the rest */
+function pzCutHtml(html, n) {
+  const d = document.createElement('div'); d.innerHTML = html || ''; let left = n;
+  const walk = node => { for (const c of [...node.childNodes]) { if (left <= 0) return; if (c.nodeType === 3) { const t = c.nodeValue; if (t.length <= left) { left -= t.length; c.remove(); } else { c.nodeValue = t.slice(left); left = 0; } } else if (c.nodeType === 1) { walk(c); if (!c.textContent && c.tagName !== 'BR') c.remove(); } } };
+  walk(d); return d.innerHTML.replace(/^(\s|&nbsp;)+/, '');
+}
+function pzRetype(b) {
+  if (!b || !['text', 'bullet', 'number'].includes(b.type)) return b;
+  const k = pzKind(strip(b.html || '')); if (!k) return b;
+  if (b.type !== 'text' && k.type !== 'todo') return b;
+  const lead = (strip(b.html || '').match(/^\s*/) || [''])[0].length;
+  b.html = pzCutHtml(b.html, lead + k.cut); b.type = k.type; if (k.type === 'todo') b.checked = k.checked; else delete b.checked;
+  return b;
+}
+{ const _hb = htmlToBlocks; htmlToBlocks = function (html) {
+  let src = html;
+  try { /* checkboxes outside lists (OneNote, Loop, Teams) become [ ] / [x] markers */
+    const doc = new DOMParser().parseFromString(html, 'text/html'); let hit = false;
+    doc.querySelectorAll('input[type=checkbox]').forEach(cb => { if (cb.closest('li')) return; hit = true; cb.replaceWith(doc.createTextNode(cb.checked || cb.hasAttribute('checked') ? '[x] ' : '[ ] ')); });
+    if (hit) src = doc.body.innerHTML;
+  } catch (_) { }
+  const r = _hb.call(this, src); let out = [], changed = false;
+  for (const b of r.blocks) {
+    if (b.type === 'text' && /<br\s*\/?>/i.test(b.html || '')) {
+      const parts = b.html.split(/<br\s*\/?>/i).filter(x => strip(x).trim());
+      if (parts.length > 1 && parts.some(x => pzKind(strip(x)))) { for (const x of parts) out.push(pzRetype(nb('text', x, { indent: b.indent || 0 }))); changed = true; continue; }
+    }
+    const t0 = b.type; pzRetype(b); if (b.type !== t0) changed = true; out.push(b);
+  }
+  return { blocks: out, rich: r.rich || changed || out.length > 1 };
+}; }
+const pzLines = plain => String(plain || '').replace(/\r/g, '').split('\n').map(l => l.trim()).filter(Boolean).map(l => { const k = pzKind(l); return { text: (k ? l.slice(k.cut) : l).trim(), done: !!(k && k.checked) }; }).filter(x => x.text);
+
+/* lines pasted into a page that the rich paste left alone still become separate lines */
+document.addEventListener('paste', e => {
+  if (e.defaultPrevented || !PE.body || !PE.body.isConnected || MS.ids.length) return; const dt = e.clipboardData; if (!dt || (dt.files && dt.files.length)) return;
+  const t = e.target.closest && e.target.closest('.pv-body .bt'); if (!t || t.closest('.b-code') || t.contentEditable === 'false') return;
+  const plain = dt.getData('text/plain') || ''; if (plain.replace(/\r/g, '').split('\n').filter(l => l.trim()).length < 2) return;
+  const f = findBlock(t.closest('.blk').dataset.bid); if (!f) return;
+  const made = plainToBlocks(plain); if (made.length < 2) return;
+  e.preventDefault(); e.stopImmediatePropagation(); insertBlocksAt(f, made, t);
+}, true);
+
+/* several lines pasted into a task box make one task per line */
+const PZ_TASK_INPUTS = 'input.wsp-kadd,input.kb-add,input.tv-add,input.t2-add,input.twg-add,input.st-add,input.wk-add';
+document.addEventListener('paste', e => {
+  const tg = e.target; if (!tg || !tg.matches) return; const plain = (e.clipboardData && e.clipboardData.getData('text/plain')) || '';
+  const lines = pzLines(plain); if (lines.length < 2) return;
+  if (tg.matches(PZ_TASK_INPUTS)) {
+    e.preventDefault(); e.stopImmediatePropagation();
+    for (const l of lines) { tg.value = l.text; tg.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); }
+    tg.value = ''; toast(`Added ${lines.length} tasks`); return;
+  }
+  const ed = S.editing; if (!ed || !ed.path || !ed.path.startsWith('item:') || !(tg === ed.el || ed.el.contains(tg))) return;
+  const c = ST.cards[ed.id]; if (!c || c.type !== 'todo') return; const idx = c.data.items.findIndex(i => i.id === ed.path.slice(5)); if (idx < 0) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  document.execCommand('insertText', false, lines[0].text);
+  const cur = c.data.items[idx]; if (lines[0].done && !cur.done) { cur.done = true; cur.doneAt = now(); }
+  const rest = lines.slice(1).map(l => { const it = newTask(l.text); if (l.done) { it.done = true; it.doneAt = now(); } return it; });
+  checkpoint(); c.data.items.splice(idx + 1, 0, ...rest); c.updatedAt = now(); save(); endEdit(); rerenderCard(c.id); focusEdit(c.id, 'item:' + rest[rest.length - 1].id);
+  toast(`Added ${rest.length} more task${rest.length === 1 ? '' : 's'}`);
+}, true);
+/* the task window's title: extra lines become tasks right after this one */
+{ const _ot = openTask; openTask = function (tid) {
+  const r = _ot.apply(this, arguments);
+  const ti = $$('.task-modal .tm-title').at(-1);
+  if (ti && !ti._pz) { ti._pz = 1; ti.addEventListener('paste', e => {
+    const lines = pzLines(e.clipboardData && e.clipboardData.getData('text/plain')); if (lines.length < 2) return;
+    const f = findTask(tid); if (!f || f.card.virtual) return; e.preventDefault(); e.stopPropagation();
+    ti.setRangeText(lines[0].text, ti.selectionStart, ti.selectionEnd, 'end'); ti.dispatchEvent(new Event('input'));
+    checkpoint(); const rest = lines.slice(1).map(l => { const it = newTask(l.text); if (l.done) { it.done = true; it.doneAt = now(); } return it; });
+    const g = findTask(tid); g.card.data.items.splice(g.idx + 1, 0, ...rest); g.card.updatedAt = now(); save(); refreshTaskViews([g.card.id]); if (hbOpen()) hbRender();
+    toast(`Added ${rest.length} more task${rest.length === 1 ? '' : 's'} to “${listName(g.card)}”`);
+  }); }
+  return r;
+}; }
+
+/* ---------- 1 · one selection look + selection bar ---------- */
+{ const _mp = msPaint; msPaint = function () {
+  _mp.apply(this, arguments); if (!PE.body) return;
+  PE.body.querySelectorAll('.blk.ms-a,.blk.ms-z').forEach(e => e.classList.remove('ms-a', 'ms-z'));
+  const all = msBlks(), on = new Set(MS.ids);
+  all.forEach((el, i) => { if (!on.has(el.dataset.bid)) return; if (!all[i - 1] || !on.has(all[i - 1].dataset.bid)) el.classList.add('ms-a'); if (!all[i + 1] || !on.has(all[i + 1].dataset.bid)) el.classList.add('ms-z'); });
+}; }
+function msLabel() {
+  const bs = MS.ids.map(id => findBlock(id)).filter(Boolean).map(f => f.b), n = bs.length;
+  if (n && bs.every(b => b.type === 'todo')) return n + (n === 1 ? ' to-do selected' : ' to-dos selected');
+  if (n && bs.every(b => b.type === 'bullet' || b.type === 'number')) return n + (n === 1 ? ' bullet selected' : ' bullets selected');
+  return n + (n === 1 ? ' line selected' : ' lines selected');
+}
+function msCopyNow() {
+  if (!MS.ids.length) return; msSinkSel(); let ok = false;
+  try { ok = document.execCommand('copy'); } catch (_) { }
+  if (!ok) { const blocks = MS.ids.map(id => findBlock(id)).filter(Boolean).map(f => JSON.parse(JSON.stringify(f.b))); S.blkClip = { text: msText(), blocks }; try { navigator.clipboard.writeText(msText()); ok = true; } catch (_) { } }
+  toast(ok ? `Copied ${MS.ids.length} line${MS.ids.length === 1 ? '' : 's'}` : 'Copy did not work in this browser');
+}
+{ const _mb = msBar; msBar = function () {
+  _mb.apply(this, arguments); const bar = $('.msbar'); if (!bar) return;
+  const n = bar.querySelector('.ms-n'); if (n) n.textContent = msLabel();
+  const btn = (label, title, fn, cls) => { const b = h('button', { class: 'fb ' + (cls || ''), title }, label); b.addEventListener('pointerdown', e => e.preventDefault()); b.onclick = fn; return b; };
+  const turn = [...bar.querySelectorAll('button')].find(b => b.title === 'Change block type');
+  const copy = btn('Copy', 'Copy these lines (keeps to-dos and bullets)', msCopyNow, 'ms-copy');
+  const move = btn('Move to task list', 'Turn these lines into tasks on the task list', () => mtFromSel(), 'ms-move');
+  if (turn) turn.before(copy, move); else bar.append(copy, move);
+  msPlaceBar();
+}; }
+
+/* ---------- 2 · move page lines to the task list ---------- */
+function mtTarget(pid) {
+  let bid = pageBoardId(pid);
+  if (!bid) { const r = pageRoot(pid); const b = r && wsBoardId('p:' + r.id); if (b) bid = b; }
+  if (!bid || !ST.boards[bid] || !boardIsLive(bid)) return null;
+  return { bid, name: ST.boards[bid].title || 'Untitled' };
+}
+function mtList(bid) {
+  let list = hbCards(bid).find(c => c.type === 'todo' && (c.data.title || '') === 'Tasks');
+  if (!list) { list = createList(bid); list.data.title = 'Tasks'; }
+  return list;
+}
+const mtOk = b => ['todo', 'bullet', 'number', 'text'].includes(b.type) && !b.mv && strip(b.html || '').trim() && !(b.srcCol && ST.cards[b.srcCol] && !ST.cards[b.srcCol].trashed);
+function mtMove(p, bids) {
+  if (!p) return 0; const tg = mtTarget(p.id);
+  if (!tg) { toast('This page is not on a board, so there is no task list to move to'); return 0; }
+  const set = new Set(bids), found = [];
+  const walk = arr => arr.forEach((b, i) => { if (set.has(b.id) && mtOk(b)) found.push({ arr, i, b }); if (b.type === 'cols') b.cols.forEach(c => walk(c.blocks)); });
+  walk(p.blocks || []);
+  if (!found.length) { toast('Nothing here can become a task'); return 0; }
+  checkpoint(); const list = mtList(tg.bid);
+  for (const { arr, i, b } of found) {
+    const text = strip(b.html || '').replace(/\s+/g, ' ').trim(), it = newTask(text);
+    if (b.type === 'todo' && b.checked) { it.done = true; it.doneAt = now(); }
+    if (b.due) it.due = b.due; if (b.block) it.block = b.block;
+    list.data.items.push(it);
+    arr[i] = nb('text', 'Moved to tasks: ' + esc(text), { indent: b.indent || 0, mv: it.id });
+  }
+  list.updatedAt = now(); p.updatedAt = now(); save(); syncPageCard(p.id);
+  if (PE.page === p && PE.body && PE.body.isConnected) renderBody();
+  if (list.boardId === S.boardId && !$('.dashview')) renderBoard(); else if ($('.tasksview')) renderTVBody();
+  if (hbOpen()) hbRender(); scheduleSidebar();
+  toast(`Moved ${found.length} ${found.length === 1 ? 'item' : 'items'} to the task list on “${tg.name}”`);
+  return found.length;
+}
+function mtFromSel() {
+  if (!MS.ids.length || !PE.page) return; const ids = MS.ids.slice(), p = PE.page; msClear(); mtMove(p, ids);
+}
+function mtAllTodos(p) {
+  const ids = []; eachBlock(p.blocks, b => { if (b.type === 'todo' && mtOk(b)) ids.push(b.id); });
+  if (!ids.length) return toast('There are no to-dos on this page'); mtMove(p, ids);
+}
+{ const _pm = pageMenu; pageMenu = function (anchor, p) {
+  const _sm = showMenu; showMenu = function (x, y, items) { showMenu = _sm; items = [{ label: 'Move all to-dos to the task list', fn: () => mtAllTodos(p) }, '-', ...items]; return _sm.call(this, x, y, items); };
+  try { return _pm.apply(this, arguments); } finally { showMenu = _sm; }
+}; }
+/* the grey line left behind opens the task */
+{ const _be = blockEl; blockEl = function (b) {
+  const el = _be.apply(this, arguments); if (!b || !b.mv) return el;
+  el.classList.add('b-moved'); const bt = el.querySelector(':scope > .bc .bt');
+  if (bt) {
+    bt.contentEditable = 'false'; bt.title = findTask(b.mv) ? 'Open the task' : 'This task was deleted'; bt.setAttribute('role', 'button'); bt.tabIndex = 0;
+    const go = ev => { ev.preventDefault(); ev.stopPropagation(); if (findTask(b.mv)) openTask(b.mv); else toast('That task was deleted'); };
+    bt.addEventListener('click', go); bt.addEventListener('keydown', ev => { if (ev.key === 'Enter') go(ev); });
+    bt.addEventListener('pointerdown', ev => ev.stopPropagation(), true);
+  }
+  return el;
+}; }
+
+/* ---------- 3 · project tasks: board tasks for page/database projects, page chips, card menu ---------- */
+{ const _pt = pdTasks; pdTasks = function (key) {
+  const out = _pt.apply(this, arguments); const bid = key && key[0] !== 'b' && wsBoardId(key); if (!bid) return out;
+  const s = new Set(out.map(e => e.key)); for (const e of _pt.call(this, 'b:' + bid)) if (!s.has(e.key)) out.push(e); return out;
+}; }
+const wkPageIco = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/></svg>';
+const wkPageTitle = e => { const p = e && e.pid && ST.pages[e.pid]; return p ? (p.title || 'Untitled page') : ''; };
+const wkChip = e => e.pid ? h('span', { class: 'wk-page', title: 'Open the page' }, h('span', { html: wkPageIco }), wkPageTitle(e)) : null;
+function wkMenu(anchor, e) {
+  const real = !!findTask(e.key), pt = wkPageTitle(e), t = todayStr();
+  showMenuAt(anchor, [
+    e.kind === 'page' ? { label: 'Move to task list', fn: () => mtMove(ST.pages[e.pid], [e.bid]) } : null,
+    e.kind === 'page' ? { label: `Open “${pt}”`, fn: () => entryOpen(e) } : null,
+    e.kind === 'list' ? { label: 'Open task', fn: () => openTask(e.key) } : null,
+    e.kind === 'row' ? { label: 'Open', fn: () => entryOpen(e) } : null,
+    real ? (tpIsTop(e.key) ? { label: 'Remove from today’s Top 3', fn: () => tpTopSet(t, tpTop(t).filter(k => k !== e.key)) } : { label: 'Add to today’s Top 3', fn: () => tpTopAdd(t, e.key) }) : null,
+    real ? { label: 'Schedule…', fn: () => twSched(anchor, e.key, () => hbRender()) } : null
+  ].filter(Boolean));
+}
+const wkMoreBtn = (e, cls) => h('button', { class: 'wk-more' + (cls ? ' ' + cls : ''), title: 'More', 'aria-label': 'More for ' + e.text, html: '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>', onclick: ev => { ev.stopPropagation(); wkMenu(ev.currentTarget, e); } });
+
+/* ---------- 4 · area Tasks tab (one kanban for the area and its projects) ---------- */
+if (!WS_TABS_A.some(t => t[0] === 'tasks')) WS_TABS_A.splice(WS_TABS_A.findIndex(t => t[0] === 'board') + 1, 0, ['tasks', 'Tasks']);
+wsUI.wkf = wsUI.wkf || {};
+function wkEntries(akey) {
+  const out = [], seen = new Set(), add = (e, own) => { if (seen.has(e.key)) return; seen.add(e.key); out.push({ e, own }); };
+  for (const p of areaProjects(akey)) for (const e of pdTasks(p)) add(e, p);
+  for (const e of pdTasks(akey)) add(e, akey);
+  return out;
+}
+const WK_COLS = [['todo', 'To do', '#94A3B8'], ['doing', 'Doing', '#5F8FF0'], ['done', 'Done', '#3FAE7A']];
+function wkArea(key) {
+  const all = wkEntries(key), projs = areaProjects(key), fs = wsUI.wkf;
+  let f = fs[key] || 'all'; if (f !== 'all' && f !== 'area' && !projs.includes(f)) f = 'all';
+  const own = x => x.own === key, vis = all.filter(x => f === 'all' || (f === 'area' ? own(x) : x.own === f));
+  const setF = v => { fs[key] = v; hbRender(); };
+  const chip = (v, label, n, col) => h('button', { class: 'wk-chip' + (f === v ? ' on' : ''), 'aria-pressed': String(f === v), onclick: () => setF(v) }, col ? h('i', { style: { background: col } }) : null, label, h('span', null, String(n)));
+  const chips = h('div', { class: 'wk-chips', role: 'group', 'aria-label': 'Show tasks from' },
+    chip('all', 'All', all.length), chip('area', 'This area', all.filter(own).length, '#94A3B8'),
+    ...projs.map(p => chip(p, refInfo(p).title, all.filter(x => x.own === p).length, hbColor(p, refInfo(p)))));
+  const tag = x => own(x) ? h('span', { class: 'wk-tag' }, h('i', { style: { background: '#94A3B8' } }), 'This area') : h('span', { class: 'wk-tag' }, h('i', { style: { background: hbColor(x.own, refInfo(x.own)) } }), refInfo(x.own).title);
+  const target = f === 'all' || f === 'area' ? key : f;
+  const colEl = ([c, l, dot]) => {
+    const mine = vis.filter(x => (c === 'todo' ? x.e.col === 'todo' || x.e.col === 'backlog' : x.e.col === c));
+    if (c === 'done') mine.sort((a, b) => (b.e.at || 0) - (a.e.at || 0)); else mine.sort((a, b) => (entryLate(b.e) - entryLate(a.e)) || (a.e.due || '9').localeCompare(b.e.due || '9'));
+    const box = h('div', { class: 'wsp-kcol wk-col', 'data-col': c }, h('header', null, h('i', { style: { background: dot } }), h('b', null, l), h('span', null, String(mine.length))));
+    const lim = c === 'done' && !wsUI.wkAllDone ? 15 : 1e9;
+    for (const x of mine.slice(0, lim)) {
+      const e = x.e, card = h('div', { class: 'wsp-kcard wk-card' + (entryLate(e) ? ' late' : '') + (c === 'done' ? ' done' : ''), draggable: 'true', 'data-key': e.key },
+        h('button', { class: 'wsp-kchk' + (c === 'done' ? ' on' : ''), 'aria-label': (c === 'done' ? 'Mark not done: ' : 'Mark done: ') + e.text, onclick: () => { entryMove(e.key, c === 'done' ? 'todo' : 'done'); hbRender(); } }, c === 'done' ? '✓' : ''),
+        h('button', { class: 'wsp-ktx', onclick: () => entryOpen(e) }, h('span', { class: 'wk-tx' }, e.text),
+          h('span', { class: 'wk-meta' }, tag(x), wkChip(e), e.due ? h('em', { class: entryLate(e) ? 'late' : '' }, dueLabel(e.due, todayStr())) : null)),
+        wkMoreBtn(e));
+      card.addEventListener('dragstart', ev => { ev.dataTransfer.setData('text/ws-task', e.key); ev.dataTransfer.effectAllowed = 'move'; card.classList.add('drag'); });
+      card.addEventListener('dragend', () => card.classList.remove('drag'));
+      box.append(card);
+    }
+    if (mine.length > lim) box.append(h('button', { class: 'wsp-link wk-alldone', onclick: () => { wsUI.wkAllDone = true; hbRender(); } }, `Show all ${mine.length}`));
+    if (!mine.length) box.append(h('div', { class: 'wk-empty' }, c === 'done' ? 'Nothing finished yet' : c === 'doing' ? 'Drag a card here when you start it' : 'No tasks'));
+    if (c === 'todo') {
+      const inp = h('input', { class: 'wk-add', placeholder: '+ Add a task' + (target === key ? '' : ' to ' + refInfo(target).title), 'aria-label': 'Add a task to ' + refInfo(target).title });
+      inp.addEventListener('keydown', ev => { if (ev.key !== 'Enter' || !inp.value.trim()) return; ev.preventDefault(); if (target[0] === 'd' && !wsBoardId(target)) { toast('Add tasks to this database from its own view'); return; } const it = wsAddTask(target, inp.value); inp.value = ''; if (it) { wsUI.wkFocus = true; hbRender(); } });
+      box.append(inp); if (wsUI.wkFocus) { wsUI.wkFocus = false; setTimeout(() => { const n = $('.dashview.hub-ws .wk-add'); if (n) n.focus(); }, 0); }
+    }
+    box.addEventListener('dragover', ev => { if (ev.dataTransfer.types.includes('text/ws-task')) { ev.preventDefault(); box.classList.add('over'); } });
+    box.addEventListener('dragleave', () => box.classList.remove('over'));
+    box.addEventListener('drop', ev => { box.classList.remove('over'); const k = ev.dataTransfer.getData('text/ws-task'); if (!k) return; ev.preventDefault(); const cur = all.find(x => x.e.key === k); if (c === 'todo' && cur && cur.e.col === 'backlog') return; entryMove(k, c); hbRender(); });
+    return box;
+  };
+  const open = all.filter(x => x.e.col !== 'done').length, late = all.filter(x => entryLate(x.e)).length;
+  return h('div', { class: 'wsp-stack wk' },
+    h('div', { class: 'wk-top' }, chips, h('span', { class: 'wk-sum' }, `${open} open` + (late ? ` · ${late} overdue` : ''))),
+    h('div', { class: 'wsp-kgrid wk-grid' }, ...WK_COLS.map(colEl)),
+    h('p', { class: 'hb-muted' }, 'Tasks from this area’s board and every project in it, including to-dos on their pages. Drag a card between columns; it updates everywhere.'));
+}
+{ const _wt = wsTasksTab; wsTasksTab = function (key) {
+  if (wsKind(key) === 'areas') return wkArea(key);
+  const el = _wt.apply(this, arguments), ts = pdTasks(key);
+  el.querySelectorAll('.wsp-kcard[data-key]').forEach(card => {
+    const e = ts.find(x => x.key === card.dataset.key); if (!e) return;
+    const tx = card.querySelector('.wsp-ktx'); const ch = wkChip(e); if (tx && ch) tx.append(h('span', { class: 'wk-meta' }, ch));
+    card.append(wkMoreBtn(e));
+  });
+  return el;
+}; }
+
+/* ---------- 5 · pages and databases open over the view you are in ---------- */
+function svKeep(fn) {
+  const kept = [...document.querySelectorAll('.dashview,.tasksview')]; if (!kept.length) return fn();
+  kept.forEach(x => { x.remove = () => { }; });
+  const ctv = closeTasksView; closeTasksView = () => { };
+  try { return fn(); } finally { kept.forEach(x => { delete x.remove; }); closeTasksView = ctv; }
+}
+{ const _op = openPage; openPage = function () { const a = arguments, t = this; return svKeep(() => _op.apply(t, a)); }; }
+{ const _od = openDbFull; openDbFull = function () { const a = arguments, t = this; return svKeep(() => _od.apply(t, a)); }; }
+{ const _eo = entryOpen; entryOpen = function (e) {
+  if (!e || e.kind === 'list') return _eo.apply(this, arguments);
+  const cd = closeDashes; closeDashes = () => { }; try { return _eo.apply(this, arguments); } finally { closeDashes = cd; }
+}; }
+/* a hub under an open page or database waits, then refreshes when you come back to it */
+const svCovered = () => !!($('.pv-wrap') || $('.dbfull'));
+{ const _hr = hbRender; hbRender = function () { if (hbOpen() && svCovered()) { S.hbStale = true; return; } S.hbStale = false; return _hr.apply(this, arguments); }; }
+function svBack() { setTimeout(() => { if (!svCovered() && hbOpen()) hbRender(); }, 0); }
+{ const _cp = closePageView; closePageView = function () { const had = !!$('.pv-wrap'); const r = _cp.apply(this, arguments); if (had) svBack(); return r; }; }
+{ const _cd = closeDbFull; closeDbFull = function () { const had = !!$('.dbfull'); const r = _cd.apply(this, arguments); if (had) svBack(); return r; }; }
+{ const _wo = wsOpen; wsOpen = function () { if ($('.pv-wrap')) closePageView(); if ($('.dbfull')) closeDbFull(); return _wo.apply(this, arguments); }; }
+/* the board crumb leaves the view for the board */
+function pvToBoard(bid) { closePageView(); closeDbFull(); closeDashes(); if (S.boardId !== bid) openBoard(bid); else renderBoard(); scheduleSidebar(); }
+
+/* ---------- 6 · journal: handle in the margin, photos above each section ---------- */
+function jsPhotoMig(p) {
+  if (!p || !p.blocks || !p.blocks.some(jsIs)) return false;
+  let cur = null, changed = false; const out = [];
+  for (const b of p.blocks) {
+    if (jsIs(b)) cur = b;
+    if (cur && b.type === 'image' && (b.blobId || b.src)) { (cur.jsec.photos = cur.jsec.photos || []).push({ blobId: b.blobId || null, src: b.src || null, name: b.name || '' }); changed = true; continue; }
+    out.push(b);
+  }
+  if (!changed) return false;
+  const fixed = []; out.forEach((b, i) => { fixed.push(b); if (jsIs(b) && (!out[i + 1] || jsIs(out[i + 1]))) fixed.push(nb('text')); });
+  p.blocks = fixed; save(); return true;
+}
+{ const _jm = jsMigrate; jsMigrate = function (p) { const r = _jm.apply(this, arguments); jsPhotoMig(p); return r; }; }
+{ const _op = openPage; openPage = function (pid) { const p = ST.pages[pid]; if (p && p.jsx) jsPhotoMig(p); return _op.apply(this, arguments); }; }
+{ const _bi = blobIdsOfPage; blobIdsOfPage = function (p) { const out = _bi.apply(this, arguments); for (const b of (p && p.blocks) || []) if (b && b.jsec && b.jsec.photos) for (const x of b.jsec.photos) if (x.blobId) out.push(x.blobId); return out; }; }
+function jsPhRefresh(p, b) { p.updatedAt = now(); save(); syncPageCard(p.id); if (PE.page === p && blkEl(b.id)) replaceEl(b); else if (hbOpen()) hbRender(); }
+jsAddPhoto = function (p, id) {
+  const b = p && p.blocks.find(x => x.id === id); if (!b || !jsIs(b)) return;
+  pickFiles('image/*', async files => {
+    const im = files.filter(f => /^image\//.test(f.type)); if (!im.length) return; const add = [];
+    for (const f of im) { const blob = await resizeImage(f, 1800), blobId = await Blobs.put(blob); add.push({ blobId, src: null, name: f.name || 'photo' }); }
+    checkpoint(); (b.jsec.photos = b.jsec.photos || []).push(...add); jsPhRefresh(p, b);
+    toast(`Added ${add.length} photo${add.length === 1 ? '' : 's'} to “${b.jsec.label}”`);
+  });
+};
+function jsPhMenu(anchor, p, b, i) {
+  const ph = b.jsec.photos, edit = fn => { checkpoint(); fn(); jsPhRefresh(p, b); };
+  showMenuAt(anchor, [
+    { label: 'View', fn: () => lightbox({ data: ph[i] }) },
+    i > 0 ? { label: 'Move left', fn: () => edit(() => { [ph[i - 1], ph[i]] = [ph[i], ph[i - 1]]; }) } : null,
+    i < ph.length - 1 ? { label: 'Move right', fn: () => edit(() => { [ph[i + 1], ph[i]] = [ph[i], ph[i + 1]]; }) } : null,
+    '-', { label: 'Remove photo', fn: () => edit(() => { ph.splice(i, 1); }) }].filter(Boolean));
+}
+{ const _be = blockEl; blockEl = function (b) {
+  const el = _be.apply(this, arguments); if (!jsIs(b)) return el;
+  const ph = (b.jsec.photos || []).filter(x => x && (x.blobId || x.src)); if (!ph.length) return el;
+  const head = el.querySelector('.js-head'); if (!head) return el;
+  const stop = e => e.stopPropagation();
+  const row = h('div', { class: 'js-photos', role: 'list', 'aria-label': 'Photos for ' + b.jsec.label },
+    ...ph.map((x, i) => {
+      const more = h('button', { class: 'js-phm', title: 'Photo options', 'aria-label': 'Photo options', html: '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>', onclick: e => { stop(e); const p = PE.page && PE.page.blocks.includes(b) ? PE.page : Object.values(ST.pages).find(pp => pp.blocks && pp.blocks.includes(b)); if (p) jsPhMenu(e.currentTarget, p, b, b.jsec.photos.indexOf(x)); } });
+      return h('div', { class: 'js-ph', role: 'listitem' }, h('button', { class: 'js-phi', title: 'View photo', 'aria-label': 'View photo ' + (i + 1), onclick: e => { stop(e); lightbox({ data: x }); } }, h('img', { src: x.src || Blobs.url(x.blobId), alt: '', loading: 'lazy', draggable: 'false' })), more);
+    }),
+    h('button', { class: 'js-phadd', title: 'Add a photo to this section', 'aria-label': 'Add a photo to ' + b.jsec.label, onclick: e => { stop(e); const p = PE.page && PE.page.blocks.includes(b) ? PE.page : null; if (p) jsAddPhoto(p, b.id); else toast('Open the entry first'); } }, '+'));
+  ['pointerdown', 'mousedown'].forEach(k => row.addEventListener(k, stop));
+  head.before(row);
   return el;
 }; }
 
