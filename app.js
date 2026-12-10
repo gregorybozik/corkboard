@@ -15190,7 +15190,7 @@ const INS_REFRESH = [['daily', 'Once a day, when I open it'], ['open', 'Every ti
 const INS = {};             /* key -> { busy, err, code } (session only) */
 const INS_SEEN = new Set(); /* keys auto-checked since the last wsOpen */
 const insCfg = key => paraGet(key).ins || {};
-const insOn = (key, s) => !(insCfg(key).off || {})[s];
+const insOn = (key, s) => insMaster(key) && !(insCfg(key).off || {})[s];
 const insAnyOn = key => INS_DEF.some(([s]) => insOn(key, s));
 function insIsWork(key) { const c = typeof ctxOf === 'function' ? ctxOf(key) : null; if (!c) return false; const x = typeof ctxById === 'function' ? ctxById(c) : null; return c === 'work' || !!(x && /^work$/i.test((x.name || '').trim())); }
 const insBlocked = key => insIsWork(key) && !ST.settings.insWork;
@@ -19247,5 +19247,54 @@ function mpTick() {
 setInterval(mpTick, 1200);
 document.addEventListener('visibilitychange', mpTick);
 document.addEventListener('scroll', () => { clearTimeout(MP.tt); MP.tt = setTimeout(mpTick, 150); }, true);
+
+/* ===== Release 34 · project insights: one master switch, off everywhere; glass Edit window ===== */
+/* master switch: nothing from a project goes to Claude unless it is on. Unset counts as off. */
+function insMaster(key) { const i = paraGet(key).ins; return !!(i && i.master); }
+const insSecOn = (key, s) => !(insCfg(key).off || {})[s];
+function insSetMaster(key, v) {
+  checkpoint(); const x = paraSet(key), i = x.ins = x.ins || {};
+  i.master = !!v;
+  if (v && !INS_DEF.some(([s]) => insSecOn(key, s))) i.off = {};
+  if (v && !i.refresh) i.refresh = 'manual';
+  save(); hbRender();
+}
+weInsights = function (key) {
+  const wrap = h('div', { class: 'we-ins' });
+  const paint = () => {
+    const ins = insCfg(key), master = insMaster(key), onN = INS_DEF.filter(([s]) => insSecOn(key, s)).length;
+    const setOn = (s, v) => { checkpoint(); const x = paraSet(key), i = x.ins = x.ins || {}, off = i.off = i.off || {}; if (v) delete off[s]; else off[s] = true; save(); hbRender(); paint(); };
+    const sel = h('select', { class: 'tm-input', 'aria-label': 'Refresh', disabled: master ? null : '' }, ...INS_REFRESH.map(([v, l]) => h('option', { value: v }, l))); sel.value = ins.refresh || 'daily';
+    sel.onchange = () => { checkpoint(); const x = paraSet(key); (x.ins = x.ins || {}).refresh = sel.value; save(); };
+    const work = insIsWork(key);
+    const kids = [
+      h('div', { class: 'we-ih' }, wsIco('spark', 16), h('b', null, 'Insights on the overview'), h('span', { class: 'hb-gap' }), h('span', { class: 'hb-muted' }, master ? `${onN} of ${INS_DEF.length} on` : 'Off')),
+      h('div', { class: 'we-sub' }, 'Written by Claude with your API key, from this project’s tasks, notes, pages, goals and its area’s standard only.'),
+      h('label', { class: 'we-tg we-master' + (master ? ' on' : '') }, wsIco('spark', 16),
+        h('div', null, h('b', null, 'Claude insights for this project'), h('span', null, master ? 'On: the sections below can be written by Claude.' : 'Off: nothing from this project is sent to Claude.')),
+        h('input', { type: 'checkbox', role: 'switch', class: 'we-sw', checked: master ? '' : null, 'aria-label': 'Claude insights for this project', onchange: e => { insSetMaster(key, e.target.checked); paint(); } })),
+      h('div', { class: 'we-secs' + (master ? '' : ' off'), 'aria-disabled': master ? null : 'true' },
+        ...INS_DEF.map(([s, l, d, ic]) => h('label', { class: 'we-tg' }, wsIco(ic, 16), h('div', null, h('b', null, l), h('span', null, d)),
+          h('input', { type: 'checkbox', role: 'switch', class: 'we-sw', checked: insSecOn(key, s) ? '' : null, disabled: master ? null : '', 'aria-label': l, onchange: e => setOn(s, e.target.checked) })))),
+      h('div', { class: 'we-2' }, h('label', { class: 'src-f' }, h('span', null, 'Refresh'), sel),
+        h('div', { class: 'src-f' }, h('span', null, 'API key'), h('div', { class: 'we-key' + (aiGet(AI_KEY) ? ' ok' : '') }, h('i'), aiGet(AI_KEY) ? 'Using your key from Settings → AI' : h('button', { type: 'button', class: 'wsp-link', onclick: () => { $$('.modal-bg').at(-1)?.remove(); ST.settings.setTab = 'AI'; openSettings(); } }, 'Add your key in Settings → AI'))))
+    ];
+    if (work) kids.push(h('label', { class: 'we-tg we-work' }, wsIco('block', 16), h('div', null, h('b', null, 'Allow insights on Work projects'), h('span', null, 'Applies to every Work project. Off: nothing from them is sent to Claude.')),
+      h('input', { type: 'checkbox', role: 'switch', class: 'we-sw', checked: ST.settings.insWork ? '' : null, 'aria-label': 'Allow insights on Work projects', onchange: e => { ST.settings.insWork = e.target.checked; save(); hbRender(); paint(); } })));
+    wrap.replaceChildren(...kids);
+  };
+  paint(); return wrap;
+};
+insOffLine = function (key) {
+  return h('div', { class: 'wsp-card ins-offl' }, wsIco('spark', 15), h('span', null, h('b', null, 'Claude insights are off'), ' for this project. Nothing from it is sent to Claude.'), h('span', { class: 'hb-gap' }),
+    hbBtn('Choose sections', () => wsEdit(key, 'ins')),
+    hbBtn('Turn on', () => { insSetMaster(key, true); toast(insCfg(key).refresh === 'manual' ? 'Insights on. Press Write insights when you want Claude to run.' : 'Insights on'); }, 'hb-solid'));
+};
+/* the Edit window (projects and areas) gets the glass look */
+{ const _we = wsEdit; wsEdit = function (key) {
+  const r = _we.apply(this, arguments);
+  const m = $$('.pn-modal').at(-1); if (m) { m.classList.add('we-glass'); m.closest('.modal-bg')?.classList.add('we-glass-bg'); }
+  return r;
+}; }
 
 init().then(() => { const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });
