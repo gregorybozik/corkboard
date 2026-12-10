@@ -19603,6 +19603,7 @@ function gvCreate(o) {
     const [sx, sy] = local(e); ptrs.set(e.pointerId, { x: sx, y: sy });
     try { cv.setPointerCapture(e.pointerId); } catch (_) { }
     if (ptrs.size === 2) { clearTimeout(lp); const [p, q] = [...ptrs.values()]; pinch = { d: Math.hypot(p.x - q.x, p.y - q.y) || 1, cx: (p.x + q.x) / 2, cy: (p.y + q.y) / 2, v: Object.assign({}, I.v) }; if (drag && drag.nodes) endNodeDrag(false); drag = null; I.box = null; return; }
+    if (I.space) { drag = { kind: 'zoom', sx, sy, z0: I.v.z, vx: I.v.x, vy: I.v.y, moved: true }; clearTimeout(lp); return; }
     const n = at(sx, sy);
     if (n) {
       const group = I.sel.has(n.k) && I.sel.size > 1 ? [...I.sel].map(k => I.byK.get(k)).filter(Boolean) : [n];
@@ -19613,13 +19614,14 @@ function gvCreate(o) {
   });
   cv.addEventListener('pointermove', e => {
     const [sx, sy] = local(e);
-    if (!ptrs.has(e.pointerId)) { if (e.pointerType === 'mouse') hoverAt(sx, sy, e); return; }
+    if (!ptrs.has(e.pointerId)) { if (e.pointerType === 'mouse' && !I.space) hoverAt(sx, sy, e); return; }
     ptrs.set(e.pointerId, { x: sx, y: sy });
     if (pinch && ptrs.size >= 2) {
       const [p, q] = [...ptrs.values()], d = Math.hypot(p.x - q.x, p.y - q.y), cx = (p.x + q.x) / 2, cy = (p.y + q.y) / 2, z = clamp(pinch.v.z * d / pinch.d, .08, 5);
       const wx = (pinch.cx - pinch.v.x) / pinch.v.z, wy = (pinch.cy - pinch.v.y) / pinch.v.z; I.v = { z, x: cx - wx * z, y: cy - wy * z }; I.dirty = true; kick(); return;
     }
     if (!drag) return;
+    if (drag.kind === 'zoom') { const z = clamp(drag.z0 * Math.exp(-(sy - drag.sy) * .008), .08, 5), wx = (drag.sx - drag.vx) / drag.z0, wy = (drag.sy - drag.vy) / drag.z0; I.v = { z, x: drag.sx - wx * z, y: drag.sy - wy * z }; I.dirty = true; kick(); return; }
     const dx = sx - drag.sx, dy = sy - drag.sy;
     if (!drag.moved && Math.hypot(dx, dy) < 5) return;
     if (!drag.moved) { drag.moved = true; clearTimeout(lp); if (drag.kind === 'node') { for (const q of drag.nodes) { q.drag = true; q.ox = q.x; q.oy = q.y; } I.dragging = true; I.aTarget = .3; I.alpha = Math.max(I.alpha, .3); } }
@@ -19657,10 +19659,10 @@ function gvCreate(o) {
   cv.addEventListener('pointerup', () => { I.selBase = null; });
   wrap.addEventListener('wheel', e => {
     if (!I.v) return;
-    if (o.box && !e.ctrlKey) return;
+    if (o.box && !e.ctrlKey && !I.space) return;
     e.preventDefault();
-    const [mx, my] = local(e), zoomish = e.ctrlKey || e.deltaMode !== 0 || (e.deltaX === 0 && Math.abs(e.deltaY) >= 50 && Number.isInteger(e.deltaY));
-    if (zoomish) { const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY, z = clamp(I.v.z * Math.exp(-dy * (e.ctrlKey ? .01 : .0015)), .08, 5); I.v = { z, x: mx - (mx - I.v.x) * z / I.v.z, y: my - (my - I.v.y) * z / I.v.z }; }
+    const [mx, my] = local(e), zoomish = I.space || e.ctrlKey || e.deltaMode !== 0 || (e.deltaX === 0 && Math.abs(e.deltaY) >= 50 && Number.isInteger(e.deltaY));
+    if (zoomish) { const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY, z = clamp(I.v.z * Math.exp(-dy * (e.ctrlKey ? .01 : I.space && Math.abs(dy) < 50 ? .005 : .0015)), .08, 5); I.v = { z, x: mx - (mx - I.v.x) * z / I.v.z, y: my - (my - I.v.y) * z / I.v.z }; }
     else { I.v.x -= e.deltaX; I.v.y -= e.deltaY; }
     I.dirty = true; kick();
   }, { passive: false });
@@ -19669,6 +19671,11 @@ function gvCreate(o) {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !e.shiftKey && gvUndo()) { e.preventDefault(); e.stopPropagation(); }
     if (e.key === '+' || e.key === '=') zoomBy(1.3); if (e.key === '-') zoomBy(1 / 1.3);
   });
+  /* hold Space: drag up/down or scroll to zoom, like a board */
+  I.over = false; I.space = false;
+  wrap.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') I.over = true; });
+  wrap.addEventListener('pointerleave', () => { I.over = false; });
+  I.setSpace = on => { if (I.space === on) return; I.space = on; wrap.classList.toggle('gv-space', on); if (on) { hideTip(); setHover(null); } };
   /* hover: highlight the dot and its links, small tip */
   function setHover(k) { if (I.hover === k) return; I.hover = k; if (k) I.hiSet = hiSet(); cv.style.cursor = k ? 'pointer' : ''; I.dirty = true; kick(); }
   function hoverAt(sx, sy, e) {
@@ -19854,7 +19861,7 @@ mpPage = function (ov) {
   const card = $('.mp-page > .gv-card');
   page.append(I.el, gvPanel(I),
     h('button', { class: 'mp-g mp-tog mp-mob', 'aria-label': 'Show map panel', onclick: () => { MP.panel = true; page.classList.add('mp-open'); } }, h('span', { html: nvIcon('map') }), 'Map'),
-    h('div', { class: 'mp-g mp-hint' }, 'Click a dot to open it · drag to move it (it stays put) · Shift-drag to select a group · right-click for more'));
+    h('div', { class: 'mp-g mp-hint' }, 'Click a dot to open it · drag to move it (it stays put) · Shift-drag to select a group · hold Space and drag to zoom · right-click for more'));
   if (empty) page.append(empty);
   if (card && !changed) { page.append(card); page.classList.add('mp-hascard'); }
   ov.replaceChildren(page);
@@ -19899,5 +19906,24 @@ function gvLocalCard(key) {
   try { const col = el.querySelector('.wsp-ov > .wsp-col:not(.wsp-side)'); const c = col && gvLocalCard(key); if (c) col.append(c); } catch (e) { console.warn('local map', e); }
   return el;
 }; }
+
+/* ===== Release 36 · Map: hold Space to zoom ===== */
+{
+  const edit = t => t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+  const target = e => { const t = e.target; let hit = false; if (edit(t)) return false;
+    for (const I of GV_ALL) { if (!I.el.isConnected || !I.setSpace) continue; if (I.over || document.activeElement === I.el || I.el.contains(t)) { hit = true; break; } }
+    return hit; };
+  document.addEventListener('keydown', e => {
+    if (e.code !== 'Space' || e.metaKey || e.ctrlKey || e.altKey || !target(e)) return;
+    e.preventDefault();
+    for (const I of GV_ALL) if (I.el.isConnected && I.setSpace && (I.over || document.activeElement === I.el || I.el.contains(e.target))) I.setSpace(true);
+  }, true);
+  document.addEventListener('keyup', e => {
+    if (e.code !== 'Space') return;
+    let was = false; for (const I of GV_ALL) if (I.space) { was = true; I.setSpace(false); }
+    if (was) e.preventDefault();
+  }, true);
+  window.addEventListener('blur', () => { for (const I of GV_ALL) if (I.space) I.setSpace(false); });
+}
 
 init().then(() => { const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });

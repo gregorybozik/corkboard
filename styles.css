@@ -6306,3 +6306,11 @@ body:not(.dark) .gv-local .mp-seg button.on{background:#111;color:#fff}
 }
 .gv-page .mp-hint{pointer-events:none}
 @media (min-width:841px){.gv-page .gv-panel{max-height:calc(100% - 96px)}}
+/* ===== Release 36 · Map frame + Space zoom ===== */
+.td2-card.mp-td{padding:8px}
+.mp-td header{margin:0 0 8px;padding:4px 8px 0}
+.mp-tbox.gv-tbox{height:max(420px,min(680px,calc(100vh - 140px)));border-radius:12px;border-color:rgba(255,255,255,.05);box-shadow:none}
+@media (max-width:840px){.mp-tbox.gv-tbox{height:340px}.td2-card.mp-td{padding:8px}}
+.gv-space .gv-cv,.gv-space .gv-cv:active{cursor:zoom-in}
+.gv-space:after{content:"Zoom: drag up or down, or scroll";position:absolute;left:50%;top:12px;transform:translateX(-50%);z-index:5;pointer-events:none;
+  padding:6px 12px;border-radius:999px;font-size:12px;font-weight:600;color:#F1F2F4;background:rgba(14,16,24,.72);border:1px solid rgba(255,255,255,.14);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
