@@ -19297,4 +19297,607 @@ insOffLine = function (key) {
   return r;
 }; }
 
+/* ===== Release 35 · Map: live graph like Obsidian's graph view (canvas engine) ===== */
+const GV_DEF = { tasks: true, done: false, res: true, tags: false, orphans: true, arrows: false, fade: .5, size: 1, thick: 1, flow: true, center: .52, repel: 10, link: 1, dist: 250, groups: [], fdepth: 2 };
+const gvCfg = () => Object.assign({}, GV_DEF, ST.settings.mapCfg || {});
+function gvSetCfg(patch) { ST.settings.mapCfg = Object.assign({}, ST.settings.mapCfg || {}, patch); save(); }
+const GV_ALL = new Set(), GV_UNDO = [];
+const gvReduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* ---- positions: kept in this browser, per map ---- */
+let GV_POS = null;
+function gvPosAll() {
+  if (GV_POS) return GV_POS;
+  try { GV_POS = JSON.parse(localStorage.getItem('corkboard.mapPos2') || 'null'); } catch (_) { GV_POS = null; }
+  if (!GV_POS) { GV_POS = {}; try { const old = JSON.parse(localStorage.getItem('corkboard.mapPos') || '{}'); const a = {}; for (const k in old) a[k] = [old[k][0] * 1.6, old[k][1] * 1.6, 0]; GV_POS.A = a; } catch (_) { } }
+  return GV_POS;
+}
+let GV_PT = 0;
+function gvPosSave() { clearTimeout(GV_PT); GV_PT = setTimeout(() => { try { localStorage.setItem('corkboard.mapPos2', JSON.stringify(GV_POS || {})); } catch (_) { } }, 400); }
+
+/* ---- graph data: completed tasks, tags and creation dates on top of the Release 33 builder ---- */
+{ const _mb = mpBuild; mpBuild = function (mode, opt) {
+  const B = _mb.call(this, mode); opt = opt || {};
+  const add = (k, o) => { if (B.N.has(k)) return; B.N.set(k, Object.assign({ k, par: null, up: null, ed: 0, dn: 0, mn: 0, edT: 0, dnT: 0, mnT: 0, own: 0, ownT: 0, tot: 0, sum: { mn: 0, ed: 0, dn: 0 }, area: '', col: MP_GREY }, o)); };
+  const link = (s, t, kind) => { if (!B.N.has(s) || !B.N.has(t) || s === t) return; if (B.E.some(e => (e.s === s && e.t === t) || (e.s === t && e.t === s))) return; B.E.push({ s, t, kind }); };
+  const tcreated = {};
+  for (const c of allLists()) for (const it of c.data.items) {
+    tcreated[it.id] = it.createdAt || c.createdAt || 0;
+    if (opt.done && it.done && !B.N.has('t:' + it.id)) {
+      const par = c.boardId !== ST.rootId && B.N.has('b:' + c.boardId) ? 'b:' + c.boardId : null, p = par && B.N.get(par);
+      add('t:' + it.id, { title: String(it.text || 'Untitled task').slice(0, 60), type: 'task', isDone: true, par, up: par, area: p ? p.area : '', col: p ? p.col : MP_GREY });
+      if (par) link('t:' + it.id, par, 'tree');
+    }
+  }
+  if (opt.tags) {
+    const tagOf = new Map();
+    const tag = id => { const l = tagById(id); if (!l) return null; const k = 'g:' + id; if (!B.N.has(k)) add(k, { title: '#' + (l.name || 'tag'), type: 'tag', col: l.color && !isDark(l.color) ? l.color : '#CBD5E1' }); return k; };
+    for (const c of allLists()) for (const it of c.data.items) { if (!B.N.has('t:' + it.id)) continue; for (const id of it.tags || []) { const g = tag(id); if (g) link('t:' + it.id, g, 'tag'); } }
+    for (const k of B.N.keys()) { const x = B.N.get(k); if (x.type !== 'project' && x.type !== 'area') continue; try { for (const id of paraTags(k)) { const g = tag(id); if (g) link(k, g, 'tag'); } } catch (_) { } }
+    void tagOf;
+  }
+  for (const x of B.N.values()) {
+    const [t, id] = [x.k[0], x.k.slice(2)];
+    x.born = t === 'b' ? (ST.boards[id] || {}).createdAt : t === 'p' ? (ST.pages[id] || {}).createdAt : t === 'd' ? (ST.dbs[id] || {}).createdAt : t === 't' ? tcreated[id] : t === 's' ? (srcById(id) || {}).createdAt : 0;
+    x.born = x.born || 0;
+  }
+  return B;
+}; }
+
+/* ---- the engine ---- */
+function gvCreate(o) {
+  const wrap = h('div', { class: 'gv' + (o.box ? ' gv-box' : ''), tabindex: '0', role: 'application', 'aria-label': o.label || 'Map' });
+  const cv = h('canvas', { class: 'gv-cv' }), tip = h('div', { class: 'gv-tip', hidden: true }), ctx = cv.getContext('2d');
+  const I = { o, el: wrap, cv, nodes: [], byK: new Map(), edges: [], v: null, alpha: 0, aTarget: 0, sel: new Set(), hover: null, H: 0, hiSet: null, dimA: null, q: '', G: null, cfg: gvCfg(), selMode: false, vis: true, tl: null, dirty: true, sparks: [] };
+  const pos = () => { const all = gvPosAll(); return all[o.gid] || (all[o.gid] = {}); };
+  let raf = 0, last = 0, dpr = 1, W = 0, Hh = 0;
+  wrap.append(cv, tip);
+  /* zoom buttons */
+  const zb = (label, html, fn, cls) => h('button', { type: 'button', class: 'gv-zb' + (cls ? ' ' + cls : ''), 'aria-label': label, title: label, html, onclick: e => { e.stopPropagation(); fn(e); } });
+  const selBtn = zb('Select: drag to draw a box', '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="3 3"><rect x="4" y="5" width="16" height="14" rx="2"/></svg>', () => { I.selMode = !I.selMode; selBtn.classList.toggle('on', I.selMode); selBtn.setAttribute('aria-pressed', String(I.selMode)); });
+  wrap.append(h('div', { class: 'mp-g gv-zoom', role: 'group', 'aria-label': 'Zoom' },
+    zb('Zoom in', '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>', () => zoomBy(1.4)),
+    zb('Zoom out', '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 12h14"/></svg>', () => zoomBy(1 / 1.4)),
+    zb('Fit the whole map', '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>', () => fit(true)),
+    selBtn));
+  selBtn.setAttribute('aria-pressed', 'false');
+
+  /* sizes and view */
+  function resize() {
+    const r = wrap.getBoundingClientRect(); if (!r.width || !r.height) return false;
+    dpr = Math.min(2, window.devicePixelRatio || 1); W = r.width; Hh = r.height;
+    cv.width = Math.round(W * dpr); cv.height = Math.round(Hh * dpr); cv.style.width = W + 'px'; cv.style.height = Hh + 'px';
+    I.dirty = true; return true;
+  }
+  const pad = () => { const wide = W > 900; return { l: (o.panelPad && wide ? o.panelPad : 0) + 30, r: 30, t: 24, b: o.box ? 24 : (W > 840 ? 70 : 24) }; };
+  function fit(anim, onlyK) {
+    if (!W && !resize()) return;
+    const ns = I.nodes.filter(n => n.vis > .5 && (!onlyK || onlyK.has(n.k))); if (!ns.length) { I.v = { x: W / 2, y: Hh / 2, z: 1 }; I.dirty = true; kick(); return; }
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const n of ns) { x0 = Math.min(x0, n.x - n.r); x1 = Math.max(x1, n.x + n.r); y0 = Math.min(y0, n.y - n.r); y1 = Math.max(y1, n.y + n.r + 14); }
+    const p = pad(), lw = 60, w = W - p.l - p.r - lw * 2, hh = Hh - p.t - p.b, z = clamp(Math.min(w / Math.max(40, x1 - x0), hh / Math.max(40, y1 - y0)), .08, onlyK && onlyK.size === 1 ? 1.6 : 2.2);
+    const nv = { z, x: p.l + lw + (w - (x1 - x0) * z) / 2 - x0 * z, y: p.t + (hh - (y1 - y0) * z) / 2 - y0 * z };
+    if (anim && I.v && !gvReduce()) tween(nv); else { I.v = nv; I.dirty = true; kick(); }
+  }
+  function tween(nv) {
+    const a = Object.assign({}, I.v), t0 = performance.now(), d = 320;
+    const f = now => { const k = Math.min(1, (now - t0) / d), e = 1 - Math.pow(1 - k, 3); I.v = { x: a.x + (nv.x - a.x) * e, y: a.y + (nv.y - a.y) * e, z: a.z + (nv.z - a.z) * e }; I.dirty = true; kick(); if (k < 1) requestAnimationFrame(f); };
+    requestAnimationFrame(f);
+  }
+  function zoomBy(f, cx, cy) {
+    if (!I.v) return; cx = cx ?? W / 2; cy = cy ?? Hh / 2; const z = clamp(I.v.z * f, .08, 5);
+    const nv = { z, x: cx - (cx - I.v.x) * z / I.v.z, y: cy - (cy - I.v.y) * z / I.v.z };
+    if (f !== 1 && !gvReduce() && Math.abs(Math.log(f)) > .2) tween(nv); else { I.v = nv; I.dirty = true; kick(); }
+  }
+  const toW = (sx, sy) => [(sx - I.v.x) / I.v.z, (sy - I.v.y) / I.v.z];
+
+  /* data in */
+  function set(G, keepView) {
+    const cfg = I.cfg = gvCfg(), P = pos(), old = I.byK, nodes = [], byK = new Map(), rnd = mpRand(G.N.size * 13 + 7);
+    let fresh = 0;
+    for (const x of G.N.values()) {
+      const pr = old.get(x.k), sv = P[x.k];
+      const n = pr || { k: x.k, x: 0, y: 0, vx: 0, vy: 0, pin: false, vis: 1, born: 1 };
+      n.x0 = !pr && !sv;
+      if (!pr && sv) { n.x = sv[0]; n.y = sv[1]; n.pin = !!sv[2]; }
+      if (!pr && !sv) fresh++;
+      n.d = x; n.title = x.title; n.type = x.type; n.deg = G.deg.get(x.k) || 0;
+      nodes.push(n); byK.set(x.k, n);
+    }
+    /* new dots start next to a linked dot that already has a place */
+    const nb = new Map(); for (const e of G.E) { (nb.get(e.s) || nb.set(e.s, []).get(e.s)).push(e.t); (nb.get(e.t) || nb.set(e.t, []).get(e.t)).push(e.s); }
+    const L = cfg.dist * .24;
+    for (let pass = 0; pass < 6; pass++) for (const n of nodes) { if (!n.x0) continue; const m = (nb.get(n.k) || []).map(k => byK.get(k)).find(q => q && !q.x0); if (m) { n.x = m.x + (rnd() - .5) * L; n.y = m.y + (rnd() - .5) * L; n.x0 = false; n.placed = 1; } }
+    const spread = L * Math.sqrt(nodes.length) * .7;
+    for (const n of nodes) if (n.x0) { const a = rnd() * 6.2832, r = Math.sqrt(rnd()) * spread; n.x = Math.cos(a) * r; n.y = Math.sin(a) * r; n.x0 = false; n.placed = 1; }
+    I.nodes = nodes; I.byK = byK; I.G = G; I.order = null; I.neb = null;
+    I.edges = G.E.map(e => ({ s: byK.get(e.s), t: byK.get(e.t), kind: e.kind, lv: e.lv, e: e.e, bend: ((mpHash(e.s + e.t) % 1000) / 1000 - .5) * .36 })).filter(e => e.s && e.t); for (const e of I.edges) if (e.kind === 'tag') e.lv = 0;
+    const cnt = new Map(); for (const e of I.edges) { cnt.set(e.s, (cnt.get(e.s) || 0) + 1); cnt.set(e.t, (cnt.get(e.t) || 0) + 1); }
+    for (const e of I.edges) { e.str = 1 / Math.min(cnt.get(e.s), cnt.get(e.t)); e.bias = cnt.get(e.s) / (cnt.get(e.s) + cnt.get(e.t)); }
+    for (const n of nodes) n.cnt = cnt.get(n) || 0;
+    style();
+    /* sparks on the busiest links */
+    const pick = I.edges.filter(e => e.lv > 0).sort((a, b) => b.e - a.e).slice(0, o.sparks || 30), sr = mpRand(5);
+    I.sparks = pick.map(e => ({ e, ph: sr(), dur: Math.max(1.8, 60 / 55) / .227 / (.6 + .8 * Math.sqrt(e.e / G.emax)) }));
+    for (const e of I.edges) e.spd = e.lv > 0 ? 38 / (Math.max(1.6, 1) / .227 * .6 / (.6 + .8 * Math.sqrt(e.e / G.emax))) : 0;
+    /* warm start */
+    if (fresh > nodes.length * .5) { I.alpha = 1; for (let i = 0; i < 220; i++) step(true); I.alpha = .25; }
+    else I.alpha = Math.max(I.alpha, fresh ? .5 : .12);
+    if (!W) resize();
+    if (!keepView || !I.v) fit(false);
+    I.dirty = true; kick();
+  }
+  /* colors, sizes, labels from settings */
+  function style() {
+    const cfg = I.cfg, grp = (cfg.groups || []).filter(g => (g.q || '').trim());
+    for (const n of I.nodes) {
+      const x = n.d; let r = 2.4 + Math.min(n.deg, 14) * .75; if (x.type === 'area') r *= 1.7; if (x.type === 'today') r = 15; if (x.type === 'tag') r = Math.max(3, r * .8);
+      n.r = r * (cfg.size || 1) * 1.15;
+      const g = grp.find(g => n.title.toLowerCase().includes(g.q.trim().toLowerCase()));
+      n.col = g ? g.c : x.col;
+      n.big = x.type === 'area' || x.type === 'project' || x.type === 'today';
+      n.mass = x.type === 'area' || x.type === 'today' ? 2.6 : x.type === 'project' ? 2 : 1;
+    }
+    for (const e of I.edges) e.col = e.kind === 'today' ? MP_TODAY : e.t.col;
+    I.dirty = true;
+  }
+
+  /* physics: repel, springs, center (like d3-force, which Obsidian's graph is based on) */
+  function step(quiet) {
+    const cfg = I.cfg, N = I.nodes, n = N.length, a = I.alpha, L = cfg.dist * .24, rep = cfg.repel * 12 * (L / 60) * (L / 60), cut = L * 6, cut2 = cut * cut;
+    const grid = new Map();
+    for (let i = 0; i < n; i++) { const q = N[i]; if (q.vis < .05) continue; const g = Math.floor(q.x / cut) * 100003 + Math.floor(q.y / cut); (grid.get(g) || grid.set(g, []).get(g)).push(q); }
+    for (const [g, list] of grid) {
+      const gx = Math.round(g / 100003), gy = g - gx * 100003;
+      for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
+        const L2 = grid.get((gx + ox) * 100003 + gy + oy); if (!L2) continue;
+        for (const p of list) for (const q of L2) {
+          if (q === p || (L2 === list && q.k < p.k) || (L2 !== list && ((gx + ox) * 100003 + gy + oy) < g)) continue;
+          let dx = q.x - p.x, dy = q.y - p.y, d2 = dx * dx + dy * dy; if (d2 > cut2) continue;
+          if (d2 < 1) { dx = Math.random() - .5; dy = Math.random() - .5; d2 = 1; }
+          const w = rep * a / d2; p.vx -= dx * w * q.mass; p.vy -= dy * w * q.mass; q.vx += dx * w * p.mass; q.vy += dy * w * p.mass;
+        }
+      }
+    }
+    const ls = cfg.link;
+    for (const e of I.edges) {
+      const s = e.s, t = e.t; if (s.vis < .05 || t.vis < .05) continue;
+      let dx = t.x + t.vx - s.x - s.vx, dy = t.y + t.vy - s.y - s.vy, l = Math.sqrt(dx * dx + dy * dy) || 1;
+      const want = L * (e.kind === 'today' ? 1.6 : 1) * Math.sqrt(Math.sqrt(s.mass * t.mass));
+      l = (l - want) / l * a * e.str * ls; dx *= l; dy *= l;
+      t.vx -= dx * e.bias; t.vy -= dy * e.bias; s.vx += dx * (1 - e.bias); s.vy += dy * (1 - e.bias);
+    }
+    const cs = cfg.center * .06 * a, ax = W && Hh ? clamp(Hh / W * 1.3, .25, 2.4) : 1;
+    for (const q of N) {
+      if (q.drag || q.pin) { q.vx = q.vy = 0; continue; }
+      q.vx -= q.x * cs * ax; q.vy -= q.y * cs;
+      q.vx *= .6; q.vy *= .6; q.x += q.vx; q.y += q.vy;
+    }
+    if (!quiet) { I.alpha += (I.aTarget - I.alpha) * .0228; I.dirty = true; }
+    else I.alpha += (0 - I.alpha) * .015;
+  }
+
+  /* drawing */
+  const curve = e => {
+    const s = e.s, t = e.t, dx = t.x - s.x, dy = t.y - s.y, L = Math.hypot(dx, dy) || 1, b = e.bend * L;
+    const cx = (s.x + t.x) / 2 - dy / L * b, cy = (s.y + t.y) / 2 + dx / L * b;
+    const tr = (p, r) => { const qx = cx - p.x, qy = cy - p.y, l = Math.hypot(qx, qy) || 1, g = r + 1.5; return [p.x + qx / l * g, p.y + qy / l * g]; };
+    const [sx, sy] = tr(s, s.r), [ex, ey] = tr(t, t.r); return { sx, sy, cx, cy, ex, ey, L };
+  };
+  const qpt = (c, u) => { const m = 1 - u; return [m * m * c.sx + 2 * m * u * c.cx + u * u * c.ex, m * m * c.sy + 2 * m * u * c.cy + u * u * c.ey]; };
+  function hiSet() {
+    const k = I.hover; if (!k) return null; const s = new Set([k]);
+    for (const e of I.edges) { if (e.s.k === k) s.add(e.t.k); if (e.t.k === k) s.add(e.s.k); } return s;
+  }
+  function draw(now) {
+    if (!I.v) return; const z = I.v.z, cfg = I.cfg, anim = cfg.flow && !gvReduce(), t = now / 1000;
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.setTransform(dpr * z, 0, 0, dpr * z, dpr * I.v.x, dpr * I.v.y);
+    const hs = I.hiSet, Hf = I.H, q = I.q.trim().toLowerCase(), dimA = I.dimA;
+    const match = n => (!dimA || (n.d.area || '-') === dimA) && (!q || n.title.toLowerCase().includes(q));
+    const fil = !!(dimA || q);
+    const na = n => { let a = n.vis; if (fil && !match(n)) a *= .12; if (hs && Hf > 0 && !hs.has(n.k)) a *= 1 - .82 * Hf; return a; };
+    /* nebula per area */
+    if (!I.neb || I.nebT++ > 20) { I.nebT = 0; const m = new Map(); for (const n of I.nodes) { const a = n.d.area; if (!a || n.vis < .5) continue; const c = m.get(a) || m.set(a, { x: 0, y: 0, c: 0, col: (I.G.acol.get(a) || MP_GREY) }).get(a); c.x += n.x; c.y += n.y; c.c++; } I.neb = [...m].map(([a, c]) => ({ a, x: c.x / c.c, y: c.y / c.c, r: Math.max(90, Math.min(300, Math.sqrt(c.c) * 52)), col: c.col })); }
+    for (const nb of I.neb) {
+      const al = (fil && dimA && nb.a !== dimA ? .2 : 1) * (anim ? .045 + .012 * Math.sin(t / 3 + nb.x) : .045);
+      const g = ctx.createRadialGradient(nb.x, nb.y, 0, nb.x, nb.y, nb.r); g.addColorStop(0, nb.col); g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.globalAlpha = al; ctx.fillStyle = g; ctx.beginPath(); ctx.arc(nb.x, nb.y, nb.r, 0, 6.2832); ctx.fill();
+    }
+    /* links */
+    const lw = Math.max(.9 * cfg.thick, .55 / z);
+    ctx.lineCap = 'round';
+    for (const e of I.edges) {
+      const va = Math.min(na(e.s), na(e.t)); if (va < .01) continue;
+      const on = hs && Hf > 0 && (e.s.k === I.hover || e.t.k === I.hover);
+      const c = curve(e); e.c = c;
+      ctx.globalAlpha = va * (on ? .16 + .44 * Hf : .16); ctx.strokeStyle = e.col; ctx.lineWidth = on ? lw * 1.5 : lw;
+      if (e.kind === 'mention' || e.kind === 'tag') ctx.setLineDash([3, 4]); else ctx.setLineDash([]);
+      ctx.beginPath(); ctx.moveTo(c.sx, c.sy); ctx.quadraticCurveTo(c.cx, c.cy, c.ex, c.ey); ctx.stroke();
+      if (cfg.arrows) { const ang = Math.atan2(c.ey - c.cy, c.ex - c.cx), al = Math.max(4, 5 * cfg.thick); ctx.setLineDash([]); ctx.fillStyle = e.col; ctx.beginPath(); ctx.moveTo(c.ex, c.ey); ctx.lineTo(c.ex - al * Math.cos(ang - .45), c.ey - al * Math.sin(ang - .45)); ctx.lineTo(c.ex - al * Math.cos(ang + .45), c.ey - al * Math.sin(ang + .45)); ctx.closePath(); ctx.globalAlpha = va * (on ? .7 : .35); ctx.fill(); }
+      if (anim && e.lv > 0) {
+        ctx.setLineDash([1.5, on ? 16 : 22]); ctx.lineDashOffset = -(t * e.spd) % 38;
+        ctx.globalAlpha = va * (on ? .95 : e.lv > 1 ? .6 : .4); ctx.lineWidth = (on ? 2 : 1.3) * Math.max(1, .7 / z);
+        ctx.beginPath(); ctx.moveTo(c.sx, c.sy); ctx.quadraticCurveTo(c.cx, c.cy, c.ex, c.ey); ctx.stroke();
+      }
+    }
+    ctx.setLineDash([]);
+    if (anim) for (const sp of I.sparks) {
+      const e = sp.e, c = e.c; if (!c) continue; const va = Math.min(na(e.s), na(e.t)); if (va < .05) continue;
+      const dur = Math.max(1.8, c.L / 55) / .227 / (.6 + .8 * Math.sqrt(e.e / I.G.emax)), u = ((t / dur) + sp.ph) % 1, [x, y] = qpt(c, u);
+      ctx.globalAlpha = va * Math.min(1, Math.sin(u * Math.PI) * 2); ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(x, y, 2.2 * Math.max(1, .6 / z), 0, 6.2832); ctx.fill();
+    }
+    /* dots */
+    const order = I.order || (I.order = [...I.nodes].sort((a, b) => a.deg - b.deg));
+    if (I.order.length !== I.nodes.length) I.order = [...I.nodes].sort((a, b) => a.deg - b.deg);
+    for (const n of I.order) {
+      const a = na(n); if (a < .01) continue; const r = n.r * (n.born ?? 1);
+      ctx.globalAlpha = a * .04; ctx.fillStyle = n.col; ctx.beginPath(); ctx.arc(n.x, n.y, Math.max(r * 1.9, 9), 0, 6.2832); ctx.fill();
+      ctx.globalAlpha = a * (n.d.isDone ? .2 : .45) * (n.k === I.hover ? 1.35 : 1); ctx.beginPath(); ctx.arc(n.x, n.y, r, 0, 6.2832); ctx.fill();
+      ctx.globalAlpha = a * .85; ctx.strokeStyle = n.col; ctx.lineWidth = Math.max(1, r * .09, .8 / z); ctx.stroke();
+      if (I.sel.has(n.k)) { ctx.globalAlpha = a * .9; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.6 / z; ctx.beginPath(); ctx.arc(n.x, n.y, r + 4 / z + 1, 0, 6.2832); ctx.stroke(); }
+      if (n.k === I.ring) { const ph = anim ? (t % 5.5) / 5.5 : .4; ctx.globalAlpha = a * (anim ? .5 * (1 - ph) : .45); ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.2 / z; ctx.beginPath(); ctx.arc(n.x, n.y, r + 5 + 9 * ph, 0, 6.2832); ctx.stroke(); }
+    }
+    /* names, drawn at screen size; they fade in as you zoom */
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const T = .5 + cfg.fade * 2.2, fz = (lo) => clamp((z - lo) / (lo * .35 + .05), 0, 1);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'top'; ctx.lineJoin = 'round';
+    for (const n of I.order) {
+      let la = n.big ? fz(T * .3) : n.deg >= 5 ? fz(T * .65) : fz(T);
+      if (I.nodes.length <= 26) la = Math.max(la, fz(.15));
+      if (hs && hs.has(n.k)) la = Math.max(la, Hf); if (I.sel.has(n.k) || n.k === I.ring) la = 1;
+      if (q && n.title.toLowerCase().includes(q)) la = 1;
+      la *= na(n); if (la < .03) continue;
+      const sx = n.x * z + I.v.x, sy = (n.y + n.r * (n.born ?? 1)) * z + I.v.y + 4; if (sx < -200 || sx > W + 200 || sy < -40 || sy > Hh + 40) continue;
+      const big = n.big || n.k === I.hover;
+      ctx.font = `${big ? 650 : 500} ${big ? 13 : 12}px system-ui,-apple-system,"Segoe UI",sans-serif`;
+      const tx = n.title.length > 32 ? n.title.slice(0, 31) + '…' : n.title;
+      ctx.globalAlpha = la; ctx.strokeStyle = 'rgba(5,6,10,.75)'; ctx.lineWidth = 3; ctx.strokeText(tx, sx, sy);
+      ctx.fillStyle = big ? 'rgba(255,255,255,.95)' : 'rgba(255,255,255,.78)'; ctx.fillText(tx, sx, sy);
+    }
+    if (I.box) { const b = I.box; ctx.globalAlpha = 1; ctx.fillStyle = 'rgba(255,255,255,.06)'; ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 1; ctx.setLineDash([4, 3]); const x = Math.min(b.x0, b.x1), y = Math.min(b.y0, b.y1); ctx.fillRect(x, y, Math.abs(b.x1 - b.x0), Math.abs(b.y1 - b.y0)); ctx.strokeRect(x + .5, y + .5, Math.abs(b.x1 - b.x0), Math.abs(b.y1 - b.y0)); ctx.setLineDash([]); }
+    ctx.globalAlpha = 1;
+  }
+
+  /* the loop: runs only while something moves and the map is on screen */
+  const live = () => wrap.isConnected && I.vis && !document.hidden && !(o.coverable !== false && $('.pv-wrap,.dbfull'));
+  function kick() { if (!raf && live()) raf = requestAnimationFrame(frame); }
+  function frame(now) {
+    raf = 0; if (!live()) return;
+    if (!W && !resize()) { raf = requestAnimationFrame(frame); return; }
+    if (!I.v) fit(false);
+    const sim = I.alpha > .002 || I.dragging;
+    if (sim) step();
+    const ht = I.hover ? 1 : 0; if (Math.abs(I.H - ht) > .01) { I.H += (ht - I.H) * .22; I.dirty = true; } else if (I.H !== ht) { I.H = ht; I.dirty = true; if (!ht) I.hiSet = null; }
+    if (I.tl) tlTick(now);
+    const anim = I.cfg.flow && !gvReduce() && I.edges.some(e => e.lv > 0);
+    if (sim || I.dirty || I.tl || (anim && now - last > 30) || (I.ring && !gvReduce())) { draw(now); last = now; I.dirty = false; }
+    if (sim || anim || I.tl || I.H !== ht || I.ring) raf = requestAnimationFrame(frame);
+    else savePos();
+    if (I.wasSim && !sim) savePos(); I.wasSim = sim;
+  }
+  function savePos() { const P = pos(); for (const n of I.nodes) P[n.k] = [Math.round(n.x * 10) / 10, Math.round(n.y * 10) / 10, n.pin ? 1 : 0]; gvPosSave(); }
+  const io = new IntersectionObserver(es => { for (const e of es) I.vis = e.isIntersecting; if (I.vis) kick(); }); io.observe(wrap);
+  new ResizeObserver(() => { if (!wrap.isConnected) return; const had = !!W, ow = W, oh = Hh; if (!resize()) return; if (!had || !I.v) fit(false); else if (I.v) { I.v.x += (W - ow) / 2; I.v.y += (Hh - oh) / 2; } kick(); }).observe(wrap);
+  GV_ALL.add(I);
+
+  /* timelapse: dots appear in the order they were made */
+  function timelapse() {
+    const ns = [...I.nodes].sort((a, b) => (a.d.born || 0) - (b.d.born || 0));
+    ns.forEach((n, i) => { n.tli = i / Math.max(1, ns.length - 1); n.vis = 0; n.born = 0; });
+    I.tl = { t0: performance.now(), dur: Math.min(14000, 5000 + ns.length * 12) }; I.alpha = Math.max(I.alpha, .4); I.aTarget = .15; kick();
+  }
+  function tlTick(now) {
+    const p = (now - I.tl.t0) / I.tl.dur;
+    for (const n of I.nodes) { const k = clamp((p - n.tli) * 12, 0, 1); n.vis = k; n.born = k < 1 ? .3 + .7 * k : 1; }
+    if (p >= 1.1) { for (const n of I.nodes) { n.vis = 1; n.born = 1; } I.tl = null; I.aTarget = 0; o.onTimelapseEnd && o.onTimelapseEnd(); }
+    I.dirty = true;
+  }
+
+  /* pointer */
+  const ptrs = new Map(); let drag = null, pinch = null, lp = 0;
+  const at = (sx, sy) => { if (!I.v) return null; let best = null, bd = Infinity; const [wx, wy] = toW(sx, sy); for (let i = I.order ? I.order.length - 1 : -1; i >= 0; i--) { const n = I.order[i]; if (n.vis < .5) continue; const d = Math.hypot(n.x - wx, n.y - wy), lim = Math.max(n.r, 9 / I.v.z); if (d <= lim && d < bd) { bd = d; best = n; } } return best; };
+  const local = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  cv.addEventListener('pointerdown', e => {
+    if (e.button > 0 || !I.v) return; wrap.focus({ preventScroll: true }); hideTip();
+    const [sx, sy] = local(e); ptrs.set(e.pointerId, { x: sx, y: sy });
+    try { cv.setPointerCapture(e.pointerId); } catch (_) { }
+    if (ptrs.size === 2) { clearTimeout(lp); const [p, q] = [...ptrs.values()]; pinch = { d: Math.hypot(p.x - q.x, p.y - q.y) || 1, cx: (p.x + q.x) / 2, cy: (p.y + q.y) / 2, v: Object.assign({}, I.v) }; if (drag && drag.nodes) endNodeDrag(false); drag = null; I.box = null; return; }
+    const n = at(sx, sy);
+    if (n) {
+      const group = I.sel.has(n.k) && I.sel.size > 1 ? [...I.sel].map(k => I.byK.get(k)).filter(Boolean) : [n];
+      drag = { kind: 'node', n, nodes: group, sx, sy, moved: false, shift: e.shiftKey, start: group.map(q => [q.k, q.x, q.y, q.pin]) };
+    } else if (e.shiftKey || I.selMode) drag = { kind: 'box', sx, sy, moved: false, add: e.shiftKey };
+    else drag = { kind: 'pan', sx, sy, vx: I.v.x, vy: I.v.y, moved: false };
+    if (e.pointerType !== 'mouse') { clearTimeout(lp); lp = setTimeout(() => { if (drag && !drag.moved && ptrs.size === 1) { const nn = drag.kind === 'node' ? drag.n : null; drag = null; if (nn) menu(nn, e.clientX, e.clientY); } }, 520); }
+  });
+  cv.addEventListener('pointermove', e => {
+    const [sx, sy] = local(e);
+    if (!ptrs.has(e.pointerId)) { if (e.pointerType === 'mouse') hoverAt(sx, sy, e); return; }
+    ptrs.set(e.pointerId, { x: sx, y: sy });
+    if (pinch && ptrs.size >= 2) {
+      const [p, q] = [...ptrs.values()], d = Math.hypot(p.x - q.x, p.y - q.y), cx = (p.x + q.x) / 2, cy = (p.y + q.y) / 2, z = clamp(pinch.v.z * d / pinch.d, .08, 5);
+      const wx = (pinch.cx - pinch.v.x) / pinch.v.z, wy = (pinch.cy - pinch.v.y) / pinch.v.z; I.v = { z, x: cx - wx * z, y: cy - wy * z }; I.dirty = true; kick(); return;
+    }
+    if (!drag) return;
+    const dx = sx - drag.sx, dy = sy - drag.sy;
+    if (!drag.moved && Math.hypot(dx, dy) < 5) return;
+    if (!drag.moved) { drag.moved = true; clearTimeout(lp); if (drag.kind === 'node') { for (const q of drag.nodes) { q.drag = true; q.ox = q.x; q.oy = q.y; } I.dragging = true; I.aTarget = .3; I.alpha = Math.max(I.alpha, .3); } }
+    if (drag.kind === 'pan') { I.v.x = drag.vx + dx; I.v.y = drag.vy + dy; I.dirty = true; }
+    else if (drag.kind === 'node') { for (const q of drag.nodes) { q.x = q.ox + dx / I.v.z; q.y = q.oy + dy / I.v.z; } I.dirty = true; }
+    else { I.box = { x0: drag.sx, y0: drag.sy, x1: sx, y1: sy }; boxPick(drag.add); }
+    kick();
+  });
+  function endNodeDrag(commit) {
+    for (const q of drag.nodes) { q.drag = false; if (commit) q.pin = true; }
+    I.dragging = false; I.aTarget = 0;
+    if (commit) { GV_UNDO.push({ I, list: drag.start }); if (GV_UNDO.length > 50) GV_UNDO.shift(); savePos(); }
+  }
+  const up = e => {
+    if (!ptrs.has(e.pointerId)) return; ptrs.delete(e.pointerId); clearTimeout(lp);
+    if (pinch) { if (ptrs.size < 2) pinch = null; if (ptrs.size === 1) { const [p] = [...ptrs.values()]; drag = { kind: 'pan', sx: p.x, sy: p.y, vx: I.v.x, vy: I.v.y, moved: true }; } return; }
+    if (!drag || ptrs.size) return;
+    const d = drag; drag = null;
+    if (d.kind === 'node') {
+      if (d.moved) { const dd = d; drag = dd; endNodeDrag(true); drag = null; }
+      else if (e.type === 'pointerup') { if (d.shift) { I.sel.has(d.n.k) ? I.sel.delete(d.n.k) : I.sel.add(d.n.k); I.dirty = true; kick(); } else o.onOpen && o.onOpen(d.n.k); }
+    } else if (d.kind === 'box') { I.box = null; I.dirty = true; kick(); }
+    else if (!d.moved && e.type === 'pointerup') { if (I.sel.size) { I.sel.clear(); I.dirty = true; kick(); } o.onBlank && o.onBlank(); }
+  };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  cv.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse' && !ptrs.size) { setHover(null); hideTip(); } });
+  cv.addEventListener('contextmenu', e => { e.preventDefault(); const [sx, sy] = local(e), n = at(sx, sy); if (n) menu(n, e.clientX, e.clientY); });
+  function boxPick(add) {
+    const b = I.box, x0 = Math.min(b.x0, b.x1), x1 = Math.max(b.x0, b.x1), y0 = Math.min(b.y0, b.y1), y1 = Math.max(b.y0, b.y1);
+    if (!add) I.sel.clear(); else I.selBase = I.selBase || new Set(I.sel);
+    if (add) { I.sel = new Set(I.selBase); }
+    for (const n of I.nodes) { if (n.vis < .5) continue; const sx = n.x * I.v.z + I.v.x, sy = n.y * I.v.z + I.v.y; if (sx >= x0 && sx <= x1 && sy >= y0 && sy <= y1) I.sel.add(n.k); }
+    I.dirty = true;
+  }
+  cv.addEventListener('pointerup', () => { I.selBase = null; });
+  wrap.addEventListener('wheel', e => {
+    if (!I.v) return;
+    if (o.box && !e.ctrlKey) return;
+    e.preventDefault();
+    const [mx, my] = local(e), zoomish = e.ctrlKey || e.deltaMode !== 0 || (e.deltaX === 0 && Math.abs(e.deltaY) >= 50 && Number.isInteger(e.deltaY));
+    if (zoomish) { const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY, z = clamp(I.v.z * Math.exp(-dy * (e.ctrlKey ? .01 : .0015)), .08, 5); I.v = { z, x: mx - (mx - I.v.x) * z / I.v.z, y: my - (my - I.v.y) * z / I.v.z }; }
+    else { I.v.x -= e.deltaX; I.v.y -= e.deltaY; }
+    I.dirty = true; kick();
+  }, { passive: false });
+  wrap.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && (I.sel.size || I.selMode)) { I.sel.clear(); I.selMode = false; selBtn.classList.remove('on'); selBtn.setAttribute('aria-pressed', 'false'); I.dirty = true; kick(); e.stopPropagation(); }
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !e.shiftKey && gvUndo()) { e.preventDefault(); e.stopPropagation(); }
+    if (e.key === '+' || e.key === '=') zoomBy(1.3); if (e.key === '-') zoomBy(1 / 1.3);
+  });
+  /* hover: highlight the dot and its links, small tip */
+  function setHover(k) { if (I.hover === k) return; I.hover = k; if (k) I.hiSet = hiSet(); cv.style.cursor = k ? 'pointer' : ''; I.dirty = true; kick(); }
+  function hoverAt(sx, sy, e) {
+    const n = at(sx, sy); setHover(n ? n.k : null);
+    if (!n) { hideTip(); return; }
+    const x = n.d, s = x.sum || { mn: 0, ed: 0, dn: 0 };
+    const stats = x.type === 'tag' ? `${n.deg} item${n.deg === 1 ? '' : 's'}` : x.type === 'today' ? 'What you worked on today' : [s.mn >= 1 ? fmtHM(s.mn) + ' tracked' : null, s.ed ? `${s.ed} edit${s.ed === 1 ? '' : 's'}` : null, s.dn ? `${s.dn} done` : null].filter(Boolean).join(' · ') || 'No activity this week';
+    tip.replaceChildren(h('b', null, n.title), h('span', null, (x.type === 'tag' ? 'Tag' : MP_TYPE[x.type] || 'Item') + (x.isDone ? ' · done' : '') + ' · ' + stats));
+    tip.hidden = false; const r = wrap.getBoundingClientRect(), tw = Math.min(260, tip.offsetWidth || 200);
+    tip.style.left = clamp(sx + 14, 6, r.width - tw - 6) + 'px'; tip.style.top = clamp(sy + 16, 6, r.height - 60) + 'px';
+  }
+  function hideTip() { tip.hidden = true; }
+  /* right-click / long-press menu */
+  function menu(n, x, y) {
+    if (n.d.type === 'today') return;
+    setHover(null); hideTip();
+    const items = [{ label: 'Show info card', fn: () => o.onInfo && o.onInfo(n.k) }, { label: 'Focus here', fn: () => o.onFocus && o.onFocus(n.k) }];
+    const pinned = I.sel.has(n.k) && I.sel.size > 1 ? [...I.sel].map(k => I.byK.get(k)).filter(q => q && q.pin) : (n.pin ? [n] : []);
+    if (pinned.length) items.push('-', { label: pinned.length > 1 ? `Unpin ${pinned.length} dots` : 'Unpin / let it float', fn: () => { for (const q of pinned) q.pin = false; I.alpha = Math.max(I.alpha, .3); savePos(); kick(); } });
+    showMenu(x, y, items);
+  }
+  Object.assign(I, {
+    set, fit, zoomBy, kick, timelapse, savePos,
+    restyle() { I.cfg = gvCfg(); style(); I.order = null; I.dirty = true; kick(); },
+    reheat(a) { I.cfg = gvCfg(); I.alpha = Math.max(I.alpha, a || .5); kick(); },
+    setRing(k) { I.ring = k; I.dirty = true; kick(); },
+    center(k) { const n = I.byK.get(k); if (!n) return; fit(true, new Set([k, ...(I.edges.filter(e => e.s.k === k || e.t.k === k).map(e => e.s.k === k ? e.t.k : e.s.k))])); },
+    setDim(a, q) { I.dimA = a; I.q = q || ''; I.dirty = true; kick(); },
+    unpinAll() { for (const n of I.nodes) n.pin = false; I.alpha = 1; kick(); }
+  });
+  return I;
+}
+function gvUndo() {
+  const u = GV_UNDO.pop(); if (!u) return false;
+  for (const [k, x, y, pin] of u.list) { const n = u.I.byK.get(k); if (n) { n.x = x; n.y = y; n.pin = pin; n.vx = n.vy = 0; } }
+  u.I.alpha = Math.max(u.I.alpha, .2); u.I.savePos(); u.I.kick(); toast('Move undone'); return true;
+}
+/* Cmd/Ctrl+Z on the Map page undoes the last dot move first */
+document.addEventListener('keydown', e => {
+  if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'z' || e.shiftKey) return;
+  if (hbOpen() !== 'map' || $('.pv-wrap,.modal-bg') || /input|textarea|select/i.test(document.activeElement?.tagName || '') || document.activeElement?.isContentEditable) return;
+  if (gvUndo()) { e.preventDefault(); e.stopImmediatePropagation(); }
+}, true);
+setInterval(() => { for (const I of GV_ALL) { if (!I.el.isConnected) continue; I.kick(); } }, 1000);
+document.addEventListener('visibilitychange', () => { for (const I of GV_ALL) I.kick(); });
+
+/* ---- graphs ---- */
+function gvKeepFn(B, cfg, focus, depth) {
+  const base = (k, x) => (cfg.tasks || x.type !== 'task') && (cfg.done || !x.isDone) && (cfg.res || (x.type !== 'resource' && x.type !== 'source'));
+  if (focus && B.N.has(focus)) {
+    const near = new Set([focus]); let ring = [focus];
+    for (let hop = 0; hop < depth; hop++) { const nx = []; for (const e of B.E) for (const [a, b] of [[e.s, e.t], [e.t, e.s]]) if (ring.includes(a) && !near.has(b)) { near.add(b); nx.push(b); } ring = nx; }
+    return (k, x) => near.has(k) && (k === focus || base(k, x));
+  }
+  if (MP.show === 'projects') return (k, x) => base(k, x) && (() => { if (x.type === 'area' || x.type === 'project') return true; let y = x, n = 0; while (y && y.up && n++ < 40) { y = B.N.get(y.up); if (y && y.type === 'project') return true; } return false; })();
+  if (MP.show === 'recent') return (k, x) => base(k, x) && (x.tot > 0 || (x.type === 'area' && [...B.N.values()].some(y => y.area === k && y.tot > 0)));
+  return base;
+}
+function gvGraphPage() {
+  const cfg = gvCfg(), B = mpBuild('all', { done: cfg.done, tags: cfg.tags });
+  if (MP.focus && !B.N.has(MP.focus)) MP.focus = null;
+  const keep = gvKeepFn(B, cfg, MP.focus, MP.fdepth || cfg.fdepth);
+  let G = mpShape(B, keep);
+  if (!cfg.orphans) { const d = G.deg; G = mpShape(B, (k, x) => keep(k, x) && (d.get(k) > 0 || k === MP.focus)); }
+  G.sig = mpSig2(G); return G;
+}
+function mpSig2(G) { return [...G.N.values()].map(x => x.k + ':' + x.title + ':' + x.col).join('|') + '#' + G.E.map(e => e.s + '>' + e.t + e.lv).join('|'); }
+function gvGraphToday() {
+  const B = mpBuild('today'), keepS = new Set();
+  for (const x of B.N.values()) if (x.own > 0) { keepS.add(x.k); let y = x, n = 0; while (y.up && n++ < 40) { keepS.add(y.up); y = B.N.get(y.up); if (!y) break; } }
+  B.N.set('today', { k: 'today', title: 'Today', type: 'today', col: MP_TODAY, area: '', own: 0, ownT: 0, tot: 0, sum: { mn: 0, ed: 0, dn: 0 }, ed: 0, dn: 0, mn: 0, born: 0 });
+  keepS.add('today');
+  const extra = []; for (const k of keepS) { const x = B.N.get(k); if (k !== 'today' && x.ownT > 0) extra.push({ s: 'today', t: k, kind: 'today' }); }
+  const G = mpShape(B, k => keepS.has(k), extra); G.sig = mpSig2(G); return G;
+}
+function gvGraphLocal(key, depth) {
+  const cfg = gvCfg(), B = mpBuild('all', { done: false, tags: false });
+  if (!B.N.has(key)) return null;
+  const near = new Set([key]); let ring = [key];
+  for (let hop = 0; hop < depth; hop++) { const nx = []; for (const e of B.E) for (const [a, b] of [[e.s, e.t], [e.t, e.s]]) if (ring.includes(a) && !near.has(b) && near.size < 220) { near.add(b); nx.push(b); } ring = nx; }
+  const G = mpShape(B, (k, x) => near.has(k) && (k === key || ((cfg.tasks || x.type !== 'task') && (cfg.res || (x.type !== 'resource' && x.type !== 'source')))));
+  G.sig = mpSig2(G) + '|' + depth; return G;
+}
+
+/* ---- info card (glass), for any map ---- */
+function gvCard(I, k, where) {
+  where.querySelector(':scope > .gv-card')?.remove();
+  if (!k) return; const G = I.G, x = G && G.N.get(k); if (!x) return;
+  const pct = Math.round(Math.min(1, x.tot / G.tmax) * 100), s = x.sum || { mn: 0, ed: 0, dn: 0 };
+  const stats = [s.mn >= 1 ? fmtHM(s.mn) + ' tracked' : null, s.ed ? `${s.ed} edit${s.ed === 1 ? '' : 's'}` : null, s.dn ? `${s.dn} task${s.dn === 1 ? '' : 's'} done` : null].filter(Boolean).join(' · ') || 'No activity in the last 7 days';
+  const nb = (G.adj.get(k) || []).map(([n2, kind]) => [G.N.get(n2), kind]).filter(([y]) => y).sort((a, b) => b[0].tot - a[0].tot || G.deg.get(b[0].k) - G.deg.get(a[0].k)).slice(0, 3);
+  const deg = G.deg.get(k) || 0;
+  const close = () => { card.remove(); I.setRing(null); where.classList.remove('mp-hascard'); };
+  const card = h('div', { class: 'mp-g mp-card gv-card', role: 'region', 'aria-label': 'Item info' },
+    h('button', { class: 'mp-x', 'aria-label': 'Close', onclick: close, html: ICON.close }),
+    h('div', { class: 'mp-ct' }, (x.type === 'tag' ? 'Tag' : MP_TYPE[x.type] || 'Item') + (x.isDone ? ' · done' : '')),
+    h('div', { class: 'mp-cn' }, x.title),
+    h('div', { class: 'mp-cs' }, `${deg} connection${deg === 1 ? '' : 's'}` + (G.top === k ? ' · most active this week' : '')),
+    mpEh('Energy this week'), h('div', { class: 'mp-bar' }, h('b', { style: { width: pct + '%', background: `linear-gradient(90deg,${x.col},${_mpLight(x.col)})` } })),
+    h('div', { class: 'mp-cs mp-st' }, stats),
+    nb.length ? h('div', { class: 'mp-nbs' }, ...nb.map(([y, kind]) => h('button', { class: 'mp-nbr', onclick: () => { I.center(y.k); I.setRing(y.k); gvCard(I, y.k, where); } }, h('i', { style: { background: y.col, color: y.col } }), h('b', null, y.title), h('em', null, kind === 'mention' ? 'mention' : kind === 'tag' && y.type !== 'tag' ? 'tagged' : (y.type === 'tag' ? 'tag' : (MP_TYPE[y.type] || '').toLowerCase()))))) : null,
+    h('div', { class: 'mp-cb' }, h('button', { class: 'mp-btn pri', disabled: x.type === 'today' || x.type === 'tag' ? '' : null, onclick: () => mpOpen(k) }, 'Open'), h('button', { class: 'mp-btn', onclick: () => gvFocus(k) }, 'Focus here')));
+  where.append(card); where.classList.add('mp-hascard'); I.setRing(k);
+}
+function gvFocus(k) {
+  MP.focus = k; MP.fdepth = MP.fdepth || gvCfg().fdepth;
+  if (hbOpen() === 'map') { MP.refit = true; hbRender(); } else openHub('map');
+}
+
+/* ---- Map page ---- */
+const gvSw = (label, on, fn) => h('label', { class: 'gv-row' }, h('span', null, label), h('input', { type: 'checkbox', role: 'switch', class: 'we-sw gv-sw', checked: on ? '' : null, 'aria-label': label, onchange: e => fn(e.target.checked) }));
+function gvSlider(label, k, min, max, step, after) {
+  const cfg = gvCfg(), out = h('span', { class: 'gv-val' }, String(cfg[k]));
+  const i = h('input', { type: 'range', class: 'gv-rng', min, max, step, value: cfg[k], 'aria-label': label });
+  i.addEventListener('input', () => { const v = parseFloat(i.value); out.textContent = String(v); gvSetCfg({ [k]: v }); after(); });
+  return h('label', { class: 'gv-sl' }, h('span', { class: 'gv-slt' }, label, out), i);
+}
+function gvPanel(I) {
+  const G = I.G, cfg = gvCfg(), n = G.N.size;
+  const inp = h('input', { class: 'mp-q', type: 'search', placeholder: 'Search…', 'aria-label': 'Search the map', value: MP.q });
+  inp.addEventListener('input', () => { MP.q = inp.value; I.setDim(MP.area, MP.q); });
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') { const q = MP.q.trim().toLowerCase(); const m = [...G.N.values()].filter(x => x.title.toLowerCase().includes(q)).sort((a, b) => G.deg.get(b.k) - G.deg.get(a.k))[0]; if (m && q) { I.center(m.k); I.setRing(m.k); } } if (e.key === 'Escape') { inp.value = ''; MP.q = ''; I.setDim(MP.area, ''); } });
+  const fx = MP.focus && G.N.get(MP.focus), aks = h('div', { class: 'mp-aks' });
+  const setA = a => { MP.area = a; I.setDim(a, MP.q); aks.replaceChildren(...mpAreaRows(G, MP.area, setA)); };
+  aks.append(...mpAreaRows(G, MP.area, setA));
+  const rebuild = () => { MP.keepView = true; hbRender(); };
+  const sec = (id, title, ...kids) => { const d = h('details', { class: 'gv-sec', open: (MP.open || { filters: true })[id] ? '' : null }, h('summary', null, title), h('div', { class: 'gv-secb' }, ...kids)); d.addEventListener('toggle', () => { MP.open = Object.assign({ filters: true }, MP.open, { [id]: d.open }); }); return d; };
+  const groups = h('div', { class: 'gv-grps' });
+  const paintG = () => {
+    const gs = gvCfg().groups || [];
+    groups.replaceChildren(...gs.map((g, i) => {
+      const q = h('input', { class: 'mp-q gv-gq', placeholder: 'Search to color…', value: g.q || '', 'aria-label': 'Group search' });
+      q.addEventListener('input', () => { const a = [...gvCfg().groups]; a[i] = Object.assign({}, a[i], { q: q.value }); gvSetCfg({ groups: a }); I.restyle(); });
+      const c = h('input', { type: 'color', class: 'gv-gc', value: g.c || '#F97316', 'aria-label': 'Group color' });
+      c.addEventListener('input', () => { const a = [...gvCfg().groups]; a[i] = Object.assign({}, a[i], { c: c.value }); gvSetCfg({ groups: a }); I.restyle(); });
+      return h('div', { class: 'gv-grp' }, c, q, h('button', { class: 'mp-x gv-gx', 'aria-label': 'Remove group', html: ICON.close, onclick: () => { const a = [...gvCfg().groups]; a.splice(i, 1); gvSetCfg({ groups: a }); I.restyle(); paintG(); } }));
+    }), h('button', { class: 'mp-btn gv-gadd', onclick: () => { const pal = ['#F97316', '#22C55E', '#EAB308', '#EC4899', '#06B6D4', '#A78BFA']; const a = [...(gvCfg().groups || [])]; a.push({ q: '', c: pal[a.length % pal.length] }); gvSetCfg({ groups: a }); paintG(); groups.querySelector('.gv-grp:last-of-type .gv-gq')?.focus(); } }, 'New group'));
+  };
+  paintG();
+  return h('div', { class: 'mp-g mp-panel gv-panel' },
+    h('div', { class: 'mp-ph' }, h('div', { class: 'mp-ttl' }, 'Map'), h('button', { class: 'mp-x mp-mob', 'aria-label': 'Close panel', onclick: () => { MP.panel = false; $('.mp-page')?.classList.remove('mp-open'); }, html: ICON.close })),
+    h('div', { class: 'mp-sub' }, `${n} item${n === 1 ? '' : 's'} · energy = activity in the last 7 days`),
+    inp,
+    fx ? h('div', { class: 'mp-fx' }, h('span', null, 'Focused on ', h('b', null, fx.title)), h('button', { class: 'mp-lnk', onclick: () => { MP.focus = null; MP.refit = true; hbRender(); } }, 'Show all')) : null,
+    fx ? h('div', { class: 'gv-row' }, h('span', null, 'Depth'), h('div', { class: 'mp-seg' }, ...[1, 2, 3].map(d => h('button', { class: (MP.fdepth || cfg.fdepth) === d ? 'on' : '', 'aria-pressed': String((MP.fdepth || cfg.fdepth) === d), onclick: () => { MP.fdepth = d; gvSetCfg({ fdepth: d }); MP.refit = true; hbRender(); } }, String(d))))) : null,
+    mpEh('Areas'), aks,
+    sec('filters', 'Filters',
+      h('div', { class: 'mp-seg gv-show', role: 'group', 'aria-label': 'Show' }, ...[['all', 'Everything'], ['projects', 'Projects'], ['recent', 'Recent']].map(([v, l]) => h('button', { class: MP.show === v && !MP.focus ? 'on' : '', 'aria-pressed': String(MP.show === v && !MP.focus), onclick: () => { MP.show = v; MP.focus = null; MP.refit = true; hbRender(); } }, l))),
+      gvSw('Tasks', cfg.tasks, v => { gvSetCfg({ tasks: v }); rebuild(); }),
+      gvSw('Completed tasks', cfg.done, v => { gvSetCfg({ done: v }); rebuild(); }),
+      gvSw('Resources', cfg.res, v => { gvSetCfg({ res: v }); rebuild(); }),
+      gvSw('Tags', cfg.tags, v => { gvSetCfg({ tags: v }); rebuild(); }),
+      gvSw('Orphans', cfg.orphans, v => { gvSetCfg({ orphans: v }); rebuild(); })),
+    sec('groups', 'Groups', h('div', { class: 'gv-note' }, 'Color dots whose name matches a search. Areas keep their colors otherwise.'), groups),
+    sec('display', 'Display',
+      gvSw('Arrows', cfg.arrows, v => { gvSetCfg({ arrows: v }); I.restyle(); }),
+      gvSw('Energy flow', cfg.flow, v => { gvSetCfg({ flow: v }); I.restyle(); }),
+      gvSlider('Text fade threshold', 'fade', 0, 1, .05, () => I.restyle()),
+      gvSlider('Dot size', 'size', .5, 2.5, .1, () => I.restyle()),
+      gvSlider('Link thickness', 'thick', .3, 3, .1, () => I.restyle())),
+    sec('forces', 'Forces',
+      gvSlider('Center force', 'center', 0, 1, .01, () => I.reheat(.5)),
+      gvSlider('Repel force', 'repel', 0, 20, .5, () => I.reheat(.5)),
+      gvSlider('Link force', 'link', 0, 1, .01, () => I.reheat(.5)),
+      gvSlider('Link distance', 'dist', 30, 500, 5, () => I.reheat(.6)),
+      h('div', { class: 'gv-btns' },
+        h('button', { class: 'mp-btn', onclick: () => { gvSetCfg({ center: GV_DEF.center, repel: GV_DEF.repel, link: GV_DEF.link, dist: GV_DEF.dist }); I.reheat(.6); MP.keepView = true; hbRender(); } }, 'Reset forces'),
+        h('button', { class: 'mp-btn pri gv-play', onclick: e => { if (gvReduce()) { toast('Timelapse is off while Reduce motion is on'); return; } e.currentTarget.disabled = true; I.timelapse(); } }, 'Animate'))),
+    h('button', { class: 'mp-lnk mp-re', title: 'Unpin every dot and lay the map out again', onclick: () => askConfirmRe(I) }, 'Re-arrange'));
+}
+function askConfirmRe(I) {
+  confirmBox('Re-arrange the map?', 'Dots you placed by hand go back into the simulation and the whole map is laid out again.', 'Re-arrange', () => {
+    I.unpinAll(); const P = gvPosAll(); P.A = {}; gvPosSave(); setTimeout(() => I.fit(true), 1800); toast('Map re-arranged'); });
+}
+mpPage = function (ov) {
+  const G = gvGraphPage();
+  let I = MP.inst;
+  if (!I) { I = MP.inst = gvCreate({ gid: 'A', label: 'Map of your projects, areas and pages', sparks: 40, panelPad: 270, onOpen: k => mpOpen(k), onInfo: k => gvCard(I, k, $('.mp-page')), onFocus: k => gvFocus(k), onBlank: () => { $('.mp-page .gv-card')?.remove(); I.setRing(null); }, onTimelapseEnd: () => { const b = $('.gv-play'); if (b) b.disabled = false; } }); }
+  const changed = !I.G || I.G.sig !== G.sig;
+  if (changed) I.set(G, !!MP.keepView && !MP.refit);
+  const page = h('div', { class: 'mp-page gv-page' + (MP.panel ? ' mp-open' : '') });
+  const empty = !G.N.size ? h('div', { class: 'mp-g mp-empty' }, h('b', null, 'Nothing to map yet'), h('span', null, 'File boards and pages into Projects, Areas and Resources, or link pages to each other, and they appear here as a connected map.')) : null;
+  const card = $('.mp-page > .gv-card');
+  page.append(I.el, gvPanel(I),
+    h('button', { class: 'mp-g mp-tog mp-mob', 'aria-label': 'Show map panel', onclick: () => { MP.panel = true; page.classList.add('mp-open'); } }, h('span', { html: nvIcon('map') }), 'Map'),
+    h('div', { class: 'mp-g mp-hint' }, 'Click a dot to open it · drag to move it (it stays put) · Shift-drag to select a group · right-click for more'));
+  if (empty) page.append(empty);
+  if (card && !changed) { page.append(card); page.classList.add('mp-hascard'); }
+  ov.replaceChildren(page);
+  if (MP.refit) { MP.refit = false; setTimeout(() => I.fit(true), MP.focus ? 60 : 900); }
+  MP.keepView = false;
+  I.setDim(MP.area, MP.q); I.kick();
+};
+
+/* ---- Today ---- */
+mpToday = function () {
+  const G = gvGraphToday(), real = G.N.size - 1;
+  const head = h('header', null, h('h2', null, 'Map'), h('span', { class: 'td2-sub' }, 'This week'), h('span', { class: 'hb-gap' }), hbBtn('Open full map', () => { MP.focus = null; openHub('map'); }));
+  if (!real) return h('section', { class: 'td2-card mp-td' }, head, h('div', { class: 'mp-tbox mp-tempty' }, h('span', null, 'Nothing active this week yet. Pages you edit, tasks you finish and time you track show up here, flowing into their projects and areas.')));
+  let I = MP.tInst;
+  const boxEl = h('div', { class: 'mp-tbox gv-tbox' });
+  if (!I) I = MP.tInst = gvCreate({ gid: 'T', box: true, label: 'This week map', sparks: 18, onOpen: k => mpOpen(k), onInfo: k => gvCard(I, k, I.el.parentElement), onFocus: k => gvFocus(k), onBlank: () => { I.el.parentElement?.querySelector(':scope > .gv-card')?.remove(); I.setRing(null); } });
+  if (!I.G || I.G.sig !== G.sig) I.set(G, !!I.G);
+  if (MP.tArea && !G.acol.has(MP.tArea) && MP.tArea !== '-') MP.tArea = null;
+  const keys = h('div', { class: 'mp-g mp-tkey' });
+  const fill = () => keys.replaceChildren(mpEh('Areas'), ...mpAreaRows(G, MP.tArea, a => { MP.tArea = a; I.setDim(a, ''); fill(); }));
+  fill(); I.setDim(MP.tArea, '');
+  const oldCard = I.el.parentElement && I.el.parentElement.querySelector(':scope > .gv-card');
+  boxEl.append(I.el, keys); if (oldCard) boxEl.append(oldCard);
+  return h('section', { class: 'td2-card mp-td' }, head, boxEl);
+};
+
+/* ---- local graph on project and area Overviews ---- */
+MP.local = new Map();
+function gvLocalCard(key) {
+  const depth = (ST.settings.mapLocal || {})[key] || 1, G = gvGraphLocal(key, depth);
+  if (!G || G.N.size < 2) return null;
+  let I = MP.local.get(key);
+  if (!I) { I = gvCreate({ gid: 'L:' + key, box: true, label: 'Connections map', sparks: 12, onOpen: k => k === key ? null : mpOpen(k), onInfo: k => gvCard(I, k, I.el.parentElement), onFocus: k => gvFocus(k), onBlank: () => { I.el.parentElement?.querySelector(':scope > .gv-card')?.remove(); I.setRing(null); } }); MP.local.set(key, I); }
+  if (!I.G || I.G.sig !== G.sig) I.set(G, !!I.G);
+  I.setRing(key);
+  const box = h('div', { class: 'mp-tbox gv-lbox' }, I.el);
+  const seg = h('div', { class: 'mp-seg gv-dep', role: 'group', 'aria-label': 'Depth' }, ...[1, 2, 3].map(d => h('button', { class: d === depth ? 'on' : '', 'aria-pressed': String(d === depth), title: `Show items up to ${d} link${d > 1 ? 's' : ''} away`, onclick: () => { ST.settings.mapLocal = Object.assign({}, ST.settings.mapLocal, { [key]: d }); save(); hbRender(); } }, String(d))));
+  return wsCard('gv-local', h('div', { class: 'gv-lh' }, wsHead('Connections', `${G.N.size - 1} linked item${G.N.size === 2 ? '' : 's'} · drag to arrange, click to open`), h('span', { class: 'hb-gap' }), seg, hbBtn('Open in Map', () => gvFocus(key))), box);
+}
+{ const _ov = wsOverview; wsOverview = function (key) {
+  const el = _ov.apply(this, arguments);
+  try { const col = el.querySelector('.wsp-ov > .wsp-col:not(.wsp-side)'); const c = col && gvLocalCard(key); if (c) col.append(c); } catch (e) { console.warn('local map', e); }
+  return el;
+}; }
+
 init().then(() => { const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });
