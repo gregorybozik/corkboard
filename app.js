@@ -18765,4 +18765,487 @@ function vrBuild(ov, s) {
   return out;
 }; }
 
+/* ===== Release 33 · Map: energy map on its own page and at the bottom of Today ===== */
+const MP = { view: {}, sel: null, q: '', area: null, show: 'all', focus: null, panel: false, tpos: {}, tSel: null, tArea: null };
+const MP_WEEK = 7 * 864e5, MP_GREY = '#9CA3AF', MP_TODAY = '#F97316', MP_K = 36;
+const MP_TYPE = { area: 'Area', project: 'Project', resource: 'Resource', board: 'Board', page: 'Page', db: 'Database', task: 'Task', source: 'Resource', today: 'Today' };
+const mpReduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const mpHash = str => { let x = 2166136261; for (let i = 0; i < str.length; i++) { x ^= str.charCodeAt(i); x = Math.imul(x, 16777619); } return x >>> 0; };
+function mpRand(seed) { let s = (seed >>> 0) || 1; return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; }; }
+NV_SVG.map = '<circle cx="6" cy="7" r="2.5"/><circle cx="18" cy="6.5" r="2"/><circle cx="13" cy="17" r="3"/><path d="M7.4 9.3l3.9 5.4M16.9 8.3l-2.6 6M8.5 6.8l7.5-.3"/>';
+NV_NAME.map = 'Map';
+HB_KINDS.push('map');
+function mpAreaColor(k) {
+  let c = null; try { c = hbColor(k, refInfo(k)); } catch (_) { }
+  if (!c || isDark(c)) c = HB_COL[[...k].reduce((a, ch) => a + ch.charCodeAt(0), 0) % HB_COL.length];
+  return c;
+}
+
+/* ---- the graph: items, links, activity in the last 7 days ---- */
+function mpBuild(mode) {
+  const T = Date.now(), t0 = T - MP_WEEK, d0 = parseYmd(todayStr()).getTime(), root = ST.rootId;
+  const N = new Map(), E = [], seenE = new Set();
+  const areas = new Set(nvItems('areas')), projs = new Set(nvItems('projects')), res = new Set(nvItems('resources')), arch = new Set(nvItems('archives'));
+  const typeOf = k => areas.has(k) ? 'area' : projs.has(k) ? 'project' : res.has(k) ? 'resource' : k[0] === 'b' ? 'board' : k[0] === 'p' ? 'page' : 'db';
+  const node = (k, title, o) => { if (!N.has(k)) N.set(k, Object.assign({ k, title: String(title || 'Untitled').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Untitled', type: typeOf(k), par: null, ed: 0, dn: 0, mn: 0, edT: 0, dnT: 0, mnT: 0 }, o)); return N.get(k); };
+  const bk = bid => bid && bid !== root && ST.boards[bid] ? 'b:' + bid : null;
+  const bump = (k, f, n, today) => { const x = k && N.get(k); if (!x) return; x[f] += n; if (today) x[f + 'T'] += n; };
+  for (const b of liveBoards()) if (b.id !== root) node('b:' + b.id, b.title, { par: bk(b.parentId) });
+  for (const p of Object.values(ST.pages)) {
+    if (!pageIsLive(p.id)) continue;
+    const par = p.parent && p.parent.t === 'page' ? 'p:' + p.parent.id : p.parent && p.parent.t === 'card' ? bk(ST.cards[p.parent.id] && ST.cards[p.parent.id].boardId) : null;
+    node('p:' + p.id, p.title, { par });
+  }
+  for (const id in ST.dbs || {}) {
+    if (!dbIsLive(id)) continue; const d = ST.dbs[id];
+    node('d:' + id, d.title || 'Untitled database', { par: d.parent.t === 'card' ? bk(ST.cards[d.parent.id] && ST.cards[d.parent.id].boardId) : 'p:' + d.parent.id });
+  }
+  const lists = allLists(), taskBoard = {};
+  for (const c of lists) for (const it of c.data.items) {
+    taskBoard[it.id] = bk(c.boardId);
+    if (!it.done || (mode === 'today' && (it.doneAt || 0) >= t0)) node('t:' + it.id, it.text || 'Untitled task', { type: 'task', par: bk(c.boardId), isDone: !!it.done });
+  }
+  for (const s of sources()) {
+    const links = [...(s.projects || []), ...(s.areas || [])].filter(k => refExists(k));
+    node('s:' + s.id, srcTitle(s), { type: 'source', par: null, links });
+  }
+  for (const k of [...areas, ...projs, ...res]) if (!N.has(k) && refExists(k)) node(k, refInfo(k).title, {});
+  for (const x of N.values()) { x.type = x.type === 'task' || x.type === 'source' ? x.type : typeOf(x.k); if (x.par && !N.has(x.par)) x.par = null; }
+  for (const x of N.values()) if (x.type === 'source') x.par = x.links.find(k => N.has(k)) || null;
+  /* activity */
+  for (const c of lists) for (const it of c.data.items) if (it.done && (it.doneAt || 0) >= t0) bump(N.has('t:' + it.id) ? 't:' + it.id : taskBoard[it.id], 'dn', 1, it.doneAt >= d0);
+  for (const c of Object.values(ST.cards)) {
+    if (c.trashed || (c.updatedAt || 0) < t0 || ['board', 'page', 'database', 'todo', 'column', 'timer'].includes(c.type) || !N.has('b:' + c.boardId) || !liveCard(c)) continue;
+    bump('b:' + c.boardId, 'ed', 1, c.updatedAt >= d0);
+  }
+  for (const p of Object.values(ST.pages)) if ((p.updatedAt || 0) >= t0) bump('p:' + p.id, 'ed', 1, p.updatedAt >= d0);
+  for (const id in ST.dbs || {}) { const d = ST.dbs[id]; if ((d.updatedAt || 0) >= t0) bump('d:' + id, 'ed', 1, d.updatedAt >= d0); }
+  for (const s of sources()) if ((s.updatedAt || 0) >= t0) bump('s:' + s.id, 'ed', 1, s.updatedAt >= d0);
+  let ents = []; try { ents = ttAll(t0, T); } catch (_) { }
+  for (const e of ents) {
+    const k = [e.taskId && 't:' + e.taskId, e.taskId && taskBoard[e.taskId], e.srcId && 's:' + e.srcId, e.pageId && 'p:' + e.pageId, e.paraKey, e.boardId && 'b:' + e.boardId].find(x => x && N.has(x));
+    if (!k) continue;
+    const m = Math.max(0, (Math.min(e.end, T) - Math.max(e.start, t0)) / 6e4), mt = Math.max(0, (Math.min(e.end, T) - Math.max(e.start, d0)) / 6e4);
+    N.get(k).mn += m; N.get(k).mnT += mt;
+  }
+  /* roll-up chain: a project rolls up into its area */
+  for (const x of N.values()) { x.up = x.par; if (x.type === 'project') { const a = pjArea(x.k); if (a && N.has(a)) { x.up = a; x.pa = a; } } }
+  const anc = k => { const out = []; let x = N.get(k), n = 0; while (x && x.up && n++ < 40) { out.push(x.up); x = N.get(x.up); } return out; };
+  for (const k of [...N.keys()]) if (arch.has(k) || anc(k).some(a => arch.has(a))) N.delete(k);
+  for (const x of N.values()) if (x.up && !N.has(x.up)) x.up = null;
+  /* links */
+  const link = (s, t, kind) => { if (!s || !t || s === t || !N.has(s) || !N.has(t)) return; const id = s < t ? s + '|' + t : t + '|' + s; if (seenE.has(id)) return; seenE.add(id); E.push({ s, t, kind }); };
+  for (const x of N.values()) { if (x.par) link(x.k, x.par, 'tree'); if (x.pa) link(x.k, x.pa, 'para'); if (x.links) for (const k of x.links) link(x.k, k, 'para'); }
+  if (mode !== 'today') {
+    const cardRef = id => { const c = ST.cards[id]; if (!c) return null; return c.type === 'page' ? 'p:' + c.data.pageId : c.type === 'board' ? 'b:' + c.data.boardId : c.type === 'database' ? 'd:' + c.data.dbId : 'b:' + c.boardId; };
+    const refs = (html, out) => { for (const m of (html || '').matchAll(/"([pbcd]):([A-Za-z0-9_-]+)"/g)) out.add(m[1] === 'c' ? cardRef(m[2]) : m[1] + ':' + m[2]); };
+    for (const p of Object.values(ST.pages)) {
+      const k = 'p:' + p.id; if (!N.has(k)) continue; const out = new Set();
+      eachBlock(p.blocks, b => { refs(b.html, out); if (b.type === 'link' && b.ref) out.add(String(b.ref).startsWith('c:') ? cardRef(b.ref.slice(2)) : b.ref); if (b.type === 'subpage' && b.linked && b.pageId) out.add('p:' + b.pageId); });
+      for (const t of out) link(k, t, 'mention');
+    }
+    for (const c of Object.values(ST.cards)) if (c.type === 'note' && !c.trashed && N.has('b:' + c.boardId) && (c.data.html || '').includes(':')) { const out = new Set(); refs(c.data.html, out); for (const t of out) link('b:' + c.boardId, t, 'mention'); }
+  }
+  /* energy: own activity, rolled up the chain */
+  const kids = new Map(); for (const x of N.values()) if (x.up) (kids.get(x.up) || kids.set(x.up, []).get(x.up)).push(x.k);
+  const own = x => x.ed + x.dn * 2 + x.mn / 15, ownT = x => x.edT + x.dnT * 2 + x.mnT / 15;
+  const memo = new Map();
+  const roll = (k, seen) => {
+    if (memo.has(k)) return memo.get(k);
+    const x = N.get(k), r = { e: own(x), mn: x.mn, ed: x.ed, dn: x.dn }; seen.add(k);
+    for (const c of kids.get(k) || []) if (!seen.has(c)) { const q = roll(c, seen); r.e += q.e; r.mn += q.mn; r.ed += q.ed; r.dn += q.dn; }
+    memo.set(k, r); return r;
+  };
+  for (const k of N.keys()) roll(k, new Set());
+  for (const x of N.values()) { x.own = own(x); x.ownT = ownT(x); x.tot = memo.get(x.k).e; x.sum = memo.get(x.k); }
+  /* area and color */
+  const acol = new Map(); for (const a of areas) if (N.has(a)) acol.set(a, mpAreaColor(a));
+  for (const x of N.values()) { x.area = x.type === 'area' ? x.k : (anc(x.k).find(a => areas.has(a)) || ''); x.col = x.area ? acol.get(x.area) : MP_GREY; }
+  return { N, E, acol, mode };
+}
+/* keep only what the view asks for; adds degree, radius, link energy */
+function mpShape(B, keep, extraE) {
+  const N = new Map([...B.N].filter(([k]) => keep(k, B.N.get(k)))), E = [...B.E.filter(e => N.has(e.s) && N.has(e.t)), ...(extraE || [])];
+  const deg = new Map(), adj = new Map(); for (const k of N.keys()) { deg.set(k, 0); adj.set(k, []); }
+  for (const e of E) { deg.set(e.s, deg.get(e.s) + 1); deg.set(e.t, deg.get(e.t) + 1); adj.get(e.s).push([e.t, e.kind]); adj.get(e.t).push([e.s, e.kind]); }
+  let emax = 0;
+  for (const e of E) {
+    const s = N.get(e.s), t = N.get(e.t);
+    e.e = e.kind === 'mention' ? Math.max(s.own, t.own) : e.kind === 'today' ? Math.max(t.ownT, .5) : s.tot;
+    emax = Math.max(emax, e.e);
+  }
+  for (const e of E) e.lv = e.e <= 0 ? 0 : e.e < 3 ? 1 : 2;
+  const rad = new Map(); for (const [k, x] of N) { let r = 2.4 + Math.min(deg.get(k), 14) * .75; if (x.type === 'area') r *= 1.7; if (x.type === 'today') r = 15; rad.set(k, r); }
+  let top = null, tmax = 0; for (const x of N.values()) if (x.type !== 'area' && x.type !== 'today' && x.tot > tmax) { tmax = x.tot; top = x.k; }
+  return { N, E, deg, adj, rad, emax: emax || 1, tmax: tmax || 1, top, acol: B.acol };
+}
+
+/* ---- layout: force-directed, positions kept so the map stays put ---- */
+function mpLayout(keys, E, pos, iters, pinOld, seed, massOf) {
+  const M = new Float64Array(keys.map(k => massOf ? massOf(k) : 1)), n = keys.length, idx = new Map(keys.map((k, i) => [k, i])), rnd = mpRand(seed || 7), K = MP_K;
+  const X = new Float64Array(n), Y = new Float64Array(n), pin = new Uint8Array(n), nb = keys.map(() => []);
+  const ed = []; for (const e of E) { const a = idx.get(e.s), b = idx.get(e.t); if (a == null || b == null) continue; ed.push(a, b); nb[a].push(b); nb[b].push(a); }
+  let fresh = 0;
+  keys.forEach((k, i) => { const p = pos[k]; if (p) { X[i] = p[0]; Y[i] = p[1]; pin[i] = pinOld ? 1 : 0; } else { X[i] = NaN; fresh++; } });
+  if (!fresh && pinOld) return pos;
+  for (let pass = 0; pass < 6; pass++) for (let i = 0; i < n; i++) { if (!isNaN(X[i])) continue; const j = nb[i].find(j => !isNaN(X[j])); if (j != null) { X[i] = X[j] + (rnd() - .5) * K * 2; Y[i] = Y[j] + (rnd() - .5) * K * 2; } }
+  const spread = K * Math.sqrt(n) * .9;
+  for (let i = 0; i < n; i++) if (isNaN(X[i])) { const a = rnd() * 6.2832, r = Math.sqrt(rnd()) * spread; X[i] = Math.cos(a) * r; Y[i] = Math.sin(a) * r; }
+  const cell = K * 5, cut2 = cell * cell, DX = new Float64Array(n), DY = new Float64Array(n);
+  let t = pinOld ? K * .8 : K * 2.5;
+  for (let it = 0; it < iters; it++) {
+    DX.fill(0); DY.fill(0);
+    const grid = new Map();
+    for (let i = 0; i < n; i++) { const g = Math.floor(X[i] / cell) * 100003 + Math.floor(Y[i] / cell); (grid.get(g) || grid.set(g, []).get(g)).push(i); }
+    for (let i = 0; i < n; i++) {
+      const gx = Math.floor(X[i] / cell), gy = Math.floor(Y[i] / cell);
+      for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
+        const L = grid.get((gx + ox) * 100003 + gy + oy); if (!L) continue;
+        for (const j of L) { if (j <= i) continue; let dx = X[i] - X[j], dy = Y[i] - Y[j], d2 = dx * dx + dy * dy; if (d2 > cut2) continue; if (d2 < .01) { dx = rnd() - .5; dy = rnd() - .5; d2 = .5; } const f = K * K * M[i] * M[j] / d2; DX[i] += dx * f; DY[i] += dy * f; DX[j] -= dx * f; DY[j] -= dy * f; }
+      }
+    }
+    for (let q = 0; q < ed.length; q += 2) { const a = ed[q], b = ed[q + 1], dx = X[a] - X[b], dy = Y[a] - Y[b], d = Math.sqrt(dx * dx + dy * dy) + .01, f = d / (K * Math.sqrt(M[a] * M[b])); DX[a] -= dx * f; DY[a] -= dy * f; DX[b] += dx * f; DY[b] += dy * f; }
+    for (let i = 0; i < n; i++) {
+      if (pin[i]) continue;
+      DX[i] -= X[i] * .05; DY[i] -= Y[i] * .05;
+      const d = Math.sqrt(DX[i] * DX[i] + DY[i] * DY[i]) + .01, m = Math.min(d, t);
+      X[i] += DX[i] / d * m; Y[i] += DY[i] / d * m;
+    }
+    t = Math.max(.8, t * .985);
+  }
+  const out = {}; for (let i = 0; i < n; i++) out[keys[i]] = [Math.round(X[i] * 10) / 10, Math.round(Y[i] * 10) / 10];
+  return out;
+}
+
+/* positions live in this browser's storage, outside undo history */
+let MP_POS = null;
+function mpPosGet() { if (MP_POS) return MP_POS; try { MP_POS = JSON.parse(localStorage.getItem('corkboard.mapPos') || '{}') || {}; } catch (_) { MP_POS = {}; } return MP_POS; }
+function mpPosSet(o) { MP_POS = o || {}; try { if (o) localStorage.setItem('corkboard.mapPos', JSON.stringify(o)); else localStorage.removeItem('corkboard.mapPos'); } catch (_) { } }
+/* ---- graphs for the two places ---- */
+const mpMass = N => k => { const t = N.get(k) && N.get(k).type; return t === 'area' || t === 'today' ? 2.6 : t === 'project' ? 2 : 1; };
+function mpGraphPage() {
+  const B = mpBuild('all'), keys = [...B.N.keys()];
+  const saved = mpPosGet(), pos = {}; for (const k of keys) if (saved[k]) pos[k] = saved[k];
+  const fresh = keys.filter(k => !pos[k]).length, all = Object.keys(pos).length === 0;
+  const P = fresh ? mpLayout(keys, B.E, pos, all ? Math.min(400, 160 + keys.length) : 140, !all, mpHash(keys.join('|').slice(0, 2000)), mpMass(B.N)) : pos;
+  if (fresh || Object.keys(saved).length !== keys.length) { const o = {}; for (const k of keys) o[k] = P[k]; mpPosSet(o); }
+  let keep = () => true;
+  if (MP.focus && B.N.has(MP.focus)) {
+    const near = new Set([MP.focus]); let ring = [MP.focus];
+    for (let hop = 0; hop < 2; hop++) { const nx = []; for (const e of B.E) for (const [a, b] of [[e.s, e.t], [e.t, e.s]]) if (ring.includes(a) && !near.has(b)) { near.add(b); nx.push(b); } ring = nx; }
+    keep = k => near.has(k);
+  } else if (MP.show === 'projects') {
+    const inProj = x => { if (x.type === 'area' || x.type === 'project') return true; let y = x, n = 0; while (y && y.up && n++ < 40) { y = B.N.get(y.up); if (y && y.type === 'project') return true; } return false; };
+    keep = (k, x) => inProj(x);
+  } else if (MP.show === 'recent') keep = (k, x) => x.tot > 0 || (x.type === 'area' && [...B.N.values()].some(y => y.area === k && y.tot > 0));
+  if (MP.focus && !B.N.has(MP.focus)) MP.focus = null;
+  const G = mpShape(B, keep); G.pos = P; G.id = 'A';
+  G.sig = mpSig(G) + '|' + MP.show + '|' + (MP.focus || '');
+  return G;
+}
+function mpGraphToday() {
+  const B = mpBuild('today'), keepS = new Set();
+  for (const x of B.N.values()) if (x.own > 0) { keepS.add(x.k); let y = x, n = 0; while (y.up && n++ < 40) { keepS.add(y.up); y = B.N.get(y.up); if (!y) break; } }
+  const extra = [];
+  B.N.set('today', { k: 'today', title: 'Today', type: 'today', col: MP_TODAY, area: '', own: 0, ownT: 0, tot: 0, sum: { mn: 0, ed: 0, dn: 0 }, ed: 0, dn: 0, mn: 0 });
+  keepS.add('today');
+  for (const k of keepS) { const x = B.N.get(k); if (k !== 'today' && x.ownT > 0) extra.push({ s: 'today', t: k, kind: 'today' }); }
+  const G = mpShape(B, k => keepS.has(k), extra);
+  const keys = [...G.N.keys()], pos = {}; for (const k of keys) if (MP.tpos[k]) pos[k] = MP.tpos[k];
+  pos.today = pos.today || [0, 0];
+  const fresh = keys.some(k => !pos[k]);
+  const raw = fresh ? mpLayout(keys, G.E, pos, Object.keys(pos).length <= 1 ? 260 : 120, true, 11, mpMass(G.N)) : pos;
+  MP.tpos = raw;
+  /* the Today box is wide: stretch the layout sideways to use it */
+  const xs = keys.map(k => raw[k][0]), ys = keys.map(k => raw[k][1]), w = Math.max(...xs) - Math.min(...xs) || 1, hh = Math.max(...ys) - Math.min(...ys) || 1;
+  const want = innerWidth > 840 ? 2.4 : 1.15, sx = clamp(want / (w / hh), 1, 2.6);
+  G.pos = {}; for (const k of keys) G.pos[k] = [Math.round(raw[k][0] * sx * 10) / 10, raw[k][1]];
+  G.id = 'T'; G.sig = mpSig(G);
+  return G;
+}
+function mpSig(G) { return [...G.N.values()].map(x => x.k + ':' + x.title + ':' + x.col + ':' + (G.pos[x.k] || '')).join('|') + '#' + G.E.map(e => e.s + '>' + e.t + e.lv).join('|'); }
+
+/* ---- drawing ---- */
+function mpCurve(G, e) {
+  const a = G.pos[e.s], b = G.pos[e.t]; if (!a || !b) return null;
+  const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy) || 1, bend = ((mpHash(e.s + e.t) % 1000) / 1000 - .5) * .36 * L;
+  const cx = (a[0] + b[0]) / 2 - dy / L * bend, cy = (a[1] + b[1]) / 2 + dx / L * bend;
+  const trim = (p, r) => { const qx = cx - p[0], qy = cy - p[1], l = Math.hypot(qx, qy) || 1, g = r + 1.5; return [p[0] + qx / l * g, p[1] + qy / l * g]; };
+  const [sx, sy] = trim(a, G.rad.get(e.s)), [ex, ey] = trim(b, G.rad.get(e.t));
+  return { d: `M${sx.toFixed(1)},${sy.toFixed(1)} Q${cx.toFixed(1)},${cy.toFixed(1)} ${ex.toFixed(1)},${ey.toFixed(1)}`, L };
+}
+function mpSvg(G, o) {
+  const u = G.id, anim = !mpReduce(), out = [], fl = [], sp = [];
+  const ak = x => x.area || '-';
+  out.push(`<svg class="mp-svg" xmlns="http://www.w3.org/2000/svg" width="100%" height="100%"><defs><filter id="mpg${u}" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3.2" result="b"/><feComponentTransfer in="b" result="b2"><feFuncA type="linear" slope=".05"/></feComponentTransfer><feMerge><feMergeNode in="b2"/><feMergeNode in="SourceGraphic"/></feMerge></filter>`);
+  const neb = [];
+  [...G.acol].forEach(([a, c], i) => {
+    const pts = [...G.N.values()].filter(x => x.area === a && G.pos[x.k]).map(x => G.pos[x.k]); if (!pts.length) return;
+    out.push(`<radialGradient id="mpn${u}${i}"><stop offset="0" stop-color="${c}" stop-opacity="1"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></radialGradient>`);
+    const cx = pts.reduce((s, p) => s + p[0], 0) / pts.length, cy = pts.reduce((s, p) => s + p[1], 0) / pts.length, r = Math.max(90, Math.min(260, Math.sqrt(pts.length) * 48));
+    neb.push(`<circle class="mp-nb" data-a="${esc(a)}" cx="${cx.toFixed(0)}" cy="${cy.toFixed(0)}" r="${r.toFixed(0)}" fill="url(#mpn${u}${i})" opacity=".045">${anim ? `<animate attributeName="opacity" values=".03;.055;.03" dur="${(17 + i % 5 * 1.3).toFixed(1)}s" repeatCount="indefinite"/>` : ''}</circle>`);
+  });
+  out.push(`</defs><g class="mp-vp"><g>${neb.join('')}</g><g>`);
+  const flowSpd = .227;
+  G.E.forEach((e, i) => {
+    const cv = mpCurve(G, e); if (!cv) return; e.L = cv.L;
+    const s = G.N.get(e.s), t = G.N.get(e.t), c = e.kind === 'today' ? MP_TODAY : t.col, at = `data-s="${esc(e.s)}" data-t="${esc(e.t)}" data-a="${esc(ak(s))}" data-b="${esc(ak(t))}"`;
+    out.push(`<path id="mpe${u}${i}" class="mp-ed${e.kind === 'mention' ? ' mn' : ''}" ${at} d="${cv.d}" stroke="${c}"/>`);
+    if (anim && e.lv > 0) {
+      const f = .6 + .8 * Math.sqrt(e.e / G.emax), dur = Math.max(1.6, cv.L / 60) / flowSpd * .6 / f;
+      fl.push(`<path class="mp-fl lv${e.lv}" ${at} d="${cv.d}" stroke="${c}"><animate attributeName="stroke-dashoffset" from="38" to="0" dur="${dur.toFixed(2)}s" repeatCount="indefinite"/></path>`);
+    }
+  });
+  out.push(`</g><g>${fl.join('')}</g><g>`);
+  if (anim) {
+    const pick = G.E.map((e, i) => [e, i]).filter(([e]) => e.lv > 0 && e.L).sort((a, b) => b[0].e - a[0].e).slice(0, o.sparks || 30), rnd = mpRand(5);
+    for (const [e, i] of pick) { const f = .6 + .8 * Math.sqrt(e.e / G.emax), dur = Math.max(1.8, e.L / 55) / flowSpd / f, beg = rnd() * dur;
+      sp.push(`<circle class="mp-sp" r="2.2"><animateMotion dur="${dur.toFixed(2)}s" begin="-${beg.toFixed(2)}s" repeatCount="indefinite"><mpath href="#mpe${u}${i}"/></animateMotion><animate attributeName="opacity" values="0;1;1;0" dur="${dur.toFixed(2)}s" begin="-${beg.toFixed(2)}s" repeatCount="indefinite"/></circle>`); }
+  }
+  out.push(sp.join(''), `</g><g class="mp-ring"></g><g class="mp-ns" filter="url(#mpg${u})">`);
+  const order = [...G.N.values()].filter(x => G.pos[x.k]).sort((a, b) => G.deg.get(a.k) - G.deg.get(b.k));
+  const tx = [], few = G.N.size <= 26;
+  for (const x of order) {
+    const [px, py] = G.pos[x.k], r = G.rad.get(x.k), c = x.col, sw = Math.max(1, r * .09);
+    out.push(`<g class="mp-nd" data-k="${esc(x.k)}" data-a="${esc(ak(x))}"><circle cx="${px}" cy="${py}" r="${(Math.max(r * 1.9, 9)).toFixed(1)}" fill="${c}" opacity=".04"/><circle cx="${px}" cy="${py}" r="${r.toFixed(1)}" fill="${c}" fill-opacity="${x.type === 'task' && x.isDone ? .2 : .45}" stroke="${c}" stroke-opacity=".85" stroke-width="${sw.toFixed(1)}"/></g>`);
+    const big = x.type === 'area' || x.type === 'project' || x.type === 'today', lv = x.type === 'area' || x.type === 'today' ? 'l0' : big || few ? 'l1' : G.deg.get(x.k) >= 5 ? 'l2' : 'l3';
+    const t = x.title.length > 30 ? x.title.slice(0, 29) + '…' : x.title;
+    tx.push(`<text class="mp-tx ${lv}${big ? ' big' : ''}" data-k="${esc(x.k)}" data-a="${esc(ak(x))}" x="${px}" y="${(py + r).toFixed(1)}" dy="1.05em">${esc(t)}</text>`);
+  }
+  out.push(`</g><g class="mp-ls">${tx.join('')}</g></g></svg>`);
+  return out.join('');
+}
+
+/* ---- mounting, view, pointer and wheel ---- */
+function mpMount(G, o) {
+  const host = h('div', { class: 'mp-host' + (o.today ? ' mp-th' : '') });
+  host.innerHTML = mpSvg(G, o);
+  const svg = host.firstElementChild, st = { G, o, svg, host, vp: svg.querySelector('.mp-vp'), v: MP.view[G.id] && MP.view[G.id].sig === G.sig ? Object.assign({}, MP.view[G.id]) : null, sel: null, nd: new Map(), tx: new Map() };
+  for (const g of svg.querySelectorAll('.mp-nd')) st.nd.set(g.dataset.k, g);
+  for (const t of svg.querySelectorAll('.mp-tx')) st.tx.set(t.dataset.k, t);
+  host._mp = st;
+  new ResizeObserver(() => { if (!host.isConnected) return; if (!st.v) mpFit(st); else mpApply(st); }).observe(host);
+  mpBind(st);
+  if (st.v) mpApply(st);
+  return host;
+}
+function mpApply(st) {
+  const v = st.v; if (!v) return;
+  st.vp.setAttribute('transform', `translate(${v.x.toFixed(1)} ${v.y.toFixed(1)}) scale(${v.z.toFixed(4)})`);
+  st.svg.style.setProperty('--z', v.z.toFixed(4));
+  st.svg.classList.toggle('z1', v.z >= .55); st.svg.classList.toggle('z2', v.z >= .85); st.svg.classList.toggle('z3', v.z >= 1.9);
+  MP.view[st.G.id] = Object.assign({ sig: st.G.sig }, v);
+}
+function mpFit(st, key) {
+  const r = st.host.getBoundingClientRect(); if (!r.width || !r.height) return false;
+  const G = st.G, wide = !st.o.today && r.width > 900, pl = wide ? 292 : st.o.today && r.width > 840 ? 236 : 20, pr = 20, pt = st.o.today ? 20 : (r.width > 840 ? 24 : 64), pb = st.o.today ? (r.width > 840 ? 20 : 64) : (r.width > 840 ? 64 : 24);
+  if (key && G.pos[key]) { const z = Math.max(st.v ? st.v.z : 1, 1.1), [px, py] = G.pos[key], cxs = pl + (r.width - pl - pr - (MP.sel && wide ? 300 : 0)) / 2; st.v = { z, x: cxs - px * z, y: pt + (r.height - pt - pb) / 2 - py * z }; mpApply(st); return true; }
+  const ps = Object.entries(G.pos).filter(([k]) => G.N.has(k)).map(([k, p]) => [p[0], p[1], G.rad.get(k) || 4]); if (!ps.length) { st.v = { x: r.width / 2, y: r.height / 2, z: 1 }; mpApply(st); return true; }
+  const x0 = Math.min(...ps.map(p => p[0] - p[2])) - 20, x1 = Math.max(...ps.map(p => p[0] + p[2])) + 20, y0 = Math.min(...ps.map(p => p[1] - p[2])) - 14, y1 = Math.max(...ps.map(p => p[1] + p[2])) + 30;
+  const lp = r.width > 600 ? 56 : 40, W = r.width - pl - pr - lp * 2, H = r.height - pt - pb, z = clamp(Math.min(W / (x1 - x0), H / (y1 - y0)), .15, st.o.today ? 1.6 : 1.8);
+  st.v = { z, x: pl + lp + (W - (x1 - x0) * z) / 2 - x0 * z, y: pt + (H - (y1 - y0) * z) / 2 - y0 * z };
+  mpApply(st); return true;
+}
+function mpBind(st) {
+  const { svg, host } = st, ptrs = new Map(); let drag = null, pinch = null, moved = false, downK = null;
+  host.addEventListener('wheel', e => {
+    if (!st.v) return;
+    if (st.o.today && !e.ctrlKey) return;
+    e.preventDefault();
+    const r = svg.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+    const zoomish = e.ctrlKey || e.deltaMode !== 0 || (e.deltaX === 0 && Math.abs(e.deltaY) >= 50 && Number.isInteger(e.deltaY));
+    if (zoomish) { const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY, z = clamp(st.v.z * Math.exp(-dy * (e.ctrlKey ? .01 : .0015)), .15, 4); st.v.x = mx - (mx - st.v.x) * z / st.v.z; st.v.y = my - (my - st.v.y) * z / st.v.z; st.v.z = z; }
+    else { st.v.x -= e.deltaX; st.v.y -= e.deltaY; }
+    mpApply(st);
+  }, { passive: false });
+  svg.addEventListener('pointerdown', e => {
+    if (e.button > 0 || !st.v) return;
+    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    try { svg.setPointerCapture(e.pointerId); } catch (_) { }
+    if (ptrs.size === 1) { drag = { x: e.clientX, y: e.clientY, vx: st.v.x, vy: st.v.y }; moved = false; downK = (e.target.closest && e.target.closest('.mp-nd')) ? e.target.closest('.mp-nd').dataset.k : null; }
+    else if (ptrs.size === 2) { const [p, q] = [...ptrs.values()]; pinch = { d: Math.hypot(p.x - q.x, p.y - q.y) || 1, cx: (p.x + q.x) / 2, cy: (p.y + q.y) / 2, z: st.v.z, x: st.v.x, y: st.v.y }; drag = null; moved = true; }
+  });
+  svg.addEventListener('pointermove', e => {
+    if (!ptrs.has(e.pointerId)) return;
+    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch && ptrs.size >= 2) {
+      const [p, q] = [...ptrs.values()], d = Math.hypot(p.x - q.x, p.y - q.y), cx = (p.x + q.x) / 2, cy = (p.y + q.y) / 2, r = svg.getBoundingClientRect();
+      const z = clamp(pinch.z * d / pinch.d, .15, 4), wx = (pinch.cx - r.left - pinch.x) / pinch.z, wy = (pinch.cy - r.top - pinch.y) / pinch.z;
+      st.v = { z, x: cx - r.left - wx * z, y: cy - r.top - wy * z }; svg.classList.add('mp-moving'); mpApply(st);
+    } else if (drag) {
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (!moved && Math.hypot(dx, dy) < 5) return;
+      moved = true; svg.classList.add('mp-moving'); st.v.x = drag.vx + dx; st.v.y = drag.vy + dy; mpApply(st);
+    }
+  });
+  const up = e => {
+    if (!ptrs.has(e.pointerId)) return; ptrs.delete(e.pointerId);
+    if (ptrs.size < 2) pinch = null;
+    if (!ptrs.size) { svg.classList.remove('mp-moving'); if (drag && !moved && e.type === 'pointerup') { const t = Date.now(); if (downK && st.lastK === downK && t - st.lastT < 420) { st.lastK = null; mpOpen(downK); } else { st.lastK = downK; st.lastT = t; mpClick(st, downK); } } drag = null; }
+    else if (ptrs.size === 1) { const [p] = [...ptrs.values()]; drag = { x: p.x, y: p.y, vx: st.v.x, vy: st.v.y }; }
+  };
+  svg.addEventListener('pointerup', up); svg.addEventListener('pointercancel', up);
+  svg.addEventListener('dblclick', e => e.preventDefault());
+  svg.addEventListener('pointerover', e => { const g = e.target.closest && e.target.closest('.mp-nd'); if (g) st.tx.get(g.dataset.k)?.classList.add('hov'); });
+  svg.addEventListener('pointerout', e => { const g = e.target.closest && e.target.closest('.mp-nd'); if (g) st.tx.get(g.dataset.k)?.classList.remove('hov'); });
+}
+function mpMark(st, k) {
+  st.sel = k; const svg = st.svg;
+  for (const x of svg.querySelectorAll('.mp-ed.on,.mp-fl.on')) x.classList.remove('on');
+  for (const x of svg.querySelectorAll('.mp-tx.sel')) x.classList.remove('sel');
+  const ring = svg.querySelector('.mp-ring'); ring.replaceChildren();
+  if (!k || !st.G.pos[k]) return;
+  const q = CSS.escape(k);
+  for (const x of svg.querySelectorAll(`[data-s="${q}"],[data-t="${q}"]`)) x.classList.add('on');
+  st.tx.get(k)?.classList.add('sel');
+  const [x, y] = st.G.pos[k], r = st.G.rad.get(k), c = svgEl('circle', { cx: x, cy: y, r: r + 7, fill: 'none', stroke: '#fff', 'stroke-opacity': '.8', 'stroke-width': '1.2' });
+  if (!mpReduce()) { c.append(svgEl('animate', { attributeName: 'r', values: `${r + 5};${r + 14}`, dur: '5.5s', repeatCount: 'indefinite' }), svgEl('animate', { attributeName: 'stroke-opacity', values: '.5;0', dur: '5.5s', repeatCount: 'indefinite' })); }
+  else c.setAttribute('stroke-opacity', '.45');
+  ring.append(c);
+}
+function mpDim(st, area, q) {
+  q = (q || '').trim().toLowerCase();
+  const ok = new Set();
+  for (const [k, x] of st.G.N) if ((!area || (x.area || '-') === area) && (!q || x.title.toLowerCase().includes(q))) ok.add(k);
+  const any = !!(area || q);
+  for (const [k, g] of st.nd) g.classList.toggle('dim', any && !ok.has(k));
+  for (const [k, t] of st.tx) { t.classList.toggle('dim', any && !ok.has(k)); t.classList.toggle('hit', !!q && ok.has(k)); }
+  for (const p of st.svg.querySelectorAll('.mp-ed,.mp-fl')) p.classList.toggle('dim', any && !(ok.has(p.dataset.s) || ok.has(p.dataset.t)));
+  for (const c of st.svg.querySelectorAll('.mp-nb')) c.classList.toggle('dim', !!area && c.dataset.a !== area);
+  return [...ok];
+}
+function mpClick(st, k) {
+  if (st.o.today) { MP.tSel = k; mpMark(st, k); return; }
+  MP.sel = k; mpMark(st, k); mpCardSet(st);
+}
+function mpOpen(k) {
+  if (!k || k === 'today') return;
+  const t = k[0], id = k.slice(2);
+  if (t === 't') { if (findTask(id)) openTask(id); return; }
+  if (t === 's') { if (typeof svOpen === 'function' && srcById(id)) svOpen(id); return; }
+  if (!refExists(k)) return;
+  if (nvItems('areas').includes(k) || nvItems('projects').includes(k)) { wsOpen(k); return; }
+  openRef(k);
+}
+function mpGo(st, k) { MP.sel = k; mpMark(st, k); mpFit(st, k); mpCardSet(st); }
+
+/* ---- Map page ---- */
+const mpEh = t => h('div', { class: 'mp-eh' }, t);
+function mpAreaRows(G, cur, set) {
+  const cnt = new Map(); for (const x of G.N.values()) if (x.type !== 'today') cnt.set(x.area || '-', (cnt.get(x.area || '-') || 0) + 1);
+  const rows = [...G.acol].filter(([a]) => cnt.get(a)).map(([a, c]) => [a, c, G.N.get(a) ? G.N.get(a).title : 'Area']);
+  if (cnt.get('-')) rows.push(['-', MP_GREY, 'Not in an area']);
+  return rows.map(([a, c, name]) => h('button', { class: 'mp-ak' + (cur === a ? ' on' : cur ? ' off' : ''), 'aria-pressed': String(cur === a), title: cur === a ? 'Show all areas' : 'Show only ' + name, onclick: () => set(cur === a ? null : a) },
+    h('i', { style: { background: c, color: c } }), h('span', { class: 'mp-akn' }, name), h('span', { class: 'mp-akc' }, String(cnt.get(a)))));
+}
+function mpPanel(st) {
+  const G = st.G, n = [...G.N.values()].length;
+  const inp = h('input', { class: 'mp-q', type: 'search', placeholder: 'Search…', 'aria-label': 'Search the map', value: MP.q });
+  inp.addEventListener('input', () => { MP.q = inp.value; mpDim(st, MP.area, MP.q); });
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') { const m = mpDim(st, MP.area, MP.q); if (m.length) mpGo(st, m.sort((a, b) => G.deg.get(b) - G.deg.get(a))[0]); } if (e.key === 'Escape') { inp.value = ''; MP.q = ''; mpDim(st, MP.area, ''); } });
+  const fx = MP.focus && G.N.get(MP.focus), aks = h('div', { class: 'mp-aks' });
+  const setA = a => { MP.area = a; mpDim(st, a, MP.q); aks.replaceChildren(...mpAreaRows(G, MP.area, setA)); };
+  aks.append(...mpAreaRows(G, MP.area, setA));
+  return h('div', { class: 'mp-g mp-panel' },
+    h('div', { class: 'mp-ph' }, h('div', { class: 'mp-ttl' }, 'Map'), h('button', { class: 'mp-x mp-mob', 'aria-label': 'Close panel', onclick: () => { MP.panel = false; $('.mp-page')?.classList.remove('mp-open'); }, html: ICON.close })),
+    h('div', { class: 'mp-sub' }, `${n} item${n === 1 ? '' : 's'} · energy = activity in the last 7 days`),
+    inp,
+    fx ? h('div', { class: 'mp-fx' }, h('span', null, 'Focused on ', h('b', null, fx.title)), h('button', { class: 'mp-lnk', onclick: () => { MP.focus = null; MP.view.A = null; hbRender(); } }, 'Show all')) : null,
+    mpEh('Areas'), aks,
+    mpEh('Show'), h('div', { class: 'mp-seg', role: 'group', 'aria-label': 'Show' }, ...[['all', 'Everything'], ['projects', 'Projects'], ['recent', 'Recent']].map(([v, l]) => h('button', { class: MP.show === v && !MP.focus ? 'on' : '', 'aria-pressed': String(MP.show === v && !MP.focus), onclick: () => { MP.show = v; MP.focus = null; MP.view.A = null; hbRender(); } }, l))),
+    h('button', { class: 'mp-lnk mp-re', title: 'Lay the map out again from scratch', onclick: () => { mpPosSet(null); MP.view.A = null; hbRender(); toast('Map re-arranged'); } }, 'Re-arrange'));
+}
+function mpCardSet(st) {
+  const old = $('.mp-page .mp-card'); if (!old) return;
+  const c = mpCard(st); old.replaceWith(c);
+  $('.mp-page')?.classList.toggle('mp-hascard', !c.hidden);
+}
+function mpCard(st) {
+  const G = st.G, k = MP.sel, x = k && G.N.get(k);
+  if (!x) return h('div', { class: 'mp-g mp-card', hidden: true });
+  const pct = Math.round(Math.min(1, x.tot / G.tmax) * 100), s = x.sum || { mn: 0, ed: 0, dn: 0 };
+  const stats = [s.mn >= 1 ? fmtHM(s.mn) + ' tracked' : null, s.ed ? `${s.ed} edit${s.ed === 1 ? '' : 's'}` : null, s.dn ? `${s.dn} task${s.dn === 1 ? '' : 's'} done` : null].filter(Boolean).join(' · ') || 'No activity in the last 7 days';
+  const nb = (G.adj.get(k) || []).map(([n2, kind]) => [G.N.get(n2), kind]).filter(([y]) => y).sort((a, b) => b[0].tot - a[0].tot || G.deg.get(b[0].k) - G.deg.get(a[0].k)).slice(0, 3);
+  const deg = G.deg.get(k) || 0;
+  return h('div', { class: 'mp-g mp-card', role: 'region', 'aria-label': 'Selected item' },
+    h('button', { class: 'mp-x', 'aria-label': 'Clear selection', onclick: () => { MP.sel = null; mpMark(st, null); mpCardSet(st); }, html: ICON.close }),
+    h('div', { class: 'mp-ct' }, 'Selected · ' + (MP_TYPE[x.type] || 'Item')),
+    h('div', { class: 'mp-cn' }, x.title),
+    h('div', { class: 'mp-cs' }, `${deg} connection${deg === 1 ? '' : 's'}` + (G.top === k ? ' · most active this week' : '')),
+    mpEh('Energy this week'), h('div', { class: 'mp-bar' }, h('b', { style: { width: pct + '%', background: `linear-gradient(90deg,${x.col},${_mpLight(x.col)})` } })),
+    h('div', { class: 'mp-cs mp-st' }, stats),
+    nb.length ? h('div', { class: 'mp-nbs' }, ...nb.map(([y, kind]) => h('button', { class: 'mp-nbr', onclick: () => mpGo(st, y.k) }, h('i', { style: { background: y.col, color: y.col } }), h('b', null, y.title), h('em', null, kind === 'mention' ? 'mention' : (MP_TYPE[y.type] || '').toLowerCase())))) : null,
+    h('div', { class: 'mp-cb' }, h('button', { class: 'mp-btn pri', disabled: x.type === 'today' ? '' : null, onclick: () => mpOpen(k) }, 'Open'), h('button', { class: 'mp-btn', onclick: () => { MP.focus = k; MP.view.A = null; hbRender(); } }, 'Focus here')));
+}
+function _mpLight(c) { const v = hexToRgb(c); if (!v) return c; return '#' + v.map(n => Math.round(n + (255 - n) * .45).toString(16).padStart(2, '0')).join(''); }
+function mpPage(ov) {
+  const G = mpGraphPage(), old = ov.querySelector('.mp-page .mp-host');
+  const host = old && old._mp && old._mp.G.sig === G.sig ? old : mpMount(G, { id: 'A', sparks: 40 });
+  const st = host._mp;
+  if (MP.sel && !G.N.has(MP.sel)) MP.sel = null;
+  const empty = !G.N.size ? h('div', { class: 'mp-g mp-empty' }, h('b', null, 'Nothing to map yet'), h('span', null, 'File boards and pages into Projects, Areas and Resources, or link pages to each other, and they appear here as a connected map.')) : null;
+  const card = mpCard(st);
+  const page = h('div', { class: 'mp-page' + (MP.panel ? ' mp-open' : '') + (card.hidden ? '' : ' mp-hascard') },
+    host, mpPanel(st), card,
+    h('button', { class: 'mp-g mp-tog mp-mob', 'aria-label': 'Show map panel', onclick: () => { MP.panel = true; page.classList.add('mp-open'); } }, h('span', { html: nvIcon('map') }), 'Map'),
+    h('div', { class: 'mp-g mp-hint' }, 'Light moves along each link toward the bigger item: task → project → area. Brighter, faster light = more recent work.'),
+    empty);
+  ov.replaceChildren(page);
+  if (!st.v) requestAnimationFrame(() => { if (!st.v) mpFit(st); }); else mpApply(st);
+  mpMark(st, MP.sel); mpDim(st, MP.area, MP.q);
+}
+{ const _hr = hbRender; hbRender = function () {
+  if (hbOpen() === 'map') { if (svCovered()) { S.hbStale = true; return; } S.hbStale = false; const ov = $('.dashview.hubview'); if (ov) { try { mpPage(ov); } catch (e) { console.warn(e); ov.replaceChildren(h('div', { class: 'hb-empty' }, h('b', null, 'The map could not be drawn'), h('span', null, String(e.message || e)))); } } try { wsBarsSoon(); } catch (_) { } return; }
+  return _hr.apply(this, arguments);
+}; }
+{ const _oh = openHub; openHub = function (kind) { if (kind === 'map' && hbOpen() !== 'map') { MP.panel = false; } return _oh.apply(this, arguments); }; }
+
+/* ---- Today: the map at the bottom ---- */
+function mpToday() {
+  const G = mpGraphToday(), real = [...G.N.keys()].filter(k => k !== 'today').length;
+  const head = h('header', null, h('h2', null, 'Map'), h('span', { class: 'td2-sub' }, 'This week'), h('span', { class: 'hb-gap' }), hbBtn('Open full map', () => openHub('map')));
+  if (!real) return h('section', { class: 'td2-card mp-td' }, head, h('div', { class: 'mp-tbox mp-tempty' }, h('span', null, 'Nothing active this week yet. Pages you edit, tasks you finish and time you track show up here, flowing into their projects and areas.')));
+  const old = MP.tHost, host = old && old._mp && old._mp.G.sig === G.sig ? old : mpMount(G, { id: 'T', today: true, sparks: 18 });
+  MP.tHost = host; const st = host._mp;
+  if (MP.tArea && !G.acol.has(MP.tArea) && MP.tArea !== '-') MP.tArea = null;
+  const keys = h('div', { class: 'mp-g mp-tkey' }, mpEh('Areas'));
+  const fill = () => keys.replaceChildren(mpEh('Areas'), ...mpAreaRows(G, MP.tArea, a => { MP.tArea = a; mpDim(st, a, ''); fill(); }));
+  fill();
+  const sec = h('section', { class: 'td2-card mp-td' }, head, h('div', { class: 'mp-tbox' }, host, keys));
+  requestAnimationFrame(() => { if (!host.isConnected) return; if (!st.v) mpFit(st); else mpApply(st); mpMark(st, MP.tSel && G.N.has(MP.tSel) ? MP.tSel : null); mpDim(st, MP.tArea, ''); });
+  return sec;
+}
+{ const _th = tdHome; tdHome = function (ov) {
+  const r = _th.apply(this, arguments);
+  try { const main = ov.querySelector('.td2-main') || ov.querySelector('.hb-scroll'); if (main) main.append(mpToday()); } catch (e) { console.warn('map', e); }
+  return r;
+}; }
+
+/* ---- sidebar and top bar ---- */
+{ const _ng = nvGroup; nvGroup = function () {
+  const r = _ng.apply(this, arguments);
+  try {
+    const tools = [...$$('#sbDyn .sb-sec')].find(x => x.querySelector(':scope > .sb-h')?.textContent === 'Tools');
+    if (tools) { let b = tools.querySelector('[data-nv=map]'); if (!b) { b = sbNav('map'); tools.append(b); } const on = hbOpen() === 'map'; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
+  } catch (e) { console.warn(e); }
+  return r;
+}; }
+{ const _tb = nvTopBar; nvTopBar = function () {
+  const r = _tb.apply(this, arguments);
+  try { const bar = $('#sbTop'); if (bar && !bar.querySelector('[data-nvt=map]')) { const after = [...bar.querySelectorAll('.nvt')].find(x => x.textContent.startsWith('Review')) || [...bar.querySelectorAll('.nvt')].find(x => x.textContent.startsWith('Focus')); const b = h('button', { class: 'nvt' + (hbOpen() === 'map' ? ' on' : ''), 'data-nvt': 'map', onclick: () => { openHub('map'); scheduleSidebar(); } }, 'Map'); if (after) after.after(b); } } catch (_) { }
+  return r;
+}; }
+
+/* ---- motion only while the map is on screen ---- */
+function mpTick() {
+  const cov = !!$('.pv-wrap,.dbfull');
+  for (const s of $$('.mp-svg')) {
+    if (typeof s.pauseAnimations !== 'function') continue;
+    const r = s.getBoundingClientRect(), vis = !document.hidden && !cov && r.width > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
+    if (vis && s.animationsPaused()) s.unpauseAnimations(); else if (!vis && !s.animationsPaused()) s.pauseAnimations();
+  }
+}
+setInterval(mpTick, 1200);
+document.addEventListener('visibilitychange', mpTick);
+document.addEventListener('scroll', () => { clearTimeout(MP.tt); MP.tt = setTimeout(mpTick, 150); }, true);
+
 init().then(() => { const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });
