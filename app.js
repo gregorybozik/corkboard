@@ -12733,14 +12733,14 @@ function kbHead() {
   q.addEventListener('input', () => { kb.q = q.value; kbBody(); });
   const boards = [...new Set(taskEntries().map(e => e.boardId))].filter(id => id && ST.boards[id]);
   const sel = h('select', { class: 'hb-sel', 'aria-label': 'Board' }, h('option', { value: 'all' }, 'All boards'), ...boards.map(id => h('option', { value: id }, boardName(id)))); sel.value = boards.includes(kb.board) ? kb.board : (kb.board = 'all'); sel.onchange = () => { kb.board = sel.value; kbBody(); };
-  ov.prepend(h('div', { class: 'tv-top kb-top' }, hbHead(['Tasks', taskEntries().filter(e => e.col !== 'done').length], 'From boards, pages and databases. Drag a card, or use ⋯, to move it.', hbBtn('Dashboard view', () => kbSetMode('dash')), hbBtn('+ Create task', () => newTaskFromDash(), 'hb-solid')), h('div', { class: 'hb-tools' }, q, sel)));
+  ov.prepend(h('div', { class: 'tv-top kb-top' }, hbHead(['Tasks', taskEntries().filter(e => e.col !== 'done').length], 'From boards, pages and databases. Drag a card, or use ⋯, to move it.', hbBtn('Dashboard view', () => kbSetMode('dash')), hbBtn('+ Create task', () => newTaskFromDash(), 'hb-solid')), h('div', { class: 'hb-tools' }, q, sel, typeof pplWhoSel === 'function' ? pplWhoSel() : null)));
 }
 function kbBody() {
   const ov = $('.tasksview'); if (!ov) return;
   { const n = ov.querySelector('.kb-top .hb-count'); if (n) n.textContent = String(taskEntries().filter(e => e.col !== 'done').length); }
   const old = ov.querySelector('.tv-body'), sx = old?.scrollLeft || 0, sy = old?.scrollTop || 0; old?.remove();
   const q = kb.q.trim().toLowerCase();
-  const all = taskEntries().filter(e => (kb.board === 'all' || e.boardId === kb.board) && (!q || (e.text + ' ' + e.label).toLowerCase().includes(q)));
+  const all = taskEntries().filter(e => (kb.board === 'all' || e.boardId === kb.board) && (typeof pplTaskMatch !== 'function' || pplTaskMatch(e)) && (!q || (e.text + ' ' + e.label).toLowerCase().includes(q)));
   const KIND = { list: 'Board', page: 'Page', row: 'Database' };
   const byDue = (a, b) => ((a.due || '9999') + (a.time || '99')).localeCompare((b.due || '9999') + (b.time || '99')) || b.at - a.at;
   const columns = KB_COLS.map(([col, label]) => {
@@ -19925,5 +19925,586 @@ function gvLocalCard(key) {
   }, true);
   window.addEventListener('blur', () => { for (const I of GV_ALL) if (I.space) I.setSpace(false); });
 }
+
+/* ===== Release 37 · People: profiles, @tagging, People hub ===== */
+NV_SVG.people = '<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19.5c.6-3.3 2.8-5.2 5.5-5.2s4.9 1.9 5.5 5.2"/><circle cx="17" cy="9" r="2.4"/><path d="M15.8 14.3c2.4-.2 4.2 1.5 4.7 4.4"/>';
+NV_NAME.people = 'People';
+HB_KINDS.push('people');
+ICON.person = sv('<circle cx="12" cy="8.5" r="3.6"/><path d="M5 20c.8-3.8 3.6-6 7-6s6.2 2.2 7 6"/>');
+
+const PPL = { cur: null, tab: 'timeline', filt: 'all', grp: 'all', q: '', arch: false, memo: null, memoAt: 0 };
+const PPL_MARK = { win: 'Win', opp: 'Opportunity' };
+const pplEscRe = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function pplGroups() {
+  const s = ST.settings;
+  if (!Array.isArray(s.pplGroups)) s.pplGroups = [{ id: 'team', name: 'My team', view: 'cards' }, { id: 'stake', name: 'Stakeholders', view: 'rows' }, { id: 'personal', name: 'Personal', view: 'rows' }];
+  return s.pplGroups;
+}
+const pplGroup = id => pplGroups().find(g => g.id === id) || null;
+function pplNorm(p) { if (!p) return p; if (!Array.isArray(p.notes)) p.notes = []; if (!p.marks || typeof p.marks !== 'object') p.marks = {}; return p; }
+const pplActive = () => peopleList().filter(p => !p.archived);
+const pplFirst = p => String(p.name || '').trim().split(/\s+/)[0] || p.name;
+const pplDirty = () => { PPL.memo = null; };
+function pplWsMap() { const s = ST.settings; if (!s.wsPeople || typeof s.wsPeople !== 'object') s.wsPeople = {}; return s.wsPeople; }
+const pplWs = key => (pplWsMap()[key] || []).filter(m => personById(m.id));
+
+/* private mode is per device */
+const pplPriv = () => { try { return localStorage.getItem('corkboard.pplPriv') === '1'; } catch (_) { return false; } };
+function pplSetPriv(on) { try { localStorage.setItem('corkboard.pplPriv', on ? '1' : '0'); } catch (_) { } document.body.classList.toggle('ppl-priv', !!on); $$('.ppl-privbtn').forEach(b => { b.classList.toggle('on', !!on); b.setAttribute('aria-pressed', String(!!on)); }); }
+function pplPrivBtn() {
+  const on = pplPriv();
+  return h('button', { class: 'hb-btn ppl-privbtn' + (on ? ' on' : ''), 'aria-pressed': String(on), title: 'Blur notes, Win and Opportunity text, and “How they work best” everywhere until you turn it off', onclick: () => { pplSetPriv(!pplPriv()); toast(pplPriv() ? 'Private mode on' : 'Private mode off'); } },
+    h('span', { class: 'ppl-ic', html: sv('<path d="M3 3l18 18"/><path d="M10.6 6.1A10 10 0 0 1 12 6c5 0 9 6 9 6a17 17 0 0 1-3 3.6M6.6 6.6A17 17 0 0 0 3 12s4 6 9 6a9 9 0 0 0 4-.9"/>') }), 'Private mode');
+}
+
+/* avatars show the photo when there is one */
+{ const _av = avatar; avatar = function (p, size) { const el = _av.apply(this, arguments); if (p && p.photo) { el.style.backgroundImage = `url(${p.photo})`; el.style.backgroundSize = 'cover'; el.textContent = ''; } return el; }; }
+function pplAv(p, px) {
+  const el = h('span', { class: 'ppl-av', style: { width: px + 'px', height: px + 'px', fontSize: Math.max(10, Math.round(px * .36)) + 'px', background: p.color || '#6b7280' }, 'aria-hidden': 'true' }, p.photo ? '' : initials(p.name));
+  if (p.photo) { el.style.backgroundImage = `url(${p.photo})`; el.style.backgroundSize = 'cover'; el.style.backgroundPosition = 'center'; }
+  return el;
+}
+
+/* ---- finding people in text ---- */
+function pplNameRe() {
+  const ps = peopleList().filter(p => p.name && p.name.trim()).sort((a, b) => b.name.length - a.name.length);
+  if (!ps.length) return null;
+  return { re: new RegExp('@(' + ps.map(p => pplEscRe(p.name)).join('|') + ')(?![\\w])', 'gi'), by: new Map(ps.map(p => [p.name.toLowerCase(), p.id])) };
+}
+function pplFind(html, NR, out) {
+  if (!html) return out; html = String(html);
+  if (html.includes('u:')) for (const m of html.matchAll(/data-ref="u:([\w-]+)"/g)) if (personById(m[1])) out.add(m[1]);
+  if (NR && html.includes('@')) { const txt = html.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&'); for (const m of txt.matchAll(NR.re)) { const id = NR.by.get(m[1].toLowerCase()); if (id) out.add(id); } }
+  return out;
+}
+function pplText(html) {
+  return strip(String(html || '').replace(/<a[^>]*data-ref="u:([\w-]+)"[^>]*>[\s\S]*?<\/a>/g, (m, id) => { const p = personById(id); return '@' + esc(p ? p.name : 'someone'); }));
+}
+function pplSnip(txt, p) {
+  txt = String(txt || '').replace(/\s+/g, ' ').trim(); if (txt.length <= 240) return txt;
+  const i = p ? txt.toLowerCase().indexOf(p.name.toLowerCase()) : -1, a = Math.max(0, i - 90);
+  return (a ? '…' : '') + txt.slice(a, a + 240).trim() + (a + 240 < txt.length ? '…' : '');
+}
+/* text with @names as pills */
+function pplRich(txt) {
+  const NR = pplNameRe(), out = h('span', { class: 'ppl-rt' }); txt = String(txt || '');
+  if (!NR) { out.textContent = txt; return out; }
+  let last = 0;
+  for (const m of txt.matchAll(NR.re)) {
+    const p = personById(NR.by.get(m[1].toLowerCase()));
+    if (m.index > last) out.append(txt.slice(last, m.index));
+    out.append(p ? h('span', { class: 'ppl-ment' }, pplAv(p, 16), p.name) : m[0]); last = m.index + m[0].length;
+  }
+  if (last < txt.length) out.append(txt.slice(last));
+  return out;
+}
+function pplBlock(pid, bid) { const p = ST.pages[pid]; let f = null; if (p) eachBlock(p.blocks, b => { if (b.id === bid) f = b; }); return f; }
+function pplTaskIds(e, NR) {
+  const ids = new Set();
+  if (e.kind === 'row') return ids;
+  if (e.it) { for (const id of e.it.assignee || []) if (personById(id)) ids.add(id); pplFind(esc(e.it.text || ''), NR, ids); }
+  else if (e.kind === 'page') { const b = e.b || pplBlock(e.pid, e.bid); if (b) pplFind(b.html, NR, ids); }
+  return ids;
+}
+function pplOpenPage(pid, bid) {
+  openPage(pid); if (!$('.pv-wrap')) return; S.pvReturn = { k: 'people', pid };
+  if (bid) requestAnimationFrame(() => setTimeout(() => { const el = $(`.pv-wrap .blk[data-bid="${bid}"]`); if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1400); } }, 120));
+}
+
+/* ---- the index: everything each person is tagged in ---- */
+function pplIndex() {
+  if (PPL.memo && Date.now() - PPL.memoAt < 400) return PPL.memo;
+  const m = new Map(); for (const p of peopleList()) { pplNorm(p); m.set(p.id, []); }
+  const NR = pplNameRe(), seen = new Set();
+  const add = (id, it) => { const a = m.get(id), k = id + '|' + it.key; if (!a || seen.has(k)) return; seen.add(k); a.push(it); };
+  for (const p of Object.values(ST.pages)) {
+    if (!p.blocks || !pageIsLive(p.id)) continue;
+    const hit = new Map();
+    eachBlock(p.blocks, b => { if (b.type === 'todo' || !b.html) return; for (const id of pplFind(b.html, NR, new Set())) if (!hit.has(id)) hit.set(id, b); });
+    if (!hit.size) continue;
+    const jd = p.journal, at = jd ? parseYmd(jd).getTime() + 12 * 3600e3 : (p.updatedAt || p.createdAt || 0);
+    for (const [id, b] of hit) add(id, { key: 'pg:' + p.id, kind: jd ? 'journal' : 'page', at, title: jd ? 'Journal · ' + parseYmd(jd).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : (p.title || 'Untitled'), where: jd ? 'Mentioned in your journal' : 'Mentioned in a page', html: b.html, open: () => pplOpenPage(p.id, b.id) });
+  }
+  for (const c of Object.values(ST.cards)) {
+    if ((c.type !== 'note' && c.type !== 'doc') || !liveCard(c)) continue;
+    for (const id of pplFind(c.data && c.data.html, NR, new Set())) add(id, { key: 'c:' + c.id, kind: 'card', at: c.updatedAt || c.createdAt || 0, title: cardTitle(c) || 'Note', where: 'Note · ' + boardName(c.boardId), html: c.data.html, open: () => goToCard(c.id) });
+  }
+  for (const e of taskEntries()) {
+    const ids = pplTaskIds(e, NR); if (!ids.size) continue;
+    const it = e.it, done = e.col === 'done', at = (done ? it && it.doneAt : it && it.createdAt) || e.at || (it && it.createdAt) || 0;
+    for (const id of ids) add(id, { key: 't:' + e.key, kind: 'task', done, at, due: e.due, title: e.text, where: (done ? 'Task done' : 'Task') + ' · ' + e.label + (it && (it.assignee || []).includes(id) ? ' · assigned' : ''), e, open: () => entryOpen(e) });
+  }
+  for (const db of liveDbs()) {
+    const pps = (db.schema || []).filter(x => x.type === 'person'); if (!pps.length) continue;
+    for (const rid of db.rows || []) {
+      const r = ST.pages[rid]; if (!r || !pageIsLive(rid)) continue;
+      for (const pr of pps) for (const id of (r.values || {})[pr.id] || []) add(id, { key: 'r:' + rid, kind: 'row', at: r.updatedAt || r.createdAt || 0, title: r.title || 'Untitled', where: (db.title || 'Database') + ' · ' + (pr.name || 'Person'), open: () => pplOpenPage(rid) });
+    }
+  }
+  for (const p of peopleList()) for (const n of p.notes) add(p.id, { key: 'n:' + n.id, kind: 'note', at: n.at || 0, title: 'Note', where: 'Quick note' + (n.proj && refExists(n.proj) ? ' · ' + refInfo(n.proj).title : ''), text: n.text, priv: !!n.priv, note: n });
+  for (const p of peopleList()) { const a = m.get(p.id); for (const it of a) it.mark = p.marks[it.key] || null; a.sort((x, y) => (y.at || 0) - (x.at || 0)); }
+  PPL.memo = m; PPL.memoAt = Date.now(); return m;
+}
+const pplItems = id => pplIndex().get(id) || [];
+function pplQStart() { const d = new Date(); return new Date(d.getFullYear(), Math.floor(d.getMonth() / 3) * 3, 1).getTime(); }
+function pplStats(p) {
+  const its = pplItems(p.id), q = pplQStart(), s = { win: 0, opp: 0, open: 0, last: 0, n: its.length };
+  for (const it of its) { if (it.at >= q && it.mark === 'win') s.win++; if (it.at >= q && it.mark === 'opp') s.opp++; if (it.kind === 'task' && !it.done) s.open++; if (it.kind !== 'task' || it.done) s.last = Math.max(s.last, it.at || 0); }
+  return s;
+}
+const pplPl = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+const pplWhen = t => { if (!t) return ''; const d = new Date(t); return d.toLocaleDateString(undefined, d.getFullYear() === new Date().getFullYear() ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' }); };
+function pplAgo(t) { if (!t) return 'never'; const d = Math.floor((Date.now() - t) / 864e5); return d <= 0 ? 'today' : d === 1 ? 'yesterday' : d < 7 ? d + ' days ago' : d < 14 ? 'last week' : d < 60 ? d + ' days ago' : timeAgo(t); }
+function pplTenure(p) {
+  if (!p.start) return ''; const s = parseYmd(p.start), n = new Date(); let m = (n.getFullYear() - s.getFullYear()) * 12 + n.getMonth() - s.getMonth(); if (n.getDate() < s.getDate()) m--; if (m < 0) return 'starts ' + pplWhen(s.getTime());
+  const y = Math.floor(m / 12), mo = m % 12, since = s.toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
+  return 'on the team ' + (y ? y + ' yr' + (y > 1 ? 's' : '') + (mo ? ' ' : '') : '') + (mo || !y ? mo + ' mo' : '') + ' (since ' + since + ')';
+}
+
+/* ---- data changes ---- */
+function pplCommit(fn) { checkpoint(); fn(); save(); pplDirty(); if (hbOpen() === 'people') hbRender(); scheduleSidebar(); }
+function pplCreate(fields) {
+  const name = String(fields.name || '').trim().slice(0, 60); if (!name) return null;
+  const ex = peopleList().find(p => p.name.toLowerCase() === name.toLowerCase()); if (ex) { if (ex.archived) ex.archived = false; return ex; }
+  const p = pplNorm(Object.assign({ id: uid(), name, color: PEOPLE_COLORS[peopleList().length % PEOPLE_COLORS.length], createdAt: now() }, fields, { name }));
+  peopleList().push(p); pplDirty(); return p;
+}
+{ const _ap = addPerson; addPerson = function (name) { const p = _ap.apply(this, arguments); if (p) { pplNorm(p); if (!p.createdAt) p.createdAt = now(); if (p.archived) { p.archived = false; save(); } pplDirty(); } return p; }; }
+function pplRename(p, old) {
+  if (!old || old === p.name) return;
+  const re = new RegExp('@' + pplEscRe(old) + '(?![\\w])', 'gi'), to = '@' + p.name;
+  const fix = s => typeof s === 'string' && s.includes('@') ? s.replace(re, to) : s;
+  for (const c of Object.values(ST.cards)) {
+    if (c.type === 'todo') for (const it of c.data.items || []) { it.text = fix(it.text); for (const st of it.subtasks || []) st.text = fix(st.text); }
+    if ((c.type === 'note' || c.type === 'doc') && c.data) c.data.html = fix(c.data.html);
+  }
+  for (const pg of Object.values(ST.pages)) if (pg.blocks) eachBlock(pg.blocks, b => { if (b.html) b.html = fix(b.html); });
+  for (const q of peopleList()) for (const n of q.notes || []) n.text = fix(n.text);
+}
+function pplRewireRefs(from, to) {
+  const reRef = new RegExp('data-ref="u:' + pplEscRe(from) + '"', 'g'), r = s => typeof s === 'string' && s.includes('u:' + from) ? s.replace(reRef, to ? `data-ref="u:${to}"` : 'data-ref="u:gone"') : s;
+  for (const c of Object.values(ST.cards)) {
+    if (c.type === 'todo') for (const it of c.data.items || []) if (Array.isArray(it.assignee) && it.assignee.includes(from)) it.assignee = [...new Set(it.assignee.map(x => x === from ? to : x).filter(Boolean))];
+    if ((c.type === 'note' || c.type === 'doc') && c.data) c.data.html = r(c.data.html);
+  }
+  for (const pg of Object.values(ST.pages)) {
+    if (pg.blocks) eachBlock(pg.blocks, b => { if (b.html) b.html = r(b.html); if (b.ref === 'u:' + from) b.ref = to ? 'u:' + to : null; });
+    if (pg.values) for (const k of Object.keys(pg.values)) { const v = pg.values[k]; if (Array.isArray(v) && v.includes(from)) pg.values[k] = [...new Set(v.map(x => x === from ? to : x).filter(Boolean))]; }
+  }
+  const ws = pplWsMap();
+  for (const k of Object.keys(ws)) { const L = ws[k] || []; const i = L.findIndex(m => m.id === from); if (i < 0) continue; if (to && !L.some(m => m.id === to)) L[i].id = to; else L.splice(i, 1); }
+}
+function pplMerge(from, to) {
+  pplCommit(() => {
+    pplNorm(from); pplNorm(to); pplRewireRefs(from.id, to.id);
+    const re = new RegExp('@' + pplEscRe(from.name) + '(?![\\w])', 'gi');
+    for (const c of Object.values(ST.cards)) if (c.type === 'todo') for (const it of c.data.items || []) if (it.text && it.text.includes('@')) it.text = it.text.replace(re, '@' + to.name);
+    for (const pg of Object.values(ST.pages)) if (pg.blocks) eachBlock(pg.blocks, b => { if (b.html && b.html.includes('@')) b.html = b.html.replace(re, '@' + to.name); });
+    to.notes = [...from.notes, ...to.notes].sort((a, b) => (b.at || 0) - (a.at || 0));
+    for (const [k, v] of Object.entries(from.marks)) if (!to.marks[k.replace(from.id, to.id)]) to.marks[k] = v;
+    for (const f of ['role', 'start', 'email', 'phone', 'how', 'photo', 'group']) if (!to[f] && from[f]) to[f] = from[f];
+    const L = peopleList(); L.splice(L.indexOf(from), 1);
+    if (PPL.cur === from.id) PPL.cur = to.id;
+  });
+  toast(`Merged ${from.name} into ${to.name}`);
+}
+function pplDelete(p) {
+  pplCommit(() => { pplRewireRefs(p.id, null); const L = peopleList(); L.splice(L.indexOf(p), 1); if (PPL.cur === p.id) PPL.cur = null; });
+  toast(`${p.name} deleted`);
+}
+function pplSetMark(p, key, mark) { pplCommit(() => { pplNorm(p); if (!mark || p.marks[key] === mark) delete p.marks[key]; else p.marks[key] = mark; }); }
+
+/* ---- refs: u:<id> ---- */
+{ const _rl = refLabel; refLabel = function (ref) { const [k, id] = String(ref || '').split(':'); if (k === 'u') { const p = personById(id); return p ? '@' + p.name : '@Deleted person'; } return _rl.apply(this, arguments); }; }
+{ const _re = refExists; refExists = function (key) { const [k, id] = String(key || '').split(':'); if (k === 'u') return !!personById(id); return _re.apply(this, arguments); }; }
+{ const _ri = refInfo; refInfo = function (key) { const [k, id] = String(key || '').split(':'); if (k === 'u') { const p = personById(id); return { title: p ? p.name : 'Deleted person', kind: 'u', id, color: p && p.color }; } return _ri.apply(this, arguments); }; }
+function pplOpen(id) {
+  const p = personById(id); if (!p) return toast('That person was deleted');
+  PPL.cur = id; PPL.tab = 'timeline'; PPL.filt = 'all';
+  if ($('.pv-wrap')) closePageView();
+  if (hbOpen() === 'people') { hbRender(); const sc = $('.dashview.hub-people .hb-page'); if (sc) sc.scrollTop = 0; } else openHub('people');
+}
+{ const _jr = jumpRef; jumpRef = function (ref) { if (String(ref || '').startsWith('u:')) return pplOpen(ref.slice(2)); return _jr.apply(this, arguments); }; }
+{ const _or = openRef; openRef = function (key, ev) { if (String(key || '').startsWith('u:')) return pplOpen(key.slice(2)); return _or.apply(this, arguments); }; }
+function pplRefItems(q) {
+  const ql = String(q || '').trim().toLowerCase();
+  const ps = pplActive().filter(p => !ql || p.name.toLowerCase().includes(ql)).sort((a, b) => (ql ? a.name.toLowerCase().indexOf(ql) - b.name.toLowerCase().indexOf(ql) : 0) || a.name.localeCompare(b.name)).slice(0, 8);
+  const out = ps.map(p => ({ ref: 'u:' + p.id, name: p.name, kind: 'Person', ic: 'person', where: [(pplGroup(p.group) || {}).name, p.role].filter(Boolean).join(' · ') }));
+  const raw = String(q || '').trim();
+  if (raw && raw.length <= 40 && !peopleList().some(p => p.name.toLowerCase() === ql)) out.push({ get ref() { const p = pplCreate({ name: raw.replace(/\s+/g, ' ') }); save(); return p ? 'u:' + p.id : 'u:gone'; }, name: 'Create person “' + raw + '”', kind: 'New person', ic: 'plus', where: '' });
+  return out;
+}
+{ const _ms = mentionSource; mentionSource = function (q) { return [...pplRefItems(q), ..._ms.apply(this, arguments)]; }; }
+refPickForEditor = function (anchor, el) {
+  const s = getSelection(); const range = s.rangeCount ? s.getRangeAt(0).cloneRange() : null; const r = anchor.getBoundingClientRect();
+  refPicker(r.left, r.bottom + 6, it => { const ref = it.ref; insertRef(el, range, { ref, name: ref.startsWith('u:') ? refLabel(ref) : it.name }); },
+    () => { el.focus({ preventScroll: true }); if (range) { s.removeAllRanges(); s.addRange(range); } }, q => [...pplRefItems(q), ...refTargets(q)], 'Mention a person, or link a page, board or card…');
+};
+
+/* ---- @ in plain text fields (task titles, notes, quick entries) ---- */
+const PAT = { el: null, menu: null, items: [], cur: 0, start: 0, node: null };
+function pplAtOk(t) {
+  if (!t || !t.closest || t.closest('.blk,.refpick,.ppl-pop,.ppl-at,.pv-wrap .pv-title')) return false;
+  if (t.tagName === 'TEXTAREA') return true;
+  if (t.tagName === 'INPUT') { const ty = (t.getAttribute('type') || 'text').toLowerCase(); if (ty !== 'text') return false; const c = t.className || '', ph = t.placeholder || ''; return !/search|-q\b|rp-q|url|key|email/i.test(c) && !/search|find|url|link|email|https?:|api key/i.test(ph); }
+  return !!t.isContentEditable;
+}
+function pplAtClose() { PAT.menu?.remove(); PAT.menu = null; PAT.el = null; PAT.node = null; }
+function pplAtQuery() {
+  const t = PAT.el; if (!t || !t.isConnected) return null;
+  if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA') { const pos = t.selectionStart; if (pos == null || pos <= PAT.start || t.value[PAT.start] !== '@') return null; return t.value.slice(PAT.start + 1, pos); }
+  const s = getSelection(); if (!s.rangeCount) return null; const r = s.getRangeAt(0);
+  if (r.startContainer !== PAT.node || r.startOffset <= PAT.start || PAT.node.data[PAT.start] !== '@') return null;
+  return PAT.node.data.slice(PAT.start + 1, r.startOffset);
+}
+function pplAtDraw() {
+  const q = pplAtQuery(); if (q == null || q.length > 30 || /\s\s|^\s/.test(q)) return pplAtClose();
+  PAT.items = pplRefItems(q); if (!PAT.items.length) return pplAtClose();
+  PAT.cur = Math.min(PAT.cur, PAT.items.length - 1);
+  if (!PAT.menu) { PAT.menu = h('div', { class: 'slashmenu mnmenu ppl-at', role: 'listbox', 'aria-label': 'People' }); document.body.append(PAT.menu); }
+  PAT.menu.replaceChildren(...PAT.items.map((it, i) => { const dsc = Object.getOwnPropertyDescriptor(it, 'ref'), p = dsc && !dsc.get ? personById(String(dsc.value).slice(2)) : null; return h('div', { class: 'sl-it rp-it' + (i === PAT.cur ? ' cur' : ''), role: 'option', onmousedown: e => { e.preventDefault(); pplAtApply(it); } }, p ? pplAv(p, 22) : h('span', { class: 'ticon', html: ICON.plus }), h('div', { class: 'rp-t' }, h('div', { class: 'rp-n' }, it.name), h('div', { class: 'rp-w' }, it.kind + (it.where ? ' · ' + it.where : '')))); }));
+  let x, y; const t = PAT.el;
+  if (t.isContentEditable) { const rc = caretRect() || t.getBoundingClientRect(); x = rc.left; y = rc.bottom + 6; } else { const rc = t.getBoundingClientRect(); x = rc.left + 8; y = rc.bottom + 4; }
+  const mh = Math.min(300, PAT.menu.scrollHeight + 4); placeEl(PAT.menu, x, y + mh < innerHeight ? y : Math.max(8, y - mh - 40));
+}
+function pplAtApply(it) {
+  const t = PAT.el, q = pplAtQuery(); if (!t || q == null) return pplAtClose();
+  const ref = it.ref, p = personById(ref.slice(2)); if (!p) return pplAtClose();
+  if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA') {
+    const a = PAT.start, b = a + 1 + q.length, ins = '@' + p.name + ' ';
+    t.value = t.value.slice(0, a) + ins + t.value.slice(b); t.setSelectionRange(a + ins.length, a + ins.length);
+    pplAtClose(); t.dispatchEvent(new Event('input', { bubbles: true }));
+  } else {
+    const r = document.createRange(); r.setStart(PAT.node, PAT.start); r.setEnd(PAT.node, PAT.start + 1 + q.length);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r); pplAtClose();
+    document.execCommand('insertHTML', false, `<a class="ilink mention" data-ref="u:${esc(p.id)}" contenteditable="false">@${esc(p.name)}</a>&nbsp;`);
+  }
+  pplDirty();
+}
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (PAT.el) { if (t === PAT.el || (PAT.el.contains && PAT.el.contains(t))) { pplAtDraw(); return; } pplAtClose(); }
+  if (e.inputType !== 'insertText' || e.data !== '@' || !pplAtOk(t) || (typeof MN !== 'undefined' && MN.open)) return;
+  if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA') {
+    const pos = t.selectionStart; if (pos == null) return; const prev = t.value[pos - 2];
+    if (pos === 1 || /\s/.test(prev || ' ')) { PAT.el = t; PAT.start = pos - 1; PAT.cur = 0; PAT.node = null; pplAtDraw(); }
+  } else {
+    const s = getSelection(); if (!s.rangeCount) return; const r = s.getRangeAt(0), n = r.startContainer;
+    if (n.nodeType !== 3 || r.startOffset < 1 || n.data[r.startOffset - 1] !== '@') return; const prev = n.data[r.startOffset - 2];
+    if (r.startOffset === 1 || /\s/.test(prev || ' ')) { PAT.el = t.isContentEditable ? (t.closest('[contenteditable="true"]') || t) : t; PAT.start = r.startOffset - 1; PAT.node = n; PAT.cur = 0; pplAtDraw(); }
+  }
+}, true);
+document.addEventListener('keydown', e => {
+  if (!PAT.menu || !PAT.el) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopImmediatePropagation(); const n = PAT.items.length; PAT.cur = (PAT.cur + (e.key === 'ArrowDown' ? 1 : -1) + n) % n; pplAtDraw(); return; }
+  if (e.key === 'Enter' || e.key === 'Tab') { const it = PAT.items[PAT.cur]; if (!it) return pplAtClose(); e.preventDefault(); e.stopImmediatePropagation(); pplAtApply(it); return; }
+  if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); pplAtClose(); }
+}, true);
+document.addEventListener('focusout', e => { if (PAT.el && (e.target === PAT.el)) setTimeout(() => { if (PAT.el && document.activeElement !== PAT.el) pplAtClose(); }, 120); }, true);
+document.addEventListener('selectionchange', () => { if (PAT.menu && pplAtQuery() == null) pplAtClose(); });
+
+/* ---- people picker: archive instead of delete, show photos ---- */
+peoplePop = function (anchor, current, onChange, single) {
+  closeTransient(); let cur = [...current];
+  const box = h('div', { class: 'ppl-pop' }), list = h('div', { class: 'ppl-list' }), inp = h('input', { class: 'tm-input', placeholder: 'Add a person…', 'aria-label': 'Add a person' });
+  const draw = () => {
+    list.innerHTML = '';
+    const ps = peopleList().filter(p => !p.archived || cur.includes(p.id));
+    for (const p of ps) {
+      const on = cur.includes(p.id);
+      list.append(h('div', { class: 'ppl-row' + (on ? ' on' : '') },
+        h('button', { class: 'ppl-pick', onclick: () => { cur = single ? (on ? [] : [p.id]) : (on ? cur.filter(x => x !== p.id) : [...cur, p.id]); onChange(cur); draw(); if (single) closeTransient(); } }, avatar(p, 'sm'), h('span', { class: 'ppl-n' }, p.name + (p.archived ? ' (archived)' : '')), on ? h('span', { class: 'ppl-ck', html: ICON.check }) : null),
+        h('button', { class: 'ppl-x', title: 'Archive: hide from lists. Mentions and notes stay. Restore from People.', 'aria-label': 'Archive ' + p.name, onclick: () => { checkpoint(); p.archived = true; save(); pplDirty(); draw(); toast(`${p.name} archived. Restore them from People.`); } }, '×')));
+    }
+    if (!ps.length) list.append(h('div', { class: 'muted ppl-empty' }, 'No people yet. Add a name below.'));
+  };
+  const add = () => { const p = addPerson(inp.value); if (!p) return; inp.value = ''; cur = single ? [p.id] : [...new Set([...cur, p.id])]; onChange(cur); draw(); if (single) closeTransient(); };
+  inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') add(); });
+  draw(); box.append(list, h('div', { class: 'ppl-add' }, inp, h('button', { class: 'btn', onclick: add }, 'Add')));
+  const p = h('div', { class: 'pop' }, box); document.body.append(p); const r = anchor.getBoundingClientRect(); placeEl(p, r.left, r.bottom + 4); setTimeout(() => inp.focus(), 0); return p;
+};
+
+/* ---- dialogs ---- */
+const pplField = (label, el, hint) => h('label', { class: 'ppl-f' }, h('span', null, label), el, hint ? h('em', null, hint) : null);
+function pplPhoto(file) {
+  return new Promise((res, rej) => { const img = new Image(), u = URL.createObjectURL(file); img.onload = () => { const s = 192, c = document.createElement('canvas'); c.width = c.height = s; const x = c.getContext('2d'), m = Math.min(img.width, img.height); x.drawImage(img, (img.width - m) / 2, (img.height - m) / 2, m, m, 0, 0, s, s); URL.revokeObjectURL(u); res(c.toDataURL('image/jpeg', .84)); }; img.onerror = () => { URL.revokeObjectURL(u); rej(new Error('That image could not be read')); }; img.src = u; });
+}
+function pplEditDlg(p, preGroup) {
+  const isNew = !p; const d = p ? { ...p } : { group: preGroup || (pplGroups()[0] || {}).id || '', color: PEOPLE_COLORS[peopleList().length % PEOPLE_COLORS.length] };
+  const inp = (k, ph, type) => { const i = h('input', { class: 'tm-input', type: type || 'text', placeholder: ph || '', value: d[k] || '' }); i.addEventListener('input', () => { d[k] = i.value; if (k === 'name') drawAv(); }); return i; };
+  const name = inp('name', 'Full name'), role = inp('role', 'e.g. Senior Cinematographer'), start = inp('start', '', 'date'), email = inp('email', 'name@company.com', 'email'), phone = inp('phone', 'Phone or extension');
+  const how = h('textarea', { class: 'tm-input ppl-how-in', rows: '3', placeholder: 'e.g. Wants the shot list 48 hours ahead. Strongest in low light.' }, d.how || ''); how.addEventListener('input', () => { d.how = how.value; });
+  const grp = h('select', { class: 'tm-input' }, h('option', { value: '' }, 'No group'), ...pplGroups().map(g => h('option', { value: g.id }, g.name))); grp.value = pplGroup(d.group) ? d.group : ''; grp.onchange = () => { d.group = grp.value; };
+  const avBox = h('div', { class: 'ppl-edav' });
+  const file = h('input', { type: 'file', accept: 'image/*', style: { display: 'none' } });
+  file.onchange = async () => { const f = file.files && file.files[0]; if (!f) return; try { d.photo = await pplPhoto(f); drawAv(); } catch (e) { toast(e.message); } };
+  const sw = h('div', { class: 'ppl-sw' });
+  const drawAv = () => { avBox.replaceChildren(pplAv({ name: d.name || '?', color: d.color, photo: d.photo }, 64), h('div', { class: 'ppl-edavb' }, h('button', { class: 'btn', onclick: () => file.click() }, d.photo ? 'Change photo' : 'Add photo'), d.photo ? h('button', { class: 'btn', onclick: () => { d.photo = null; drawAv(); } }, 'Remove') : null), file);
+    sw.replaceChildren(...PEOPLE_COLORS.map(c => h('button', { class: 'ppl-swb' + (d.color === c ? ' on' : ''), style: { background: c }, 'aria-label': 'Color ' + c, 'aria-pressed': String(d.color === c), onclick: () => { d.color = c; drawAv(); } }))); };
+  drawAv();
+  const err = h('div', { class: 'ppl-err', role: 'alert' });
+  const bg = modal([h('h3', null, isNew ? 'Add a person' : 'Edit ' + p.name),
+    h('div', { class: 'ppl-edgrid' }, h('div', { class: 'ppl-edl' }, avBox, sw),
+      h('div', { class: 'ppl-edr' }, pplField('Name', name), h('div', { class: 'ppl-two' }, pplField('Group', grp), pplField('Role', role)), h('div', { class: 'ppl-two' }, pplField('Start date', start, 'Shows time on the team'), pplField('Phone', phone)), pplField('Email', email), pplField('How they work best', how))),
+    err,
+    h('div', { class: 'ai-actions' }, h('button', { class: 'btn primary', onclick: () => {
+      const nm = String(d.name || '').trim(); if (!nm) { err.textContent = 'Add a name.'; name.focus(); return; }
+      const clash = peopleList().find(x => x !== p && x.name.toLowerCase() === nm.toLowerCase()); if (clash) { err.textContent = `${clash.name} is already in your people${clash.archived ? ' (archived)' : ''}. Use a different name, or merge them later.`; return; }
+      const f = { name: nm, group: d.group || '', role: (d.role || '').trim(), start: d.start || '', email: (d.email || '').trim(), phone: (d.phone || '').trim(), how: (d.how || '').trim(), photo: d.photo || null, color: d.color };
+      let tgt = p;
+      pplCommit(() => { if (isNew) tgt = pplCreate(f); else { const old = p.name; Object.assign(p, f); pplRename(p, old); } });
+      bg.remove(); if (isNew && tgt) { pplOpen(tgt.id); toast(`${tgt.name} added`); }
+    } }, isNew ? 'Add person' : 'Save'), h('button', { class: 'btn', onclick: () => bg.remove() }, 'Cancel'))]);
+  bg.querySelector('.modal').classList.add('ppl-modal'); setTimeout(() => name.focus(), 30);
+}
+function pplProjOptions() {
+  const ks = [...nvItems('projects'), ...nvItems('areas')].filter(refExists);
+  return ks.map(k => [k, refInfo(k).title + (wsKind(k) === 'areas' ? ' (area)' : '')]);
+}
+function pplNoteDlg(pid, note) {
+  const act = pplActive(); if (!act.length && !note) { toast('Add a person first'); return pplEditDlg(null); }
+  const owner = note ? peopleList().find(p => (p.notes || []).includes(note)) : null;
+  const d = { who: owner ? owner.id : pid || (act[0] && act[0].id), text: note ? note.text : '', mark: owner ? owner.marks['n:' + note.id] || null : null, priv: note ? !!note.priv : false, proj: note ? note.proj || '' : '' };
+  const who = h('select', { class: 'tm-input', 'aria-label': 'Person', disabled: note ? '' : null }, ...[...act, ...(owner && owner.archived ? [owner] : [])].map(p => h('option', { value: p.id }, p.name))); who.value = d.who || ''; who.onchange = () => { d.who = who.value; };
+  const ta = h('textarea', { class: 'tm-input ppl-nta', rows: '4', placeholder: 'What happened? Be specific: what they did and why it mattered.' }, d.text); ta.addEventListener('input', () => { d.text = ta.value; });
+  const seg = h('div', { class: 'ppl-seg', role: 'group', 'aria-label': 'Mark as' });
+  const drawSeg = () => seg.replaceChildren(...[['win', 'Win'], ['opp', 'Opportunity'], [null, 'Note']].map(([v, l]) => h('button', { class: 'ppl-mk ' + (v || 'nt') + (d.mark === v ? ' on' : ''), 'aria-pressed': String(d.mark === v), onclick: () => { d.mark = v; drawSeg(); } }, l)));
+  drawSeg();
+  const pv = h('button', { class: 'ppl-mk prv' + (d.priv ? ' on' : ''), 'aria-pressed': String(d.priv), title: 'Private notes show only on this person’s profile', onclick: () => { d.priv = !d.priv; pv.classList.toggle('on', d.priv); pv.setAttribute('aria-pressed', String(d.priv)); } }, h('span', { class: 'ppl-ic', html: sv('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>') }), 'Private');
+  const pj = h('select', { class: 'tm-input', 'aria-label': 'Project' }, h('option', { value: '' }, 'No project'), ...pplProjOptions().map(([k, l]) => h('option', { value: k }, l))); pj.value = d.proj; pj.onchange = () => { d.proj = pj.value; };
+  const save1 = () => {
+    const text = String(d.text || '').trim(); if (!text) { ta.focus(); return; }
+    const p = personById(d.who); if (!p) return;
+    pplCommit(() => {
+      pplNorm(p);
+      if (note) { Object.assign(note, { text, priv: d.priv, proj: d.proj || null }); if (d.mark) p.marks['n:' + note.id] = d.mark; else delete p.marks['n:' + note.id]; }
+      else { const n = { id: uid(), at: now(), text, priv: d.priv, proj: d.proj || null }; p.notes.unshift(n); if (d.mark) p.marks['n:' + n.id] = d.mark; }
+    });
+    bg.remove(); toast(note ? 'Note updated' : `Note saved to ${p.name}`);
+  };
+  ta.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save1(); } });
+  const bg = modal([h('h3', null, note ? 'Edit note' : 'Note about…'), pplField('Person', who), pplField('Note', ta), h('div', { class: 'ppl-nrow' }, seg, h('span', { class: 'hb-gap' }), pv), pplField('Project (optional)', pj),
+    h('div', { class: 'ai-actions' }, h('button', { class: 'btn primary', onclick: save1 }, note ? 'Save' : 'Save note'), h('button', { class: 'btn', onclick: () => bg.remove() }, 'Cancel'), h('span', { class: 'ppl-kbd' }, '⌘/Ctrl + Enter saves'))]);
+  bg.querySelector('.modal').classList.add('ppl-modal'); setTimeout(() => ta.focus(), 30);
+}
+function pplMergeDlg(p) {
+  const others = peopleList().filter(x => x !== p); if (!others.length) return toast('There is no one else to merge with');
+  const sel = h('select', { class: 'tm-input' }, ...others.map(x => h('option', { value: x.id }, x.name + (x.archived ? ' (archived)' : ''))));
+  const bg = modal([h('h3', null, 'Merge ' + p.name + ' into…'), h('p', { class: 'muted' }, `Everything tagged with ${p.name} (mentions, tasks, notes, Win and Opportunity marks, project roles) moves to the person you pick. ${p.name} is then removed.`), pplField('Keep', sel),
+    h('div', { class: 'ai-actions' }, h('button', { class: 'btn danger', onclick: () => { const to = personById(sel.value); bg.remove(); if (to) pplMerge(p, to); } }, 'Merge'), h('button', { class: 'btn', onclick: () => bg.remove() }, 'Cancel'))]);
+  bg.querySelector('.modal').classList.add('ppl-modal');
+}
+function pplPersonMenu(p, anchor) {
+  showMenuAt(anchor, [
+    { label: 'Edit profile', fn: () => pplEditDlg(p) },
+    { label: 'Note about ' + pplFirst(p), fn: () => pplNoteDlg(p.id) },
+    { label: 'Move to group', sub: [...pplGroups().map(g => ({ label: g.name, check: p.group === g.id, fn: () => pplCommit(() => { p.group = g.id; }) })), { label: 'No group', check: !pplGroup(p.group), fn: () => pplCommit(() => { p.group = ''; }) }] },
+    '-',
+    p.archived ? { label: 'Restore', fn: () => { pplCommit(() => { p.archived = false; }); toast(`${p.name} restored`); } } : { label: 'Archive', fn: () => { pplCommit(() => { p.archived = true; }); toast(`${p.name} archived. Mentions and notes stay.`); } },
+    { label: 'Merge into…', fn: () => pplMergeDlg(p) },
+    { label: 'Delete permanently…', danger: true, fn: () => confirmBox('Delete ' + p.name + '?', `Their notes, marks and profile are deleted. Mentions turn into “@Deleted person” and they are removed from tasks and projects. Archive instead to keep everything.`, 'Delete', () => pplDelete(p)) }
+  ]);
+}
+
+/* ---- People hub ---- */
+function pplCard(p) {
+  const s = pplStats(p), flag = !p.archived && s.last && Date.now() - s.last > 30 * 864e5 ? 'No note in ' + Math.floor((Date.now() - s.last) / 864e5) + ' days' : null;
+  return h('button', { class: 'ppl-card', 'data-pid': p.id, onclick: () => pplOpen(p.id), oncontextmenu: e => { e.preventDefault(); pplPersonMenu(p, e.currentTarget); } },
+    h('div', { class: 'ppl-ch' }, pplAv(p, 40), h('div', { class: 'ppl-cn' }, h('b', null, p.name), h('span', null, p.role || (pplGroup(p.group) || {}).name || ''))),
+    h('div', { class: 'ppl-chips' }, h('span', { class: 'ppl-chip win' }, pplPl(s.win, 'win', 'wins')), h('span', { class: 'ppl-chip opp' }, pplPl(s.opp, 'opportunity', 'opportunities')), h('span', { class: 'ppl-chip' }, pplPl(s.open, 'open task', 'open tasks')), flag ? h('span', { class: 'ppl-chip due' }, flag) : null),
+    h('div', { class: 'ppl-last' }, 'Last touched ' + pplAgo(s.last)));
+}
+function pplRow(p) {
+  const s = pplStats(p), ws = Object.entries(pplWsMap()).filter(([k, L]) => refExists(k) && (L || []).some(m => m.id === p.id)).map(([k]) => k);
+  return h('button', { class: 'ppl-rowi', 'data-pid': p.id, onclick: () => pplOpen(p.id), oncontextmenu: e => { e.preventDefault(); pplPersonMenu(p, e.currentTarget); } },
+    pplAv(p, 30), h('div', { class: 'ppl-cn' }, h('b', null, p.name), h('span', null, p.role || '')), ws.length ? h('span', { class: 'ppl-chip' }, refInfo(ws[0]).title + (ws.length > 1 ? ' +' + (ws.length - 1) : '')) : null, h('span', { class: 'ppl-rlast' }, pplAgo(s.last)));
+}
+function pplGroupMenu(g, anchor) {
+  showMenuAt(anchor, [
+    { label: 'Rename group', fn: () => { const bg = modal([h('h3', null, 'Rename group')]); const i = h('input', { class: 'tm-input', value: g.name }); const ok = () => { const v = i.value.trim(); if (!v) return; bg.remove(); pplCommit(() => { g.name = v.slice(0, 40); }); }; i.addEventListener('keydown', e => { if (e.key === 'Enter') ok(); }); bg.querySelector('.modal').append(i, h('div', { class: 'ai-actions' }, h('button', { class: 'btn primary', onclick: ok }, 'Rename'), h('button', { class: 'btn', onclick: () => bg.remove() }, 'Cancel'))); bg.querySelector('.modal').classList.add('ppl-modal'); setTimeout(() => { i.focus(); i.select(); }, 30); } },
+    { label: g.view === 'rows' ? 'Show as cards' : 'Show as rows', fn: () => pplCommit(() => { g.view = g.view === 'rows' ? 'cards' : 'rows'; }) },
+    { label: '+ Add person to ' + g.name, fn: () => pplEditDlg(null, g.id) },
+    '-',
+    { label: 'Delete group…', danger: true, fn: () => confirmBox('Delete the ' + g.name + ' group?', 'The people in it stay; they move to No group.', 'Delete group', () => pplCommit(() => { const L = pplGroups(); L.splice(L.indexOf(g), 1); for (const p of peopleList()) if (p.group === g.id) p.group = ''; if (PPL.grp === g.id) PPL.grp = 'all'; })) }
+  ]);
+}
+function pplNewGroup() {
+  const bg = modal([h('h3', null, 'New group')]); const i = h('input', { class: 'tm-input', placeholder: 'e.g. Vendors' });
+  const ok = () => { const v = i.value.trim(); if (!v) return; bg.remove(); pplCommit(() => { pplGroups().push({ id: uid(), name: v.slice(0, 40), view: 'rows' }); }); };
+  i.addEventListener('keydown', e => { if (e.key === 'Enter') ok(); });
+  bg.querySelector('.modal').append(i, h('div', { class: 'ai-actions' }, h('button', { class: 'btn primary', onclick: ok }, 'Add group'), h('button', { class: 'btn', onclick: () => bg.remove() }, 'Cancel'))); bg.querySelector('.modal').classList.add('ppl-modal'); setTimeout(() => i.focus(), 30);
+}
+function pplAttention() {
+  const out = [], g0 = pplGroups()[0], t0 = new Date(); t0.setHours(0, 0, 0, 0);
+  for (const p of pplActive()) {
+    if (g0 && p.group === g0.id) { const s = pplStats(p), base = s.last || p.createdAt || 0; if (base && Date.now() - base > 30 * 864e5) out.push({ p, at: 1e15 - base, t: 'No note about ' + pplFirst(p) + ' in ' + Math.floor((Date.now() - base) / 864e5) + ' days', s: s.last ? 'Last: ' + pplWhen(s.last) : 'Nothing tagged yet' }); }
+    if (p.start) { const s = parseYmd(p.start); let a = new Date(t0.getFullYear(), s.getMonth(), s.getDate()); if (a < t0) a = new Date(t0.getFullYear() + 1, s.getMonth(), s.getDate()); const days = Math.round((a - t0) / 864e5), yrs = a.getFullYear() - s.getFullYear(); if (yrs >= 1 && days <= 14) out.push({ p, at: days, t: pplFirst(p) + ' · ' + pplPl(yrs, 'year', 'years') + ' on the team', s: 'Work anniversary ' + (days === 0 ? 'today' : a.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })) }); }
+  }
+  return out.sort((a, b) => a.at - b.at).slice(0, 5);
+}
+function pplQuick() {
+  const act = pplActive(), d = { who: act[0] && act[0].id, mark: null, priv: false };
+  if (!act.length) return null;
+  const who = h('select', { class: 'tm-input', 'aria-label': 'Person' }, ...act.map(p => h('option', { value: p.id }, p.name))); who.onchange = () => { d.who = who.value; };
+  const ta = h('textarea', { class: 'tm-input ppl-nta', rows: '3', placeholder: 'Type a note…', 'aria-label': 'Note' });
+  const seg = h('div', { class: 'ppl-seg' }); const drawSeg = () => seg.replaceChildren(...[['win', 'Win'], ['opp', 'Opportunity'], [null, 'Note']].map(([v, l]) => h('button', { class: 'ppl-mk ' + (v || 'nt') + (d.mark === v ? ' on' : ''), 'aria-pressed': String(d.mark === v), onclick: () => { d.mark = v; drawSeg(); } }, l))); drawSeg();
+  const pv = h('button', { class: 'ppl-mk prv', 'aria-pressed': 'false', onclick: () => { d.priv = !d.priv; pv.classList.toggle('on', d.priv); pv.setAttribute('aria-pressed', String(d.priv)); } }, 'Private');
+  const go = () => { const text = ta.value.trim(), p = personById(d.who); if (!text || !p) { ta.focus(); return; } pplCommit(() => { pplNorm(p); const n = { id: uid(), at: now(), text, priv: d.priv, proj: null }; p.notes.unshift(n); if (d.mark) p.marks['n:' + n.id] = d.mark; }); toast(`Note saved to ${p.name}`); };
+  ta.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); go(); } });
+  return h('section', { class: 'ppl-panel ppl-quick' }, h('div', { class: 'ppl-eh' }, 'Quick note'), who, ta, h('div', { class: 'ppl-nrow' }, seg, h('span', { class: 'hb-gap' }), pv), h('div', { class: 'ppl-nrow' }, h('span', { class: 'ppl-muted' }, 'Files to the person, dated today'), h('span', { class: 'hb-gap' }), h('button', { class: 'hb-btn hb-solid', onclick: go }, 'Save')));
+}
+function pplHub() {
+  const all = peopleList().map(pplNorm), act = all.filter(p => !p.archived), arch = all.filter(p => p.archived), G = pplGroups(), q = PPL.q.trim().toLowerCase();
+  if (PPL.grp !== 'all' && PPL.grp !== 'none' && !pplGroup(PPL.grp)) PPL.grp = 'all';
+  const match = p => !q || (p.name + ' ' + (p.role || '') + ' ' + (p.email || '')).toLowerCase().includes(q);
+  const search = h('input', { class: 'hb-search', type: 'search', placeholder: 'Search people', 'aria-label': 'Search people', value: PPL.q });
+  search.addEventListener('input', () => { PPL.q = search.value; const pos = search.selectionStart; hbRender(); const s2 = $('.dashview.hub-people .hb-search'); if (s2) { s2.focus(); try { s2.setSelectionRange(pos, pos); } catch (_) { } } });
+  const seg = h('div', { class: 'hb-tabs ppl-gseg', role: 'group', 'aria-label': 'Group' }, ...[['all', 'All'], ...G.map(g => [g.id, g.name])].map(([v, l]) => h('button', { class: PPL.grp === v ? 'on' : '', 'aria-pressed': String(PPL.grp === v), onclick: () => { PPL.grp = v; hbRender(); } }, l)));
+  const head = h('div', { class: 'ppl-top' }, hbHead(['People', act.length], G.length + ' group' + (G.length === 1 ? '' : 's') + ' · everything you tag a person in lands on their page', pplPrivBtn(), hbBtn('Note about…', () => pplNoteDlg()), hbBtn('+ Person', () => pplEditDlg(null, PPL.grp !== 'all' ? PPL.grp : null), 'hb-solid')), h('div', { class: 'hb-tools' }, search, seg));
+  const secs = [];
+  const sec = (g, ps) => {
+    const rows = g && g.view === 'rows';
+    const body = ps.length ? h('div', { class: rows ? 'ppl-rows' : 'ppl-grid' }, ...ps.map(rows ? pplRow : pplCard)) : h('div', { class: 'ppl-empty' }, q ? 'No one matches.' : 'No one here yet. ', !q && g ? h('button', { class: 'ppl-lnk', onclick: () => pplEditDlg(null, g.id) }, 'Add someone') : null);
+    if (!rows && !q && g) body.append(h('button', { class: 'ppl-card ppl-addc', onclick: () => pplEditDlg(null, g.id) }, '+ Add to ' + g.name));
+    return h('section', { class: 'ppl-panel ppl-sec' }, h('div', { class: 'ppl-sh' }, h('b', null, g ? g.name : 'No group'), h('span', null, pplPl(ps.length, 'person', 'people') + (g && g.view !== 'rows' ? ' · sorted by last touched' : '')), h('span', { class: 'hb-gap' }), g ? h('button', { class: 'ppl-more', title: 'Group options', 'aria-label': g.name + ' options', onclick: e => pplGroupMenu(g, e.currentTarget) }, '⋯') : null), body);
+  };
+  const byLast = (a, b) => pplStats(b).last - pplStats(a).last || a.name.localeCompare(b.name);
+  for (const g of G) { if (PPL.grp !== 'all' && PPL.grp !== g.id) continue; const ps = act.filter(p => p.group === g.id && match(p)).sort(g.view === 'rows' ? (a, b) => a.name.localeCompare(b.name) : byLast); if (ps.length || !q) secs.push(sec(g, ps)); }
+  const loose = act.filter(p => !pplGroup(p.group) && match(p)).sort((a, b) => a.name.localeCompare(b.name));
+  if (PPL.grp === 'all' && loose.length) secs.push(sec(null, loose));
+  if (!act.length && !arch.length) secs.splice(0, secs.length, h('section', { class: 'ppl-panel ppl-hello' }, h('b', null, 'Start your people list'), h('p', null, 'Add your team and the people you work with. Then type @ and a name in any page, note, journal entry or task to tag them; it all lands on their profile.'), h('div', { class: 'hb-row', style: { justifyContent: 'flex-start' } }, hbBtn('+ Add a person', () => pplEditDlg(null), 'hb-solid'), hbBtn('New group', pplNewGroup))));
+  else secs.push(h('div', { class: 'ppl-foot' }, hbBtn('+ New group', pplNewGroup), arch.length ? h('button', { class: 'ppl-lnk', 'aria-expanded': String(PPL.arch), onclick: () => { PPL.arch = !PPL.arch; hbRender(); } }, (PPL.arch ? 'Hide' : 'Show') + ' archived (' + arch.length + ')') : null));
+  if (PPL.arch && arch.length) secs.push(h('section', { class: 'ppl-panel ppl-sec ppl-archs' }, h('div', { class: 'ppl-sh' }, h('b', null, 'Archived'), h('span', null, 'Hidden from pickers. Mentions and notes stay.')), h('div', { class: 'ppl-rows' }, ...arch.filter(match).map(pplRow))));
+  const att = pplAttention();
+  const side = h('aside', { class: 'ppl-side' },
+    h('section', { class: 'ppl-panel' }, h('div', { class: 'ppl-eh' }, 'Needs attention'), att.length ? h('div', { class: 'ppl-nudges' }, ...att.map(a => h('button', { class: 'ppl-nudge', onclick: () => pplOpen(a.p.id) }, pplAv(a.p, 28), h('div', null, h('b', null, a.t), h('span', null, a.s))))) : h('p', { class: 'ppl-muted' }, act.length ? 'All caught up.' : 'Nothing yet.')),
+    pplQuick());
+  return h('div', { class: 'hb-page ppl-page' }, head, h('div', { class: 'ppl-lay' }, h('div', { class: 'ppl-main' }, ...secs), side));
+}
+
+/* ---- profile ---- */
+const PPL_KIND_IC = {
+  page: '<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/>', journal: '<path d="M5 4h12a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2z"/><path d="M9 8h6"/>', card: '<path d="M5 6h14M5 10h14M5 14h14M5 18h9"/>',
+  task: '<circle cx="12" cy="12" r="8"/><path d="m8.5 12 2.5 2.5 4.5-5"/>', row: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 10h16M10 10v9"/>', note: '<path d="M4 20h4L19 9l-4-4L4 16z"/>'
+};
+function pplItemEl(p, it) {
+  const lock = it.priv ? h('span', { class: 'ppl-chip prv' }, h('span', { class: 'ppl-ic', html: sv('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>') }), 'Private') : null;
+  const body = it.kind === 'note' ? it.text : it.html ? pplSnip(pplText(it.html), p) : '';
+  const title = it.kind === 'task' ? pplRich(it.title) : it.title;
+  const sens = it.kind === 'note' || !!it.mark;
+  const marks = h('div', { class: 'ppl-mks' }, ...[['win', 'Win'], ['opp', 'Opportunity']].map(([v, l]) => h('button', { class: 'ppl-mk ' + v + (it.mark === v ? ' on' : ''), 'aria-pressed': String(it.mark === v), title: it.mark === v ? 'Unmark' : 'Mark as ' + l, onclick: e => { e.stopPropagation(); pplSetMark(p, it.key, v); } }, l)),
+    it.kind === 'note' ? h('button', { class: 'ppl-more', title: 'Note options', 'aria-label': 'Note options', onclick: e => { e.stopPropagation(); showMenuAt(e.currentTarget, [{ label: 'Edit', fn: () => pplNoteDlg(null, it.note) }, { label: it.note.priv ? 'Make visible' : 'Make private', fn: () => pplCommit(() => { it.note.priv = !it.note.priv; }) }, '-', { label: 'Delete note', danger: true, fn: () => confirmBox('Delete this note?', 'This cannot be undone except with Undo.', 'Delete', () => pplCommit(() => { pplNorm(p); p.notes.splice(p.notes.indexOf(it.note), 1); delete p.marks[it.key]; })) }]); } }, '⋯') : null);
+  const open = () => { if (it.kind === 'note') return pplNoteDlg(null, it.note); it.open && it.open(); };
+  return h('div', { class: 'ppl-it ' + (it.mark || '') + (it.kind === 'task' && it.done ? ' done' : ''), role: 'button', tabindex: '0', onclick: open, onkeydown: e => { if (e.key === 'Enter' && e.target === e.currentTarget) open(); } },
+    h('span', { class: 'ppl-iic', html: sv(PPL_KIND_IC[it.kind] || PPL_KIND_IC.page) }),
+    h('div', { class: 'ppl-ib' }, h('div', { class: 'ppl-it1' }, h('b', null, title), lock), h('div', { class: 'ppl-iw' }, it.where + ' · ' + pplWhen(it.at)), body ? h('div', { class: 'ppl-isn' + (sens ? ' ppl-sens' : '') }, it.kind === 'note' ? body : pplRich(body)) : null),
+    marks);
+}
+const PPL_FILT = [['all', 'All', () => true], ['mentions', 'Mentions', it => ['page', 'journal', 'card', 'row'].includes(it.kind)], ['tasks', 'Tasks', it => it.kind === 'task'], ['notes', 'Notes', it => it.kind === 'note'], ['marked', 'Marked only', it => !!it.mark]];
+function pplTimeline(p, its) {
+  const f = (PPL_FILT.find(x => x[0] === PPL.filt) || PPL_FILT[0])[2], L = its.filter(f);
+  const chips = h('div', { class: 'ppl-filt', role: 'group', 'aria-label': 'Show' }, ...PPL_FILT.map(([v, l, fn]) => h('button', { class: 'ppl-fc' + (PPL.filt === v ? ' on' : ''), 'aria-pressed': String(PPL.filt === v), onclick: () => { PPL.filt = v; hbRender(); } }, l, h('em', null, String(its.filter(fn).length)))));
+  const out = [chips]; let mo = '';
+  for (const it of L) { const d = new Date(it.at || 0), m = d.toLocaleDateString(undefined, d.getFullYear() === new Date().getFullYear() ? { month: 'long' } : { month: 'long', year: 'numeric' }); if (m !== mo) { mo = m; out.push(h('div', { class: 'ppl-mo' }, m)); } out.push(pplItemEl(p, it)); }
+  if (!L.length) out.push(h('div', { class: 'ppl-empty' }, its.length ? 'Nothing here with this filter.' : `Nothing tagged yet. Type @${pplFirst(p)} in a page, note, journal entry or task, assign them a task, or add a note.`));
+  return h('section', { class: 'ppl-panel ppl-tl' }, ...out);
+}
+function pplProjects(p, its) {
+  const ws = pplWsMap(), out = new Map();
+  for (const [k, L] of Object.entries(ws)) { if (!refExists(k)) continue; const m = (L || []).find(x => x.id === p.id); if (m) out.set(k, { k, role: m.role || '', member: true, tasks: 0 }); }
+  const tk = new Set(its.filter(it => it.kind === 'task').map(it => it.e && it.e.key));
+  if (tk.size) for (const k of [...nvItems('projects'), ...nvItems('areas')]) { if (!refExists(k)) continue; let n = 0; try { for (const e of pdTasks(k)) if (tk.has(e.key)) n++; } catch (_) { } if (n) { const o = out.get(k) || { k, role: '', member: false, tasks: 0 }; o.tasks = n; out.set(k, o); } }
+  return [...out.values()].sort((a, b) => (b.member - a.member) || b.tasks - a.tasks);
+}
+function pplSetRole(key, pid, role) { const L = pplWsMap()[key] || []; const m = L.find(x => x.id === pid); if (m) { m.role = role; save(); pplDirty(); } }
+function pplProfile(p) {
+  pplNorm(p); const its = pplItems(p.id), s = pplStats(p), g = pplGroup(p.group), projs = pplProjects(p, its), tasks = its.filter(it => it.kind === 'task'), notes = its.filter(it => it.kind === 'note');
+  const back = h('button', { class: 'ppl-back', onclick: () => { PPL.cur = null; hbRender(); } }, '← People');
+  const meta = [p.role, pplTenure(p), p.email, p.phone].filter(Boolean);
+  const head = h('section', { class: 'ppl-panel ppl-phead' },
+    h('div', { class: 'ppl-pht' }, pplAv(p, 72),
+      h('div', { class: 'ppl-phm' }, h('div', { class: 'ppl-phn' }, h('h2', null, p.name), g ? h('span', { class: 'ppl-chip' }, g.name) : null, p.archived ? h('span', { class: 'ppl-chip due' }, 'Archived') : null),
+        meta.length ? h('div', { class: 'ppl-phs' }, meta.join(' · ')) : h('button', { class: 'ppl-lnk', onclick: () => pplEditDlg(p) }, 'Add role, start date and contact'),
+        h('div', { class: 'ppl-how' }, h('span', { class: 'ppl-eh' }, 'How they work best'), p.how ? h('span', { class: 'ppl-sens' }, p.how) : h('button', { class: 'ppl-lnk', onclick: () => pplEditDlg(p) }, 'Add a note on how they work best'))),
+      h('div', { class: 'ppl-pha' }, h('div', { class: 'hb-row' }, hbBtn('Note about ' + pplFirst(p), () => pplNoteDlg(p.id), 'hb-solid'), hbBtn('Edit', () => pplEditDlg(p)), h('button', { class: 'hb-btn ppl-more', title: 'More', 'aria-label': 'More options for ' + p.name, onclick: e => pplPersonMenu(p, e.currentTarget) }, '⋯')), pplPrivBtn(),
+        h('div', { class: 'ppl-qs' }, h('span', { class: 'ppl-chip win' }, pplPl(s.win, 'win', 'wins')), h('span', { class: 'ppl-chip opp' }, pplPl(s.opp, 'opportunity', 'opportunities')), h('span', { class: 'ppl-muted' }, 'this quarter')))),
+    h('div', { class: 'ppl-tabs', role: 'tablist' }, ...[['timeline', 'Timeline', its.length], ['projects', 'Projects', projs.length], ['tasks', 'Tasks', tasks.length], ['notes', 'Notes', notes.length]].map(([v, l, n]) => h('button', { role: 'tab', class: PPL.tab === v ? 'on' : '', 'aria-selected': String(PPL.tab === v), onclick: () => { PPL.tab = v; hbRender(); } }, l, h('em', null, String(n))))));
+  let main;
+  if (PPL.tab === 'projects') {
+    main = h('section', { class: 'ppl-panel' }, h('div', { class: 'ppl-sh' }, h('b', null, 'Projects and areas'), h('span', null, 'Roles come from “People on this project” on each Overview')),
+      projs.length ? h('div', { class: 'ppl-rows' }, ...projs.map(o => { const role = h('input', { class: 'ppl-role', value: o.role, placeholder: o.member ? 'Role on this project' : 'Not added to this project', disabled: o.member ? null : '', 'aria-label': 'Role on ' + refInfo(o.k).title }); role.addEventListener('change', () => pplSetRole(o.k, p.id, role.value.trim())); role.addEventListener('click', e => e.stopPropagation());
+        return h('div', { class: 'ppl-prow' }, h('i', { style: { background: hbColor(o.k, refInfo(o.k)) } }), h('button', { class: 'ppl-plink', onclick: () => wsOpen(o.k) }, refInfo(o.k).title, h('span', null, wsKind(o.k) === 'areas' ? 'Area' : 'Project')), role, h('span', { class: 'ppl-muted' }, o.tasks ? pplPl(o.tasks, 'task', 'tasks') : '')); })) : h('div', { class: 'ppl-empty' }, `Not on any projects yet. Add ${pplFirst(p)} under “People on this project” on a project’s Overview, or assign them a task.`));
+  } else if (PPL.tab === 'tasks') {
+    const open = tasks.filter(t => !t.done).sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999')), done = tasks.filter(t => t.done);
+    main = h('section', { class: 'ppl-panel ppl-tl' }, h('div', { class: 'ppl-mo' }, 'Open · ' + open.length), ...(open.length ? open.map(it => pplItemEl(p, it)) : [h('div', { class: 'ppl-empty' }, 'No open tasks.')]), h('div', { class: 'ppl-mo' }, 'Done · ' + done.length), ...done.slice(0, 60).map(it => pplItemEl(p, it)));
+  } else if (PPL.tab === 'notes') {
+    main = h('section', { class: 'ppl-panel ppl-tl' }, h('div', { class: 'ppl-sh' }, h('b', null, 'Notes'), h('span', null, 'Only you see these. Private ones never leave this page.'), h('span', { class: 'hb-gap' }), hbBtn('+ Note', () => pplNoteDlg(p.id), 'hb-solid')), ...(notes.length ? notes.map(it => pplItemEl(p, it)) : [h('div', { class: 'ppl-empty' }, 'No notes yet.')]));
+  } else main = pplTimeline(p, its);
+  const openT = tasks.filter(t => !t.done).sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
+  const rail = PPL.tab === 'timeline' ? h('aside', { class: 'ppl-side' },
+    h('section', { class: 'ppl-panel' }, h('div', { class: 'ppl-eh' }, 'Projects'), projs.length ? h('div', { class: 'ppl-rl' }, ...projs.slice(0, 6).map(o => h('button', { class: 'ppl-rli', onclick: () => wsOpen(o.k) }, h('i', { style: { background: hbColor(o.k, refInfo(o.k)) } }), h('span', null, refInfo(o.k).title), h('em', null, o.role || (o.tasks ? pplPl(o.tasks, 'task', 'tasks') : ''))))) : h('p', { class: 'ppl-muted' }, 'None yet.')),
+    h('section', { class: 'ppl-panel' }, h('div', { class: 'ppl-eh' }, 'Open tasks · ' + openT.length), openT.length ? h('div', { class: 'ppl-rl' }, ...openT.slice(0, 6).map(it => h('button', { class: 'ppl-rli', onclick: () => it.open() }, h('span', { class: 'ppl-cb' }), h('span', null, it.title), h('em', { class: entryLate(it.e) ? 'late' : '' }, it.due ? fmtDue(it.due) : '')))) : h('p', { class: 'ppl-muted' }, 'Nothing open.'), openT.length > 6 ? h('button', { class: 'ppl-lnk', onclick: () => { PPL.tab = 'tasks'; hbRender(); } }, '+' + (openT.length - 6) + ' more') : null)) : null;
+  return h('div', { class: 'hb-page ppl-page ppl-prof' }, back, head, h('div', { class: 'ppl-lay' + (rail ? '' : ' one') }, h('div', { class: 'ppl-main' }, main), rail));
+}
+function pplPage(ov) {
+  if (PPL.cur && !personById(PPL.cur)) PPL.cur = null;
+  pplDirty();
+  ov.replaceChildren(PPL.cur ? pplProfile(personById(PPL.cur)) : pplHub());
+  ov.classList.toggle('ppl-privon', pplPriv());
+}
+{ const _hr = hbRender; hbRender = function () {
+  if (hbOpen() === 'people') { const ov = $('.dashview.hubview'), y = ov && ov.querySelector('.hb-page')?.scrollTop || 0; if (ov) { try { pplPage(ov); } catch (e) { console.warn(e); ov.replaceChildren(h('div', { class: 'hb-empty' }, h('b', null, 'People could not be shown'), h('span', null, String(e.message || e)))); } const pg = ov && ov.querySelector('.hb-page'); if (pg) pg.scrollTop = y; } return; }
+  return _hr.apply(this, arguments);
+}; }
+
+/* sidebar: People under Areas; top bar */
+{ const _ng = nvGroup; nvGroup = function () {
+  const r = _ng.apply(this, arguments);
+  try {
+    const flow = [...$$('#sbDyn .sb-sec')].find(x => x.querySelector(':scope > .sb-h')?.textContent === 'Flow');
+    if (flow) {
+      let b = flow.querySelector('[data-nv=people]'); if (!b) { b = sbNav('people'); b.onclick = () => { PPL.cur = null; openHub('people'); if (isMobileSb()) toggleSidebar(false); }; let res = flow.querySelector('[data-nv=resources]'); while (res && res.parentElement && res.parentElement !== flow) res = res.parentElement; if (res && res.parentElement === flow) res.before(b); else flow.append(b); }
+      const on = hbOpen() === 'people'; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    }
+  } catch (e) { console.warn(e); }
+  return r;
+}; }
+{ const _tb = nvTopBar; nvTopBar = function () {
+  const r = _tb.apply(this, arguments);
+  try { const bar = $('#sbTop'); if (bar && !bar.querySelector('[data-nvt=people]')) { const after = [...bar.querySelectorAll('.nvt')].find(x => x.textContent.startsWith('Areas')); const b = h('button', { class: 'nvt' + (hbOpen() === 'people' ? ' on' : ''), 'data-nvt': 'people', onclick: () => { PPL.cur = null; openHub('people'); scheduleSidebar(); } }, 'People'); if (after) after.after(b); } } catch (_) { }
+  return r;
+}; }
+
+/* ---- projects and areas: People on this project ---- */
+function pplWsCard(key) {
+  const kind = wsKind(key) === 'areas' ? 'area' : 'project', L = pplWs(key);
+  const set = ids => { checkpoint(); const m = pplWsMap(), old = m[key] || []; m[key] = ids.map(id => old.find(x => x.id === id) || { id, role: '' }); save(); pplDirty(); hbRender(); };
+  const add = h('button', { class: 'hb-btn', onclick: e => peoplePop(e.currentTarget, L.map(m => m.id), set) }, '+ Add');
+  const grid = L.length ? h('div', { class: 'ppl-wsg' }, ...L.map(m => { const p = personById(m.id); const role = h('input', { class: 'ppl-role', value: m.role || '', placeholder: 'Role', 'aria-label': p.name + ' role on this ' + kind }); role.addEventListener('change', () => pplSetRole(key, p.id, role.value.trim()));
+    return h('div', { class: 'ppl-wsm' }, h('button', { class: 'ppl-wsp', title: 'Open ' + p.name, onclick: () => pplOpen(p.id) }, pplAv(p, 30)), h('div', { class: 'ppl-wsn' }, h('button', { class: 'ppl-plink', onclick: () => pplOpen(p.id) }, p.name), role), h('button', { class: 'ppl-x2', title: 'Remove from this ' + kind, 'aria-label': 'Remove ' + p.name, onclick: () => set(L.filter(x => x.id !== m.id).map(x => x.id)) }, '×')); }))
+    : h('div', { class: 'wsp-empty' }, h('span', null, `Add the people working on this ${kind}. It shows on their profile.`));
+  return wsCard('ppl-ws', wsHead('People on this ' + kind, L.length ? pplPl(L.length, 'person', 'people') : 'Who works on this', add), grid);
+}
+{ const _ov = wsOverview; wsOverview = function (key) {
+  const el = _ov.apply(this, arguments);
+  try { const root = el.classList && el.classList.contains('wsp-ov') ? el : el.querySelector('.wsp-ov'), side = root && root.querySelector(':scope > .wsp-side'), col = side || (root && root.querySelector(':scope > .wsp-col')); if (col) { const c = pplWsCard(key); if (side) side.prepend(c); else col.append(c); } } catch (e) { console.warn('people card', e); }
+  return el;
+}; }
+
+/* ---- Tasks: filter by person ---- */
+kb.who = kb.who || 'all';
+function pplTaskMatch(e) {
+  if (!kb.who || kb.who === 'all') return true;
+  if (!PPL.nr || Date.now() - PPL.nrAt > 500) { PPL.nr = pplNameRe(); PPL.nrAt = Date.now(); }
+  return pplTaskIds(e, PPL.nr).has(kb.who);
+}
+function pplWhoSel() {
+  const ps = pplActive(); if (!ps.length) { kb.who = 'all'; return null; }
+  if (kb.who !== 'all' && !personById(kb.who)) kb.who = 'all';
+  const sel = h('select', { class: 'hb-sel', 'aria-label': 'Person' }, h('option', { value: 'all' }, 'Everyone'), ...ps.map(p => h('option', { value: p.id }, p.name)));
+  sel.value = kb.who; sel.onchange = () => { kb.who = sel.value; kbBody(); }; return sel;
+}
+
+document.body.classList.toggle('ppl-priv', pplPriv());
 
 init().then(() => { const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });
