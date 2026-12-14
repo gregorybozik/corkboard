@@ -20264,7 +20264,7 @@ function pplProjOptions() {
 function pplNoteDlg(pid, note) {
   const act = pplActive(); if (!act.length && !note) { toast('Add a person first'); return pplEditDlg(null); }
   const owner = note ? peopleList().find(p => (p.notes || []).includes(note)) : null;
-  const d = { who: owner ? owner.id : pid || (act[0] && act[0].id), text: note ? note.text : '', mark: owner ? owner.marks['n:' + note.id] || null : null, priv: note ? !!note.priv : false, proj: note ? note.proj || '' : '' };
+  const d = { who: owner ? owner.id : pid || (act[0] && act[0].id), text: note ? note.text : '', mark: owner ? owner.marks['n:' + note.id] || null : null, priv: note ? !!note.priv : false, proj: note ? note.proj || '' : '', skill: note && note.skill && typeof pplSkill === 'function' && pplSkill(note.skill) ? note.skill : '' };
   const who = h('select', { class: 'tm-input', 'aria-label': 'Person', disabled: note ? '' : null }, ...[...act, ...(owner && owner.archived ? [owner] : [])].map(p => h('option', { value: p.id }, p.name))); who.value = d.who || ''; who.onchange = () => { d.who = who.value; };
   const ta = h('textarea', { class: 'tm-input ppl-nta', rows: '4', placeholder: 'What happened? Be specific: what they did and why it mattered.' }, d.text); ta.addEventListener('input', () => { d.text = ta.value; });
   const seg = h('div', { class: 'ppl-seg', role: 'group', 'aria-label': 'Mark as' });
@@ -20272,18 +20272,19 @@ function pplNoteDlg(pid, note) {
   drawSeg();
   const pv = h('button', { class: 'ppl-mk prv' + (d.priv ? ' on' : ''), 'aria-pressed': String(d.priv), title: 'Private notes show only on this person’s profile', onclick: () => { d.priv = !d.priv; pv.classList.toggle('on', d.priv); pv.setAttribute('aria-pressed', String(d.priv)); } }, h('span', { class: 'ppl-ic', html: sv('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>') }), 'Private');
   const pj = h('select', { class: 'tm-input', 'aria-label': 'Project' }, h('option', { value: '' }, 'No project'), ...pplProjOptions().map(([k, l]) => h('option', { value: k }, l))); pj.value = d.proj; pj.onchange = () => { d.proj = pj.value; };
+  const sk = h('select', { class: 'tm-input', 'aria-label': 'Skill' }, h('option', { value: '' }, 'No skill'), ...(typeof pplSkills === 'function' ? pplSkills() : []).map(k => h('option', { value: k.id }, k.name))); sk.value = d.skill; sk.onchange = () => { d.skill = sk.value; };
   const save1 = () => {
     const text = String(d.text || '').trim(); if (!text) { ta.focus(); return; }
     const p = personById(d.who); if (!p) return;
     pplCommit(() => {
       pplNorm(p);
-      if (note) { Object.assign(note, { text, priv: d.priv, proj: d.proj || null }); if (d.mark) p.marks['n:' + note.id] = d.mark; else delete p.marks['n:' + note.id]; }
-      else { const n = { id: uid(), at: now(), text, priv: d.priv, proj: d.proj || null }; p.notes.unshift(n); if (d.mark) p.marks['n:' + n.id] = d.mark; }
+      if (note) { Object.assign(note, { text, priv: d.priv, proj: d.proj || null, skill: d.skill || null }); if (d.mark) p.marks['n:' + note.id] = d.mark; else delete p.marks['n:' + note.id]; }
+      else { const n = { id: uid(), at: now(), text, priv: d.priv, proj: d.proj || null, skill: d.skill || null }; p.notes.unshift(n); if (d.mark) p.marks['n:' + n.id] = d.mark; }
     });
     bg.remove(); toast(note ? 'Note updated' : `Note saved to ${p.name}`);
   };
   ta.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save1(); } });
-  const bg = modal([h('h3', null, note ? 'Edit note' : 'Note about…'), pplField('Person', who), pplField('Note', ta), h('div', { class: 'ppl-nrow' }, seg, h('span', { class: 'hb-gap' }), pv), pplField('Project (optional)', pj),
+  const bg = modal([h('h3', null, note ? 'Edit note' : 'Note about…'), pplField('Person', who), pplField('Note', ta), h('div', { class: 'ppl-nrow' }, seg, h('span', { class: 'hb-gap' }), pv), h('div', { class: 'ppl-two' }, pplField('Project (optional)', pj), pplField('Skill (optional)', sk, 'Groups notes into themes')),
     h('div', { class: 'ai-actions' }, h('button', { class: 'btn primary', onclick: save1 }, note ? 'Save' : 'Save note'), h('button', { class: 'btn', onclick: () => bg.remove() }, 'Cancel'), h('span', { class: 'ppl-kbd' }, '⌘/Ctrl + Enter saves'))]);
   bg.querySelector('.modal').classList.add('ppl-modal'); setTimeout(() => ta.focus(), 30);
 }
@@ -20389,9 +20390,9 @@ const PPL_KIND_IC = {
 };
 function pplItemEl(p, it) {
   const lock = it.priv ? h('span', { class: 'ppl-chip prv' }, h('span', { class: 'ppl-ic', html: sv('<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>') }), 'Private') : null;
-  const body = it.kind === 'note' ? it.text : it.html ? pplSnip(pplText(it.html), p) : '';
+  const body = it.kind === 'note' || it.kind === 'goal' ? it.text : it.html ? pplSnip(pplText(it.html), p) : '';
   const title = it.kind === 'task' ? pplRich(it.title) : it.title;
-  const sens = it.kind === 'note' || !!it.mark;
+  const sens = it.kind === 'note' || it.kind === 'goal' || !!it.mark;
   const marks = h('div', { class: 'ppl-mks' }, ...[['win', 'Win'], ['opp', 'Opportunity']].map(([v, l]) => h('button', { class: 'ppl-mk ' + v + (it.mark === v ? ' on' : ''), 'aria-pressed': String(it.mark === v), title: it.mark === v ? 'Unmark' : 'Mark as ' + l, onclick: e => { e.stopPropagation(); pplSetMark(p, it.key, v); } }, l)),
     it.kind === 'note' ? h('button', { class: 'ppl-more', title: 'Note options', 'aria-label': 'Note options', onclick: e => { e.stopPropagation(); showMenuAt(e.currentTarget, [{ label: 'Edit', fn: () => pplNoteDlg(null, it.note) }, { label: it.note.priv ? 'Make visible' : 'Make private', fn: () => pplCommit(() => { it.note.priv = !it.note.priv; }) }, '-', { label: 'Delete note', danger: true, fn: () => confirmBox('Delete this note?', 'This cannot be undone except with Undo.', 'Delete', () => pplCommit(() => { pplNorm(p); p.notes.splice(p.notes.indexOf(it.note), 1); delete p.marks[it.key]; })) }]); } }, '⋯') : null);
   const open = () => { if (it.kind === 'note') return pplNoteDlg(null, it.note); it.open && it.open(); };
@@ -20463,7 +20464,7 @@ function pplPage(ov) {
   try {
     const flow = [...$$('#sbDyn .sb-sec')].find(x => x.querySelector(':scope > .sb-h')?.textContent === 'Flow');
     if (flow) {
-      let b = flow.querySelector('[data-nv=people]'); if (!b) { b = sbNav('people'); b.onclick = () => { PPL.cur = null; openHub('people'); if (isMobileSb()) toggleSidebar(false); }; let res = flow.querySelector('[data-nv=resources]'); while (res && res.parentElement && res.parentElement !== flow) res = res.parentElement; if (res && res.parentElement === flow) res.before(b); else flow.append(b); }
+      let b = flow.querySelector('[data-nv=people]'); if (!b) { b = sbNav('people'); b.addEventListener('click', () => { PPL.cur = null; PPL.prep = null; }, true); let res = flow.querySelector('[data-nv=resources]'); while (res && res.parentElement && res.parentElement !== flow) res = res.parentElement; if (res && res.parentElement === flow) res.before(b); else flow.append(b); }
       const on = hbOpen() === 'people'; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     }
   } catch (e) { console.warn(e); }
@@ -20471,7 +20472,7 @@ function pplPage(ov) {
 }; }
 { const _tb = nvTopBar; nvTopBar = function () {
   const r = _tb.apply(this, arguments);
-  try { const bar = $('#sbTop'); if (bar && !bar.querySelector('[data-nvt=people]')) { const after = [...bar.querySelectorAll('.nvt')].find(x => x.textContent.startsWith('Areas')); const b = h('button', { class: 'nvt' + (hbOpen() === 'people' ? ' on' : ''), 'data-nvt': 'people', onclick: () => { PPL.cur = null; openHub('people'); scheduleSidebar(); } }, 'People'); if (after) after.after(b); } } catch (_) { }
+  try { const bar = $('#sbTop'); if (bar && !bar.querySelector('[data-nvt=people]')) { const after = [...bar.querySelectorAll('.nvt')].find(x => x.textContent.startsWith('Areas')); const b = h('button', { class: 'nvt' + (hbOpen() === 'people' ? ' on' : ''), 'data-nvt': 'people', onclick: () => { PPL.cur = null; PPL.prep = null; openHub('people'); scheduleSidebar(); } }, 'People'); if (after) after.after(b); } } catch (_) { }
   return r;
 }; }
 
@@ -20506,5 +20507,272 @@ function pplWhoSel() {
 }
 
 document.body.classList.toggle('ppl-priv', pplPriv());
+
+/* ===== Release 38 · People: Wins & Opportunities, goals, skills, 1:1s, Today ===== */
+const PPL_SKILLS_DEF = ['Lighting', 'Camera operation', 'Editing', 'Audio', 'Client communication', 'Planning', 'Leadership'];
+function pplSkills() { const s = ST.settings; if (!Array.isArray(s.pplSkills)) s.pplSkills = PPL_SKILLS_DEF.map(n => ({ id: uid(), name: n })); return s.pplSkills; }
+const pplSkill = id => pplSkills().find(k => k.id === id) || null;
+const pplGroupSkills = g => !!g && (g.skills != null ? !!g.skills : g.id === 'team');
+const pplTracksSkills = p => pplGroupSkills(pplGroup(p.group)) || Object.keys(p.ratings || {}).length > 0;
+function pplNorm2(p) { pplNorm(p); if (!Array.isArray(p.goals)) p.goals = []; if (!p.ratings || typeof p.ratings !== 'object') p.ratings = {}; if (!p.oo || typeof p.oo !== 'object') p.oo = { cadence: '' }; if (!Array.isArray(p.talk)) p.talk = []; return p; }
+const pplQKey = d => { d = d || new Date(); return d.getFullYear() + '-Q' + (Math.floor(d.getMonth() / 3) + 1); };
+const PPL_CAD = { '': ['No schedule', 0], weekly: ['Weekly', 7], biweekly: ['Every 2 weeks', 14], monthly: ['Monthly', 30] };
+const PPL_GST = { on: ['On track', ''], behind: ['Behind', 'opp'], done: ['Done', 'win'] };
+
+/* 1:1 pages live on a "1:1 notes" board */
+function pplOneBoard() {
+  let b = ST.settings.pplOneBoard && ST.boards[ST.settings.pplOneBoard];
+  if (!b || !boardIsLive(b.id)) b = Object.values(ST.boards).find(x => x.id !== ST.rootId && (x.title || '').trim().toLowerCase() === '1:1 notes' && boardIsLive(x.id)) || null;
+  if (!b) b = createBoardIn(ST.rootId, '1:1 notes');
+  ST.settings.pplOneBoard = b.id; return b;
+}
+const pplOnes = id => Object.values(ST.pages).filter(pg => pg.ppl1 === id && pageIsLive(pg.id)).sort((a, b) => (b.ppl1d || '').localeCompare(a.ppl1d || '') || (b.createdAt || 0) - (a.createdAt || 0));
+function pplOneInfo(p) {
+  const L = pplOnes(p.id), last = L[0] ? L[0].ppl1d : null, cad = PPL_CAD[(p.oo || {}).cadence || ''] || PPL_CAD[''];
+  let next = null, due = false, late = 0;
+  if (cad[1]) { next = last ? addDays(last, cad[1]) : todayStr(); due = next <= addDays(todayStr(), 3); late = next < todayStr() ? Math.round((parseYmd(todayStr()) - parseYmd(next)) / 864e5) : 0; }
+  return { L, last, next, due, late, cad };
+}
+const pplDay = d => parseYmd(d).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+function pplDueLabel(o) { if (!o.next) return ''; if (o.late) return '1:1 overdue ' + o.late + 'd'; const t = todayStr(); return '1:1 due ' + (o.next === t ? 'today' : o.next === addDays(t, 1) ? 'tomorrow' : parseYmd(o.next).toLocaleDateString(undefined, { weekday: 'short' })); }
+function pplStartOne(p) {
+  pplNorm2(p); let pg;
+  checkpoint();
+  const b = pplOneBoard(), prev = S.boardId, at = openSpot(b.id); S.boardId = b.id;
+  const c = newCard('page', at.x, at.y); S.boardId = prev;
+  pg = ST.pages[c.data.pageId]; const d = todayStr();
+  pg.title = '1:1 · ' + p.name + ' · ' + parseYmd(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }); pg.icon = pg.icon || '💬';
+  pg.ppl1 = p.id; pg.ppl1d = d;
+  const open = p.talk.filter(t => !t.done);
+  pg.blocks = [nb('text', `1:1 with <a class="ilink mention" data-ref="u:${esc(p.id)}" contenteditable="false">@${esc(p.name)}</a>&nbsp;`),
+    nb('h2', 'Talking points'), ...(open.length ? open.map(t => nb('todo', esc(t.text), { checked: false })) : [nb('todo', '', { checked: false })]),
+    nb('h2', 'Wins'), nb('bullet', ''), nb('h2', 'Opportunities'), nb('bullet', ''), nb('h2', 'Notes'), nb('text', ''), nb('h2', 'Action items'), nb('todo', '', { checked: false })];
+  pg.updatedAt = now(); save(); renderBoard(); pplDirty();
+  pplOpenPage(pg.id); return pg;
+}
+
+/* index: 1:1 pages, goal check-ins, note skills */
+{ const _ix = pplIndex; pplIndex = function () {
+  const fresh = !(PPL.memo && Date.now() - PPL.memoAt < 400), m = _ix.apply(this, arguments);
+  if (!fresh || m.__r38) return m; m.__r38 = true;
+  for (const pg of Object.values(ST.pages)) {
+    if (!pg.ppl1 || !pageIsLive(pg.id) || !m.has(pg.ppl1)) continue;
+    const a = m.get(pg.ppl1), key = 'pg:' + pg.id, it = a.find(x => x.key === key), at = pg.ppl1d ? parseYmd(pg.ppl1d).getTime() + 12 * 3600e3 : pg.createdAt || 0;
+    const base = { key, kind: 'oneone', at, title: '1:1 · ' + (pg.ppl1d ? pplDay(pg.ppl1d) : ''), where: '1:1 notes', open: () => pplOpenPage(pg.id) };
+    if (it) Object.assign(it, base); else { const p = personById(pg.ppl1); a.push(Object.assign(base, { html: '', mark: p && p.marks ? p.marks[key] || null : null })); }
+  }
+  for (const p of peopleList()) {
+    pplNorm2(p); const a = m.get(p.id); if (!a) continue;
+    for (const g of p.goals) for (const ch of g.checks || []) a.push({ key: 'g:' + g.id + ':' + ch.id, kind: 'goal', at: ch.at || 0, title: 'Goal check-in · ' + g.title, where: 'Goal' + (ch.pct != null ? ' · ' + ch.pct + '%' : ''), text: ch.text, goal: g, mark: p.marks['g:' + g.id + ':' + ch.id] || null });
+    for (const it of a) if (it.kind === 'note' && it.note && it.note.skill && pplSkill(it.note.skill)) it.where = it.where + ' · ' + pplSkill(it.note.skill).name;
+    a.sort((x, y) => (y.at || 0) - (x.at || 0));
+  }
+  return m;
+}; }
+Object.assign(PPL_KIND_IC, { oneone: '<path d="M8 10h8M8 14h5"/><path d="M4 5h16v11H9l-5 4z"/>', goal: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".6"/>' });
+{ const i = PPL_FILT.findIndex(f => f[0] === 'notes'); PPL_FILT.splice(i + 1, 0, ['ones', '1:1s', it => it.kind === 'oneone']); const mn = PPL_FILT.find(f => f[0] === 'mentions'); mn[2] = it => ['page', 'journal', 'card', 'row'].includes(it.kind); const nt = PPL_FILT.find(f => f[0] === 'notes'); nt[2] = it => it.kind === 'note' || it.kind === 'goal'; }
+
+/* ---- goals ---- */
+function pplGoalDlg(p, g) {
+  pplNorm2(p); const d = g ? { ...g } : { title: '', due: '', status: 'on', pct: 0 };
+  const t = h('input', { class: 'tm-input', value: d.title, placeholder: 'e.g. Direct a shoot solo by Q3' }); t.addEventListener('input', () => { d.title = t.value; });
+  const due = h('input', { class: 'tm-input', type: 'date', value: d.due || '' }); due.addEventListener('input', () => { d.due = due.value; });
+  const st = h('select', { class: 'tm-input' }, ...Object.entries(PPL_GST).map(([k, [l]]) => h('option', { value: k }, l))); st.value = d.status; st.onchange = () => { d.status = st.value; if (d.status === 'done') { d.pct = 100; drawPct(); } };
+  const pct = h('input', { type: 'range', min: '0', max: '100', step: '5', value: String(d.pct || 0), class: 'ppl-range' }), pl = h('b', null), drawPct = () => { pct.value = String(d.pct || 0); pl.textContent = (d.pct || 0) + '%'; };
+  pct.addEventListener('input', () => { d.pct = +pct.value; drawPct(); }); drawPct();
+  const bg = modal([h('h3', null, g ? 'Edit goal' : 'New goal for ' + pplFirst(p)), pplField('Goal', t), h('div', { class: 'ppl-two' }, pplField('Target date', due), pplField('Status', st)), pplField('Progress', h('div', { class: 'ppl-rg' }, pct, pl)),
+    h('div', { class: 'ai-actions' }, h('button', { class: 'btn primary', onclick: () => { const title = d.title.trim(); if (!title) { t.focus(); return; } bg.remove(); pplCommit(() => { if (g) Object.assign(g, { title, due: d.due || '', status: d.status, pct: d.pct || 0 }); else p.goals.push({ id: uid(), title, due: d.due || '', status: d.status, pct: d.pct || 0, checks: [], createdAt: now() }); }); } }, g ? 'Save' : 'Add goal'), h('button', { class: 'btn', onclick: () => bg.remove() }, 'Cancel'))]);
+  bg.querySelector('.modal').classList.add('ppl-modal'); setTimeout(() => t.focus(), 30);
+}
+function pplCheckDlg(p, g) {
+  const d = { text: '', pct: g.pct || 0, status: g.status };
+  const ta = h('textarea', { class: 'tm-input ppl-nta', rows: '3', placeholder: 'Where does it stand? What happened since last time?' }); ta.addEventListener('input', () => { d.text = ta.value; });
+  const pct = h('input', { type: 'range', min: '0', max: '100', step: '5', value: String(d.pct), class: 'ppl-range' }), pl = h('b', null, d.pct + '%'); pct.addEventListener('input', () => { d.pct = +pct.value; pl.textContent = d.pct + '%'; });
+  const st = h('select', { class: 'tm-input' }, ...Object.entries(PPL_GST).map(([k, [l]]) => h('option', { value: k }, l))); st.value = d.status; st.onchange = () => { d.status = st.value; if (st.value === 'done') { d.pct = 100; pct.value = '100'; pl.textContent = '100%'; } };
+  const save1 = () => { const text = d.text.trim(); if (!text) { ta.focus(); return; } bg.remove(); pplCommit(() => { g.checks = g.checks || []; g.checks.unshift({ id: uid(), at: now(), text, pct: d.pct }); g.pct = d.pct; g.status = d.status; }); toast('Check-in saved'); };
+  ta.addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save1(); } });
+  const bg = modal([h('h3', null, 'Check-in · ' + g.title), pplField('Update', ta), h('div', { class: 'ppl-two' }, pplField('Progress', h('div', { class: 'ppl-rg' }, pct, pl)), pplField('Status', st)),
+    h('div', { class: 'ai-actions' }, h('button', { class: 'btn primary', onclick: save1 }, 'Save check-in'), h('button', { class: 'btn', onclick: () => bg.remove() }, 'Cancel'))]);
+  bg.querySelector('.modal').classList.add('ppl-modal'); setTimeout(() => ta.focus(), 30);
+}
+function pplGoalEl(p, g, compact) {
+  const [sl, sc] = PPL_GST[g.status] || PPL_GST.on, last = (g.checks || [])[0];
+  const more = h('button', { class: 'ppl-more', title: 'Goal options', 'aria-label': 'Options for ' + g.title, onclick: e => showMenuAt(e.currentTarget, [{ label: 'Edit goal', fn: () => pplGoalDlg(p, g) }, '-', { label: 'Delete goal', fn: () => confirmBox('Delete this goal?', 'Its check-ins are deleted too.', 'Delete', () => pplCommit(() => { p.goals.splice(p.goals.indexOf(g), 1); })) }]) }, '⋯');
+  const hist = !compact && (g.checks || []).length > 1 ? h('details', { class: 'ppl-ghist' }, h('summary', null, 'All check-ins (' + g.checks.length + ')'), ...g.checks.map(ch => h('div', { class: 'ppl-gch' }, h('span', null, pplWhen(ch.at) + (ch.pct != null ? ' · ' + ch.pct + '%' : '')), h('div', { class: 'ppl-sens' }, ch.text)))) : null;
+  return h('div', { class: 'ppl-goal' + (compact ? ' sm' : '') },
+    h('div', { class: 'ppl-g1' }, h('b', { class: 'ppl-sens' }, g.title), h('span', { class: 'ppl-chip ' + sc }, sl), g.due ? h('span', { class: 'ppl-muted' }, pplWhen(parseYmd(g.due).getTime())) : null, compact ? null : more),
+    h('div', { class: 'ppl-bar' }, h('b', { style: { width: (g.pct || 0) + '%' } })),
+    h('div', { class: 'ppl-g2' }, h('span', { class: 'ppl-muted ppl-sens' }, last ? 'Last check-in ' + pplWhen(last.at) + ': ' + last.text : 'No check-ins yet'), h('span', { class: 'hb-gap' }), h('span', { class: 'ppl-muted' }, (g.pct || 0) + '%'), h('button', { class: 'ppl-chip ppl-cib', onclick: () => pplCheckDlg(p, g) }, '+ Check-in')),
+    hist);
+}
+
+/* ---- skills ---- */
+function pplRateDlg(p, qk) {
+  pplNorm2(p); qk = qk || pplQKey(); const cur = { ...(p.ratings[qk] || {}) };
+  const rows = h('div', { class: 'ppl-rate' });
+  const draw = () => rows.replaceChildren(...pplSkills().map(k => h('div', { class: 'ppl-rrow' }, h('span', null, k.name), h('div', { class: 'ppl-rdots', role: 'radiogroup', 'aria-label': k.name }, ...[1, 2, 3, 4, 5].map(n => h('button', { class: 'ppl-rd' + (cur[k.id] >= n ? ' f' : ''), role: 'radio', 'aria-checked': String(cur[k.id] === n), 'aria-label': n + ' of 5', onclick: () => { cur[k.id] = cur[k.id] === n ? undefined : n; draw(); } }, String(n)))))));
+  draw();
+  const [y, q] = qk.split('-');
+  const bg = modal([h('h3', null, 'Rate ' + pplFirst(p) + ' · ' + q + ' ' + y), h('p', { class: 'muted ppl-rp' }, '1 = just starting, 3 = solid on their own, 5 = could teach it. Leave a skill blank to skip it.'), rows,
+    h('div', { class: 'ai-actions' }, h('button', { class: 'btn primary', onclick: () => { bg.remove(); pplCommit(() => { const o = {}; for (const [k, v] of Object.entries(cur)) if (v) o[k] = v; if (Object.keys(o).length) p.ratings[qk] = o; else delete p.ratings[qk]; }); toast('Ratings saved for ' + q); } }, 'Save ratings'), h('button', { class: 'btn', onclick: () => bg.remove() }, 'Cancel'), h('button', { class: 'ppl-lnk', style: { marginLeft: 'auto' }, onclick: () => { bg.remove(); pplSkillsDlg(() => pplRateDlg(p, qk)); } }, 'Edit skill list'))]);
+  bg.querySelector('.modal').classList.add('ppl-modal');
+}
+function pplSkillsDlg(after) {
+  const L = pplSkills().map(k => ({ ...k })), list = h('div', { class: 'ppl-skl' });
+  const draw = () => list.replaceChildren(...L.map((k, i) => { const inp = h('input', { class: 'tm-input', value: k.name, 'aria-label': 'Skill name' }); inp.addEventListener('input', () => { k.name = inp.value; }); return h('div', { class: 'ppl-skr' }, inp, h('button', { class: 'ppl-x2', title: 'Move up', 'aria-label': 'Move ' + k.name + ' up', disabled: i ? null : '', onclick: () => { L.splice(i - 1, 0, L.splice(i, 1)[0]); draw(); } }, '↑'), h('button', { class: 'ppl-x2', title: 'Remove', 'aria-label': 'Remove ' + k.name, onclick: () => { L.splice(i, 1); draw(); } }, '×')); }));
+  draw();
+  const bg = modal([h('h3', null, 'Skill list'), h('p', { class: 'muted' }, 'One list for everyone you rate. Removing a skill hides its past ratings.'), list, h('button', { class: 'ppl-lnk', onclick: () => { L.push({ id: uid(), name: '' }); draw(); list.querySelector('.ppl-skr:last-child input')?.focus(); } }, '+ Add skill'),
+    h('div', { class: 'ai-actions' }, h('button', { class: 'btn primary', onclick: () => { bg.remove(); pplCommit(() => { ST.settings.pplSkills = L.filter(k => k.name.trim()).map(k => ({ id: k.id, name: k.name.trim().slice(0, 40) })); }); after && after(); } }, 'Save'), h('button', { class: 'btn', onclick: () => bg.remove() }, 'Cancel'))]);
+  bg.querySelector('.modal').classList.add('ppl-modal');
+}
+const pplDots = n => h('span', { class: 'ppl-dots ppl-sens', 'aria-label': n ? n + ' of 5' : 'not rated' }, ...[0, 1, 2, 3, 4].map(k => h('i', { class: n && k < n ? 'f' : '' })));
+function pplSkillsGrid(p, year, qs) {
+  const ks = pplSkills(); qs = qs || [1, 2, 3, 4].map(q => year + '-Q' + q);
+  return h('div', { class: 'ppl-skg', style: { gridTemplateColumns: `minmax(120px,1.4fr) repeat(${qs.length},minmax(54px,1fr)) 46px` } },
+    h('span'), ...qs.map(q => h('span', { class: 'ppl-skh' }, q.split('-')[1] + (qs.length < 4 ? ' ' + q.split('-')[0] : ''))), h('span', { class: 'ppl-skh' }, 'Trend'),
+    ...ks.flatMap(k => { const vs = qs.map(q => (p.ratings[q] || {})[k.id] || 0), r = vs.filter(Boolean), tr = r.length > 1 ? r[r.length - 1] - r[0] : null;
+      return [h('span', { class: 'ppl-skn' }, k.name), ...vs.map(v => h('span', null, pplDots(v))), h('span', { class: 'ppl-skt ppl-sens' + (tr > 0 ? ' up' : tr < 0 ? ' down' : '') }, tr == null ? '–' : (tr > 0 ? '+' : '') + tr)]; }));
+}
+
+/* ---- talking points ---- */
+function pplTalkAdd(p, text, from) { text = String(text || '').trim(); if (!text) return; pplCommit(() => { pplNorm2(p); p.talk.push({ id: uid(), text: text.slice(0, 300), done: false, at: now(), from: from || '' }); }); }
+
+/* ---- profile, rebuilt with the new tabs ---- */
+function pplWinsTab(p, its) {
+  const yrs = [...new Set(its.filter(it => it.mark).map(it => new Date(it.at || 0).getFullYear()))].sort((a, b) => b - a), y0 = new Date().getFullYear();
+  if (!yrs.includes(y0)) yrs.unshift(y0);
+  if (!PPL.year || !yrs.includes(PPL.year)) PPL.year = y0;
+  const L = its.filter(it => it.mark && new Date(it.at || 0).getFullYear() === PPL.year), w = L.filter(i => i.mark === 'win').length, o = L.length - w;
+  const ysel = h('select', { class: 'hb-sel', 'aria-label': 'Year' }, ...yrs.map(y => h('option', { value: String(y) }, String(y)))); ysel.value = String(PPL.year); ysel.onchange = () => { PPL.year = +ysel.value; hbRender(); };
+  const out = [h('div', { class: 'ppl-sh' }, ysel, h('span', { class: 'ppl-chip win' }, pplPl(w, 'win', 'wins')), h('span', { class: 'ppl-chip opp' }, pplPl(o, 'opportunity', 'opportunities')), h('span', { class: 'hb-gap' }), hbBtn('+ Note', () => pplNoteDlg(p.id)))];
+  let mo = '';
+  for (const it of L) { const m = new Date(it.at || 0).toLocaleDateString(undefined, { month: 'long' }); if (m !== mo) { mo = m; out.push(h('div', { class: 'ppl-mo' }, m)); }
+    const txt = it.kind === 'note' || it.kind === 'goal' ? it.text : it.html ? pplSnip(pplText(it.html), p) : it.title;
+    out.push(h('button', { class: 'ppl-wi ' + it.mark, onclick: () => it.kind === 'note' ? pplNoteDlg(null, it.note) : it.open && it.open() }, h('div', { class: 'ppl-wib' }, h('b', { class: 'ppl-sens' }, txt || it.title), h('span', null, pplWhen(it.at) + ' · ' + it.where)), h('span', { class: 'ppl-chip ' + it.mark }, PPL_MARK[it.mark]))); }
+  if (!L.length) out.push(h('div', { class: 'ppl-empty' }, `Nothing marked in ${PPL.year}. Mark any item on the Timeline as Win or Opportunity, or add a note.`));
+  return h('section', { class: 'ppl-panel ppl-tl' }, ...out);
+}
+function pplGoalsTab(p) {
+  const act = p.goals.filter(g => g.status !== 'done'), done = p.goals.filter(g => g.status === 'done');
+  return h('section', { class: 'ppl-panel ppl-tl' }, h('div', { class: 'ppl-sh' }, h('b', null, 'Goals'), h('span', null, act.length + ' active · ' + done.length + ' done'), h('span', { class: 'hb-gap' }), hbBtn('+ Goal', () => pplGoalDlg(p), 'hb-solid')),
+    ...(act.length ? act.map(g => pplGoalEl(p, g)) : [h('div', { class: 'ppl-empty' }, `No active goals. Add one for ${pplFirst(p)}, then log check-ins as it moves.`)]),
+    done.length ? h('div', { class: 'ppl-mo' }, 'Done') : null, ...done.map(g => pplGoalEl(p, g)));
+}
+function pplSkillsTab(p) {
+  const y0 = new Date().getFullYear(), yrs = [...new Set([y0, ...Object.keys(p.ratings).map(k => +k.split('-')[0])])].sort((a, b) => b - a);
+  if (!PPL.syear || !yrs.includes(PPL.syear)) PPL.syear = y0;
+  const ysel = h('select', { class: 'hb-sel', 'aria-label': 'Year' }, ...yrs.map(y => h('option', { value: String(y) }, String(y)))); ysel.value = String(PPL.syear); ysel.onchange = () => { PPL.syear = +ysel.value; hbRender(); };
+  const qk = pplQKey(), rated = !!p.ratings[qk];
+  return h('section', { class: 'ppl-panel' }, h('div', { class: 'ppl-sh' }, h('b', null, 'Skills'), h('span', null, '1–5 · rated each quarter'), ysel, h('span', { class: 'hb-gap' }), h('button', { class: 'ppl-lnk', onclick: () => pplSkillsDlg() }, 'Edit skill list'), hbBtn((rated ? 'Update ' : 'Rate ') + qk.split('-')[1], () => pplRateDlg(p), rated ? '' : 'hb-solid')),
+    pplSkills().length ? pplSkillsGrid(p, PPL.syear) : h('div', { class: 'ppl-empty' }, 'Your skill list is empty. Use “Edit skill list” to add skills.'));
+}
+function pplOnesTab(p) {
+  const o = pplOneInfo(p);
+  const cad = h('select', { class: 'hb-sel', 'aria-label': '1:1 schedule' }, ...Object.entries(PPL_CAD).map(([k, [l]]) => h('option', { value: k }, l))); cad.value = (p.oo || {}).cadence || ''; cad.onchange = () => pplCommit(() => { p.oo = { ...(p.oo || {}), cadence: cad.value }; });
+  const stat = [o.last ? 'Last ' + pplDay(o.last) : 'No 1:1s yet', o.next ? (o.late ? 'overdue since ' + pplDay(o.next) : 'next ' + pplDay(o.next)) : null].filter(Boolean).join(' · ');
+  return h('section', { class: 'ppl-panel ppl-tl' }, h('div', { class: 'ppl-sh' }, h('b', null, '1:1s'), cad, h('span', { class: 'ppl-muted' + (o.late ? ' ppl-late' : '') }, stat), h('span', { class: 'hb-gap' }), hbBtn('1:1 prep', () => { PPL.prep = p.id; hbRender(); }), hbBtn('Start 1:1 notes', () => pplStartOne(p), 'hb-solid')),
+    ...(o.L.length ? o.L.map(pg => { let snip = ''; eachBlock(pg.blocks, b => { if (!snip && b.type !== 'h2' && b.html && !/data-ref="u:/.test(b.html)) snip = strip(b.html).trim(); }); return h('button', { class: 'ppl-wi', onclick: () => pplOpenPage(pg.id) }, h('span', { class: 'ppl-iic', html: sv(PPL_KIND_IC.oneone) }), h('div', { class: 'ppl-wib' }, h('b', null, pg.ppl1d ? pplDay(pg.ppl1d) : pg.title), h('span', { class: 'ppl-sens' }, snip || 'Empty'))); }) : [h('div', { class: 'ppl-empty' }, '“Start 1:1 notes” makes a page from the 1:1 template with your open talking points. It shows here and on the timeline.')]));
+}
+pplProfile = function (p) {
+  pplNorm2(p); const its = pplItems(p.id), s = pplStats(p), g = pplGroup(p.group), projs = pplProjects(p, its), tasks = its.filter(it => it.kind === 'task'), notes = its.filter(it => it.kind === 'note'), o = pplOneInfo(p), skills = pplTracksSkills(p);
+  const marked = its.filter(it => it.mark && new Date(it.at || 0).getFullYear() === new Date().getFullYear()).length;
+  const tabs = [['timeline', 'Timeline', its.length], ['wins', 'Wins & Opportunities', marked], ['goals', 'Goals', p.goals.filter(x => x.status !== 'done').length], skills ? ['skills', 'Skills', ''] : null, ['projects', 'Projects', projs.length], ['tasks', 'Tasks', tasks.length], ['ones', '1:1s', o.L.length], ['notes', 'Notes', notes.length]].filter(Boolean);
+  if (!tabs.some(t => t[0] === PPL.tab)) PPL.tab = 'timeline';
+  const back = h('button', { class: 'ppl-back', onclick: () => { PPL.cur = null; hbRender(); } }, '← People');
+  const meta = [p.role, pplTenure(p), p.email, p.phone].filter(Boolean);
+  const head = h('section', { class: 'ppl-panel ppl-phead' },
+    h('div', { class: 'ppl-pht' }, pplAv(p, 72),
+      h('div', { class: 'ppl-phm' }, h('div', { class: 'ppl-phn' }, h('h2', null, p.name), g ? h('span', { class: 'ppl-chip' }, g.name) : null, p.archived ? h('span', { class: 'ppl-chip due' }, 'Archived') : null, o.due ? h('span', { class: 'ppl-chip due' }, pplDueLabel(o)) : null),
+        meta.length ? h('div', { class: 'ppl-phs' }, meta.join(' · ')) : h('button', { class: 'ppl-lnk', onclick: () => pplEditDlg(p) }, 'Add role, start date and contact'),
+        h('div', { class: 'ppl-how' }, h('span', { class: 'ppl-eh' }, 'How they work best'), p.how ? h('span', { class: 'ppl-sens' }, p.how) : h('button', { class: 'ppl-lnk', onclick: () => pplEditDlg(p) }, 'Add a note on how they work best'))),
+      h('div', { class: 'ppl-pha' }, h('div', { class: 'hb-row' }, hbBtn('Note about ' + pplFirst(p), () => pplNoteDlg(p.id)), hbBtn('1:1 prep', () => { PPL.prep = p.id; hbRender(); }, 'hb-solid'), h('button', { class: 'hb-btn ppl-more', title: 'More', 'aria-label': 'More options for ' + p.name, onclick: e => pplPersonMenu(p, e.currentTarget) }, '⋯')), pplPrivBtn(),
+        h('div', { class: 'ppl-qs' }, h('span', { class: 'ppl-chip win' }, pplPl(s.win, 'win', 'wins')), h('span', { class: 'ppl-chip opp' }, pplPl(s.opp, 'opportunity', 'opportunities')), h('span', { class: 'ppl-muted' }, 'this quarter')))),
+    h('div', { class: 'ppl-tabs', role: 'tablist' }, ...tabs.map(([v, l, n]) => h('button', { role: 'tab', class: PPL.tab === v ? 'on' : '', 'aria-selected': String(PPL.tab === v), onclick: () => { PPL.tab = v; hbRender(); } }, l, n === '' ? null : h('em', null, String(n))))));
+  let main;
+  if (PPL.tab === 'wins') main = pplWinsTab(p, its);
+  else if (PPL.tab === 'goals') main = pplGoalsTab(p);
+  else if (PPL.tab === 'skills') main = pplSkillsTab(p);
+  else if (PPL.tab === 'ones') main = pplOnesTab(p);
+  else if (PPL.tab === 'projects') {
+    main = h('section', { class: 'ppl-panel' }, h('div', { class: 'ppl-sh' }, h('b', null, 'Projects and areas'), h('span', null, 'Roles come from “People on this project” on each Overview')),
+      projs.length ? h('div', { class: 'ppl-rows' }, ...projs.map(o2 => { const role = h('input', { class: 'ppl-role', value: o2.role, placeholder: o2.member ? 'Role on this project' : 'Not added to this project', disabled: o2.member ? null : '', 'aria-label': 'Role on ' + refInfo(o2.k).title }); role.addEventListener('change', () => pplSetRole(o2.k, p.id, role.value.trim())); role.addEventListener('click', e => e.stopPropagation());
+        return h('div', { class: 'ppl-prow' }, h('i', { style: { background: hbColor(o2.k, refInfo(o2.k)) } }), h('button', { class: 'ppl-plink', onclick: () => wsOpen(o2.k) }, refInfo(o2.k).title, h('span', null, wsKind(o2.k) === 'areas' ? 'Area' : 'Project')), role, h('span', { class: 'ppl-muted' }, o2.tasks ? pplPl(o2.tasks, 'task', 'tasks') : '')); })) : h('div', { class: 'ppl-empty' }, `Not on any projects yet. Add ${pplFirst(p)} under “People on this project” on a project’s Overview, or assign them a task.`));
+  } else if (PPL.tab === 'tasks') {
+    const op = tasks.filter(t => !t.done).sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999')), dn = tasks.filter(t => t.done);
+    main = h('section', { class: 'ppl-panel ppl-tl' }, h('div', { class: 'ppl-mo' }, 'Open · ' + op.length), ...(op.length ? op.map(it => pplItemEl(p, it)) : [h('div', { class: 'ppl-empty' }, 'No open tasks.')]), h('div', { class: 'ppl-mo' }, 'Done · ' + dn.length), ...dn.slice(0, 60).map(it => pplItemEl(p, it)));
+  } else if (PPL.tab === 'notes') {
+    main = h('section', { class: 'ppl-panel ppl-tl' }, h('div', { class: 'ppl-sh' }, h('b', null, 'Notes'), h('span', null, 'Private ones never leave this page.'), h('span', { class: 'hb-gap' }), hbBtn('+ Note', () => pplNoteDlg(p.id), 'hb-solid')), ...(notes.length ? notes.map(it => pplItemEl(p, it)) : [h('div', { class: 'ppl-empty' }, 'No notes yet.')]));
+  } else main = pplTimeline(p, its);
+  const openT = tasks.filter(t => !t.done).sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999')), actG = p.goals.filter(x => x.status !== 'done');
+  const rail = PPL.tab === 'timeline' ? h('aside', { class: 'ppl-side' },
+    h('section', { class: 'ppl-panel' }, h('div', { class: 'ppl-eh' }, 'Projects'), projs.length ? h('div', { class: 'ppl-rl' }, ...projs.slice(0, 6).map(o2 => h('button', { class: 'ppl-rli', onclick: () => wsOpen(o2.k) }, h('i', { style: { background: hbColor(o2.k, refInfo(o2.k)) } }), h('span', null, refInfo(o2.k).title), h('em', null, o2.role || (o2.tasks ? pplPl(o2.tasks, 'task', 'tasks') : ''))))) : h('p', { class: 'ppl-muted' }, 'None yet.')),
+    h('section', { class: 'ppl-panel' }, h('div', { class: 'ppl-eh' }, 'Open tasks · ' + openT.length), openT.length ? h('div', { class: 'ppl-rl' }, ...openT.slice(0, 5).map(it => h('button', { class: 'ppl-rli', onclick: () => it.open() }, h('span', { class: 'ppl-cb' }), h('span', null, it.title), h('em', { class: entryLate(it.e) ? 'late' : '' }, it.due ? fmtDue(it.due) : '')))) : h('p', { class: 'ppl-muted' }, 'Nothing open.'), openT.length > 5 ? h('button', { class: 'ppl-lnk', onclick: () => { PPL.tab = 'tasks'; hbRender(); } }, '+' + (openT.length - 5) + ' more') : null),
+    h('section', { class: 'ppl-panel' }, h('div', { class: 'ppl-eh' }, 'Goals'), actG.length ? h('div', { class: 'ppl-gl' }, ...actG.slice(0, 3).map(x => h('button', { class: 'ppl-gmini', onclick: () => { PPL.tab = 'goals'; hbRender(); } }, h('div', null, h('span', { class: 'ppl-sens' }, x.title), h('em', null, (x.pct || 0) + '%')), h('div', { class: 'ppl-bar' }, h('b', { style: { width: (x.pct || 0) + '%' } }))))) : h('button', { class: 'ppl-lnk', onclick: () => pplGoalDlg(p) }, '+ Add a goal')),
+    h('section', { class: 'ppl-panel' }, h('div', { class: 'ppl-eh' }, '1:1s'), h('div', { class: 'ppl-oom' }, o.last ? 'Last ' + pplDay(o.last) + (o.cad[1] ? ' · ' + o.cad[0].toLowerCase() : '') : 'No 1:1s yet', o.next ? h('span', { class: o.due ? 'ppl-late' : '' }, (o.late ? 'Overdue since ' : 'Next due ') + pplDay(o.next)) : h('button', { class: 'ppl-lnk', onclick: () => { PPL.tab = 'ones'; hbRender(); } }, 'Set a schedule')))) : null;
+  return h('div', { class: 'hb-page ppl-page ppl-prof' }, back, head, h('div', { class: 'ppl-lay' + (rail ? '' : ' one') }, h('div', { class: 'ppl-main' }, main), rail));
+};
+
+/* ---- 1:1 prep sheet ---- */
+function pplPrep(p) {
+  pplNorm2(p); const its = pplItems(p.id), o = pplOneInfo(p), since = o.last ? parseYmd(o.last).getTime() + 12 * 3600e3 : 0;
+  const after = its.filter(it => (it.at || 0) > since), wins = after.filter(it => it.mark === 'win'), opps = after.filter(it => it.mark === 'opp');
+  const open = its.filter(it => it.kind === 'task' && !it.done).sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
+  const goals = p.goals.filter(g => g.status !== 'done');
+  const txt = it => it.kind === 'note' || it.kind === 'goal' ? it.text : it.html ? pplSnip(pplText(it.html), p) : it.title;
+  const li = (it, extra) => h('div', { class: 'ppl-pli' }, h('button', { class: 'ppl-plt', onclick: () => it.kind === 'note' ? pplNoteDlg(null, it.note) : it.open && it.open() }, h('span', { class: 'ppl-sens' }, txt(it)), h('em', null, pplWhen(it.at) + ' · ' + it.where)), extra || null);
+  const talkIn = h('input', { class: 'tm-input', placeholder: '+ Add talking point', 'aria-label': 'Add talking point' });
+  talkIn.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); pplTalkAdd(p, talkIn.value); setTimeout(() => $('.ppl-prep input[aria-label="Add talking point"]')?.focus(), 0); } });
+  const talk = p.talk.filter(t => !t.done), lastPg = o.L[0];
+  let lastSnip = ''; if (lastPg) eachBlock(lastPg.blocks, b => { if (b.type !== 'h2' && b.html && !/data-ref="u:/.test(b.html) && lastSnip.length < 280) { const t = strip(b.html).trim(); if (t) lastSnip += (lastSnip ? ' · ' : '') + t; } });
+  const qk = pplQKey(), qs = Object.keys(p.ratings).sort().slice(-2);
+  const sec = (title, n, cls, ...kids) => h('section', { class: 'ppl-panel ppl-psec' }, h('div', { class: 'ppl-sh' }, h('b', null, title), n != null ? h('span', { class: 'ppl-chip ' + (cls || '') }, String(n)) : null), ...kids);
+  const col1 = [sec('Wins since last 1:1', wins.length, 'win', ...(wins.length ? wins.map(it => li(it)) : [h('p', { class: 'ppl-muted' }, 'None marked.')])),
+    sec('Opportunities since last 1:1', opps.length, 'opp', ...(opps.length ? opps.map(it => li(it, h('button', { class: 'ppl-chip ppl-cib', title: 'Add as a talking point', onclick: () => pplTalkAdd(p, txt(it), 'From an Opportunity') }, '+ Talking point'))) : [h('p', { class: 'ppl-muted' }, 'None marked.')]))];
+  const col2 = [sec('Goal check-ins', goals.length, '', ...(goals.length ? goals.map(g => pplGoalEl(p, g, true)) : [h('button', { class: 'ppl-lnk', onclick: () => pplGoalDlg(p) }, '+ Add a goal')])),
+    sec('Open tasks', open.length, '', ...(open.length ? [h('div', { class: 'ppl-rl' }, ...open.slice(0, 8).map(it => h('button', { class: 'ppl-rli', onclick: () => it.open() }, h('span', { class: 'ppl-cb' }), h('span', null, it.title), h('em', { class: entryLate(it.e) ? 'late' : '' }, it.due ? fmtDue(it.due) : ''))))] : [h('p', { class: 'ppl-muted' }, 'Nothing open.')]))];
+  const col3 = [sec('Talking points', talk.length, '', h('div', { class: 'ppl-talk' }, ...talk.map(t => h('div', { class: 'ppl-tp' }, h('button', { class: 'ppl-cb2', title: 'Mark discussed', 'aria-label': 'Mark discussed: ' + t.text, onclick: () => pplCommit(() => { t.done = true; t.doneAt = now(); }) }), h('div', null, h('span', { class: 'ppl-sens' }, t.text), h('em', null, [t.from, o.last && t.at < since ? 'Carried over from ' + pplDay(o.last) : ''].filter(Boolean).join(' · '))), h('button', { class: 'ppl-x2', title: 'Remove', 'aria-label': 'Remove ' + t.text, onclick: () => pplCommit(() => { p.talk.splice(p.talk.indexOf(t), 1); }) }, '×')))), talkIn),
+    sec(lastPg ? 'Last 1:1 · ' + pplDay(lastPg.ppl1d) : 'Last 1:1', null, '', lastPg ? h('button', { class: 'ppl-plt', onclick: () => pplOpenPage(lastPg.id) }, h('span', { class: 'ppl-sens' }, lastSnip || 'Nothing written yet.'), h('em', null, 'Open notes')) : h('p', { class: 'ppl-muted' }, 'This will be the first one.')),
+    pplTracksSkills(p) ? sec('Skills' + (qs.length ? ' · ' + qs.map(q => q.split('-')[1]).join(' → ') : ''), null, '', qs.length ? pplSkillsGrid(p, null, qs) : h('p', { class: 'ppl-muted' }, 'Not rated yet.'), h('button', { class: 'ppl-lnk', onclick: () => pplRateDlg(p) }, (p.ratings[qk] ? 'Update ' : 'Rate ') + qk.split('-')[1])) : null];
+  const head = h('section', { class: 'ppl-panel ppl-phead ppl-prh' }, h('div', { class: 'ppl-pht' }, pplAv(p, 52), h('div', { class: 'ppl-phm' }, h('h2', null, '1:1 prep · ' + p.name), h('div', { class: 'ppl-phs' }, (o.next ? pplDay(o.next) + ' · ' : '') + o.cad[0] + ' · ' + (o.last ? 'since last 1:1 on ' + pplDay(o.last) + ' (' + Math.max(0, Math.round((parseYmd(todayStr()) - parseYmd(o.last)) / 864e5)) + ' days)' : 'no 1:1s yet'))),
+    h('div', { class: 'hb-row' }, pplPrivBtn(), hbBtn('Start 1:1 notes', () => pplStartOne(p), 'hb-solid'))));
+  return h('div', { class: 'hb-page ppl-page ppl-prep' }, h('button', { class: 'ppl-back', onclick: () => { PPL.prep = null; hbRender(); } }, '← ' + p.name), head,
+    h('div', { class: 'ppl-pcols' }, h('div', { class: 'ppl-main' }, ...col1), h('div', { class: 'ppl-main' }, ...col2), h('div', { class: 'ppl-main' }, ...col3.filter(Boolean))));
+}
+{ const _pp = pplPage; pplPage = function (ov) {
+  if (PPL.prep && !personById(PPL.prep)) PPL.prep = null;
+  if (PPL.prep) { pplDirty(); PPL.cur = PPL.prep; ov.replaceChildren(pplPrep(personById(PPL.prep))); return; }
+  return _pp.apply(this, arguments);
+}; }
+{ const _po = pplOpen; pplOpen = function () { PPL.prep = null; return _po.apply(this, arguments); }; }
+
+/* ---- hub: 1:1 due on cards and in Needs attention ---- */
+{ const _pc = pplCard; pplCard = function (p) { const el = _pc.apply(this, arguments); try { pplNorm2(p); const o = pplOneInfo(p); if (o.due && !p.archived) el.querySelector('.ppl-chips')?.append(h('span', { class: 'ppl-chip due' }, pplDueLabel(o))); } catch (_) { } return el; }; }
+{ const _pa = pplAttention; pplAttention = function () {
+  const out = _pa.apply(this, arguments);
+  for (const p of pplActive()) { pplNorm2(p); const o = pplOneInfo(p); if (o.due) out.push({ p, at: -100 + (o.next ? (parseYmd(o.next) - parseYmd(todayStr())) / 864e5 : 0), t: (o.late ? '1:1 with ' + pplFirst(p) + ' is overdue' : '1:1 with ' + pplFirst(p) + ' ' + pplDueLabel(o).replace('1:1 ', '')), s: o.cad[0] + ' · ' + (o.last ? 'last on ' + pplDay(o.last) : 'none yet'), prep: true }); }
+  return out.sort((a, b) => a.at - b.at).slice(0, 6);
+}; }
+
+/* ---- Today: People card ---- */
+function pplToday() {
+  if (!peopleList().length) return null;
+  const att = pplAttention(); if (!att.length) return null;
+  return h('section', { class: 'td2-card ppl-td' }, h('header', null, h('h2', null, 'People'), h('span', { class: 'td2-sub' }, pplPl(att.length, 'thing', 'things') + ' to look at'), h('span', { class: 'hb-gap' }), hbBtn('Open People', () => { PPL.cur = null; PPL.prep = null; openHub('people'); })),
+    h('div', { class: 'ppl-tdl' }, ...att.map(a => h('button', { class: 'ppl-nudge', onclick: () => { if (a.prep) { PPL.cur = a.p.id; PPL.prep = a.p.id; openHub('people'); } else pplOpen(a.p.id); } }, pplAv(a.p, 28), h('div', null, h('b', null, a.t), h('span', null, a.s))))));
+}
+{ const _th = tdHome; tdHome = function (ov) {
+  const r = _th.apply(this, arguments);
+  try { const main = ov.querySelector('.td2-main') || ov.querySelector('.hb-scroll'); const c = main && pplToday(); if (c) { const mp = main.querySelector(':scope > .mp-td'); if (mp) mp.before(c); else main.append(c); } } catch (e) { console.warn('people today', e); }
+  return r;
+}; }
+
+/* ---- group options: track skills ---- */
+{ const _gm = pplGroupMenu; pplGroupMenu = function (g, anchor) {
+  _gm.apply(this, arguments);
+  const m = $$('.menu').pop(); if (!m) return;
+  const row = h('div', { class: 'mi' }, h('span', { class: 'lbl' }, 'Track skills for this group'), pplGroupSkills(g) ? h('span', { html: ICON.check, style: { color: 'var(--sel)', width: '14px' } }) : null);
+  row.onclick = () => { closeTransient(); pplCommit(() => { g.skills = !pplGroupSkills(g); }); };
+  const sep = m.querySelector('.sep'); if (sep) sep.before(row); else m.append(row);
+}; }
 
 init().then(() => { const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });
