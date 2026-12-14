@@ -20775,4 +20775,234 @@ function pplToday() {
   const sep = m.querySelector('.sep'); if (sep) sep.before(row); else m.append(row);
 }; }
 
+/* ===== Release 39 · People: Year in review, team roll-up, Claude switch ===== */
+const pplAiOn = p => !!(p && p.ai);
+const PPL_C = { win: '#15803D', opp: '#D97706' };
+
+/* ---- Claude: names of people whose switch is off never go out in automatic insights ---- */
+function pplRedact(text) {
+  let s = String(text || '');
+  for (const p of peopleList().filter(x => !pplAiOn(x) && x.name && x.name.trim()).sort((a, b) => b.name.length - a.name.length)) {
+    s = s.replace(new RegExp('@?' + pplEscRe(p.name) + '(?![\\w])', 'gi'), 'a team member');
+  }
+  return s;
+}
+{ const _ic = insContext; insContext = function () { const r = _ic.apply(this, arguments); if (r && typeof r.text === 'string') r.text = pplRedact(r.text); return r; }; }
+function pplAiSwitch(p) {
+  const on = pplAiOn(p);
+  return h('label', { class: 'ppl-aisw', title: on ? 'Claude can read ' + p.name + '’s profile when you ask for a summary' : 'Nothing about ' + p.name + ' is sent to Claude. In project insights their name is replaced with “a team member”.' },
+    h('span', null, 'Claude for ' + pplFirst(p)),
+    h('button', { class: 'ppl-tog' + (on ? ' on' : ''), role: 'switch', 'aria-checked': String(on), 'aria-label': 'Allow Claude to read ' + p.name + '’s profile', onclick: e => { e.preventDefault(); pplCommit(() => { p.ai = !on; }); toast(!on ? 'Claude can now read ' + p.name + '’s profile when you ask' : 'Claude is off for ' + p.name); } }),
+    h('em', null, on ? 'On' : 'Off'));
+}
+
+/* ---- export blocks → Word / PDF ---- */
+const pr = (text, o) => Object.assign({ text: String(text == null ? '' : text) }, o || {});
+const pH = (level, text) => ({ t: 'h', level, runs: [pr(text)] });
+const pP = (...runs) => ({ t: 'p', runs: runs.map(r => typeof r === 'string' ? pr(r) : r) });
+const pLi = (...runs) => ({ t: 'li', runs: runs.map(r => typeof r === 'string' ? pr(r) : r) });
+const pTbl = (rows) => ({ t: 'table', header: true, rows: rows.map(r => r.map(c => String(c == null ? '' : c))) });
+function pplPrintBlocks(blocks, title) {
+  const runs = rs => rs.map(r => { let t = esc(r.text); if (r.b) t = '<b>' + t + '</b>'; if (r.i) t = '<i>' + t + '</i>'; return t; }).join('');
+  let html = '', ul = false;
+  for (const b of blocks) {
+    if (b.t !== 'li' && ul) { html += '</ul>'; ul = false; }
+    if (b.t === 'h') html += `<h${b.level}>${runs(b.runs)}</h${b.level}>`;
+    else if (b.t === 'p') html += `<p>${runs(b.runs)}</p>`;
+    else if (b.t === 'li') { if (!ul) { html += '<ul>'; ul = true; } html += `<li>${runs(b.runs)}</li>`; }
+    else if (b.t === 'table') html += '<table>' + b.rows.map((r, i) => '<tr>' + r.map(c => i === 0 ? `<th>${esc(c)}</th>` : `<td>${esc(c)}</td>`).join('') + '</tr>').join('') + '</table>';
+  }
+  if (ul) html += '</ul>';
+  $('#pplPrint')?.remove();
+  const box = h('div', { id: 'pplPrint', html }); document.body.append(box);
+  const t0 = document.title; document.title = title;
+  document.body.classList.add('ppl-print');
+  const done = () => { document.body.classList.remove('ppl-print'); box.remove(); document.title = t0; removeEventListener('afterprint', done); };
+  addEventListener('afterprint', done); setTimeout(() => { window.print(); setTimeout(done, 1500); }, 60);
+}
+function pplExportDlg(title, sub, build, extra) {
+  const d = { priv: false, ai: false };
+  const pv = h('input', { type: 'checkbox' }); pv.onchange = () => { d.priv = pv.checked; };
+  const rows = [h('label', { class: 'ppl-chk' }, pv, h('span', null, h('b', null, 'Include private notes'), h('em', null, 'Off by default. Turn on only for a copy you keep yourself.')))];
+  if (extra) rows.push(extra(d));
+  const err = h('div', { class: 'ppl-err', role: 'alert' });
+  const run = async fmt => {
+    err.textContent = '';
+    let out; try { out = await build(d, msg => { err.textContent = msg; }); } catch (e) { err.textContent = e.message || String(e); return; }
+    if (!out) return;
+    bg.remove();
+    if (fmt === 'docx') exportDocx(out.blocks, out.name); else pplPrintBlocks(out.blocks, out.name);
+  };
+  const bg = modal([h('h3', null, title), h('p', { class: 'muted' }, sub), ...rows, err,
+    h('div', { class: 'ai-actions' }, h('button', { class: 'btn primary', onclick: () => run('docx') }, 'Word (.docx)'), h('button', { class: 'btn', onclick: () => run('pdf') }, 'PDF'), h('button', { class: 'btn', onclick: () => bg.remove() }, 'Cancel'), h('span', { class: 'ppl-kbd' }, 'PDF opens your print dialog: choose “Save as PDF”.'))]);
+  bg.querySelector('.modal').classList.add('ppl-modal');
+}
+
+/* ---- period helpers ---- */
+function pplPeriod(y, q) { const a = q ? new Date(y, (q - 1) * 3, 1) : new Date(y, 0, 1), b = q ? new Date(y, q * 3, 1) : new Date(y + 1, 0, 1); return { a: a.getTime(), b: b.getTime(), y, q, label: (q ? 'Q' + q + ' ' : '') + y, months: q ? [0, 1, 2].map(i => (q - 1) * 3 + i) : [...Array(12).keys()] }; }
+const pplIn = (t, P) => (t || 0) >= P.a && (t || 0) < P.b;
+const pplItemText = (it, p) => it.kind === 'note' || it.kind === 'goal' ? it.text : it.html ? pplSnip(pplText(it.html), p) : it.title;
+function pplVisible(it, priv) { return priv || !it.priv; }
+function pplOnesIn(p, P) { return pplOnes(p.id).filter(pg => pg.ppl1d && pplIn(parseYmd(pg.ppl1d).getTime() + 1, P)); }
+function pplOnesExpected(p, P) {
+  const cad = (PPL_CAD[(p.oo || {}).cadence || ''] || [])[1]; if (!cad) return null;
+  const a = Math.max(P.a, p.createdAt || P.a), b = Math.min(P.b, Date.now()); if (b <= a) return 0;
+  return Math.max(1, Math.round((b - a) / 864e5 / cad));
+}
+function pplLatestQ(p, P) { const qs = (P.q ? [P.q] : [4, 3, 2, 1]).map(q => P.y + '-Q' + q); return qs.find(k => p.ratings && p.ratings[k]) || null; }
+function pplGoalsIn(p, P) { const L = (p.goals || []).filter(g => (g.createdAt || 0) < P.b && (g.status !== 'done' || !(g.checks || [])[0] || (g.checks[0].at || 0) >= P.a)); return { total: L.length, done: L.filter(g => g.status === 'done').length, L }; }
+
+/* ---- Year in review (one person) ---- */
+async function pplReviewBlocks(p, y, d, onMsg) {
+  pplNorm2(p); pplDirty(); const P = pplPeriod(y), its = pplItems(p.id), g = pplGroup(p.group);
+  const marked = its.filter(it => it.mark && pplIn(it.at, P) && pplVisible(it, d.priv));
+  const wins = marked.filter(it => it.mark === 'win'), opps = marked.filter(it => it.mark === 'opp');
+  const tasksDone = its.filter(it => it.kind === 'task' && it.done && pplIn(it.at, P)).length;
+  const G = pplGoalsIn(p, P), ones = pplOnesIn(p, P), projs = pplProjects(p, its);
+  const B = [pH(1, p.name + ' · ' + y + ' in review'), pP([p.role, g && g.name, pplTenure(p)].filter(Boolean).join(' · ')), pP(pr('Prepared ' + new Date().toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }) + (d.priv ? ' · includes private notes' : ''), { i: 1 }))];
+  if (d.ai) {
+    const key = aiGet(AI_KEY); if (!key) { onMsg('Add your Anthropic API key in Settings → AI to add a Claude summary.'); return null; }
+    onMsg('Asking Claude for a summary…');
+    const facts = [`Person: ${p.name}${p.role ? ' (' + p.role + ')' : ''}`, `Year: ${y}`, 'Wins:', ...wins.map(it => '- ' + pplItemText(it, p)), 'Opportunities:', ...opps.map(it => '- ' + pplItemText(it, p) + (it.note && it.note.skill && pplSkill(it.note.skill) ? ' [' + pplSkill(it.note.skill).name + ']' : '')), 'Goals:', ...G.L.map(x => `- ${x.title}: ${PPL_GST[x.status][0]}, ${x.pct || 0}%`)].join('\n');
+    try {
+      const j = await aiCall({ model: aiModel(), max_tokens: 700, system: 'You help a manager write a fair, specific year-end summary for one team member. Use only the facts given. Plain prose, no headings, 2 short paragraphs: strengths shown by the wins, then the clearest opportunities to grow. No flattery, no invented details.', messages: [{ role: 'user', content: facts }] }, key);
+      const txt = (j.content || []).filter(c => c.type === 'text').map(c => c.text).join('\n').trim();
+      if (txt) { B.push(pH(2, 'Summary (drafted by Claude, edit before sharing)')); for (const para of txt.split(/\n\s*\n/)) B.push(pP(para.trim())); }
+    } catch (e) { onMsg(e.message); return null; }
+  }
+  B.push(pH(2, 'At a glance'), pTbl([['Wins', 'Opportunities', 'Goals done', '1:1s', 'Tasks done', 'Projects'], [wins.length, opps.length, G.done + ' of ' + G.total, ones.length, tasksDone, projs.length]]));
+  const byMonth = (L, title) => { B.push(pH(2, title + ' · ' + L.length)); if (!L.length) { B.push(pP(pr('None marked.', { i: 1 }))); return; } let mo = ''; for (const it of [...L].sort((a, b) => a.at - b.at)) { const m = new Date(it.at).toLocaleDateString(undefined, { month: 'long' }); if (m !== mo) { mo = m; B.push(pH(3, m)); } B.push(pLi(pplItemText(it, p), pr('  ·  ' + pplWhen(it.at) + ' · ' + it.where, { i: 1 }))); } };
+  byMonth(wins, 'Wins'); byMonth(opps, 'Opportunities');
+  B.push(pH(2, 'Goals'));
+  if (!G.L.length) B.push(pP(pr('No goals for this year.', { i: 1 })));
+  for (const x of G.L) { B.push(pLi(pr(x.title, { b: 1 }), ' — ' + PPL_GST[x.status][0] + ', ' + (x.pct || 0) + '%' + (x.due ? ', target ' + pplWhen(parseYmd(x.due).getTime()) : ''))); for (const ch of (x.checks || []).filter(c => pplIn(c.at, P)).reverse()) B.push(pLi(pr('    ' + pplWhen(ch.at) + ' (' + (ch.pct || 0) + '%): ', { i: 1 }), ch.text)); }
+  const qs = [1, 2, 3, 4].map(q => y + '-Q' + q).filter(k => p.ratings[k]);
+  if (qs.length) { B.push(pH(2, 'Skills (1–5)')); B.push(pTbl([['Skill', ...qs.map(k => k.split('-')[1]), 'Change'], ...pplSkills().map(k => { const vs = qs.map(q => (p.ratings[q] || {})[k.id] || ''), r = vs.filter(Boolean); return [k.name, ...vs, r.length > 1 ? (r[r.length - 1] - r[0] > 0 ? '+' : '') + (r[r.length - 1] - r[0]) : '']; })])); }
+  if (projs.length) { B.push(pH(2, 'Projects')); for (const o of projs) B.push(pLi(refInfo(o.k).title, o.role ? ' — ' + o.role : '', o.tasks ? pr('  ·  ' + pplPl(o.tasks, 'task', 'tasks'), { i: 1 }) : '')); }
+  B.push(pH(2, '1:1s · ' + ones.length)); B.push(pP(ones.length ? ones.map(pg => pplWhen(parseYmd(pg.ppl1d).getTime())).reverse().join(', ') : 'None recorded.'));
+  return { blocks: B, name: p.name + ' - ' + y + ' in review' };
+}
+function pplReviewDlg(p) {
+  const yrs = [...new Set([new Date().getFullYear(), ...pplItems(p.id).filter(i => i.mark).map(i => new Date(i.at).getFullYear())])].sort((a, b) => b - a);
+  const ys = h('select', { class: 'tm-input', 'aria-label': 'Year' }, ...yrs.map(y => h('option', { value: String(y) }, String(y)))); ys.value = String(PPL.year || yrs[0]);
+  pplExportDlg('Year in review · ' + p.name, 'Wins, opportunities, goals and check-ins, skills, projects and 1:1s for the year.', (d, msg) => pplReviewBlocks(p, +ys.value, d, msg), d => {
+    const wrap = h('div', null, pplField('Year', ys));
+    const kc = h('input', { type: 'checkbox', disabled: pplAiOn(p) ? null : '' }); kc.onchange = () => { d.ai = kc.checked; };
+    wrap.append(h('label', { class: 'ppl-chk' + (pplAiOn(p) ? '' : ' off') }, kc, h('span', null, h('b', null, 'Add a Claude summary'), h('em', null, pplAiOn(p) ? 'Sends this year’s wins, opportunities and goals for ' + pplFirst(p) + ' to Claude' + ' (private notes only if included above).' : 'Turn on “Claude for ' + pplFirst(p) + '” on their profile to use this.'))));
+    return wrap;
+  });
+}
+
+/* ---- team roll-up ---- */
+function pplTeamData(g, P, priv) {
+  pplDirty();
+  const ps = pplActive().filter(p => p.group === g.id).map(pplNorm2);
+  const rows = ps.map(p => {
+    const its = pplItems(p.id), mk = its.filter(it => it.mark && pplIn(it.at, P) && pplVisible(it, priv));
+    const G = pplGoalsIn(p, P), ones = pplOnesIn(p, P).length, exp = pplOnesExpected(p, P), qk = pplLatestQ(p, P);
+    return { p, its, mk, wins: mk.filter(i => i.mark === 'win').length, opps: mk.filter(i => i.mark === 'opp').length, G, ones, exp, qk, last: pplStats(p).last };
+  });
+  const months = P.months.map(m => ({ m, win: 0, opp: 0 }));
+  for (const r of rows) for (const it of r.mk) { const d = new Date(it.at), x = months.find(o => o.m === d.getMonth()); if (x && d.getFullYear() === P.y) x[it.mark]++; }
+  const themes = new Map(); let untagged = 0;
+  for (const r of rows) for (const it of r.mk) if (it.mark === 'opp') { const sk = it.note && it.note.skill && pplSkill(it.note.skill); if (!sk) { untagged++; continue; } const t = themes.get(sk.id) || { sk, n: 0, ppl: new Set() }; t.n++; t.ppl.add(r.p.id); themes.set(sk.id, t); }
+  return { ps, rows, months, themes: [...themes.values()].sort((a, b) => b.n - a.n), untagged, wins: rows.reduce((s, r) => s + r.wins, 0), opps: rows.reduce((s, r) => s + r.opps, 0), gd: rows.reduce((s, r) => s + r.G.done, 0), gt: rows.reduce((s, r) => s + r.G.total, 0), ones: rows.reduce((s, r) => s + r.ones, 0), exp: rows.reduce((s, r) => s + (r.exp || 0), 0), hasExp: rows.some(r => r.exp != null) };
+}
+const PPL_MON = [...Array(12).keys()].map(m => new Date(2000, m, 1).toLocaleDateString(undefined, { month: 'short' }));
+function pplBars(D) {
+  const max = Math.max(1, ...D.months.map(o => o.win + o.opp)), H = 140;
+  const tip = h('div', { class: 'ppl-tip', role: 'status' });
+  const cols = D.months.map(o => h('div', { class: 'ppl-bc', tabindex: '0', 'aria-label': `${PPL_MON[o.m]}: ${pplPl(o.win, 'win', 'wins')}, ${pplPl(o.opp, 'opportunity', 'opportunities')}`,
+    onmouseenter: e => { tip.replaceChildren(h('b', null, PPL_MON[o.m]), h('span', null, h('i', { style: { background: PPL_C.win } }), pplPl(o.win, 'win', 'wins')), h('span', null, h('i', { class: 'tx', style: { background: PPL_C.opp } }), pplPl(o.opp, 'opportunity', 'opportunities'))); tip.style.left = (e.currentTarget.offsetLeft + e.currentTarget.offsetWidth / 2) + 'px'; tip.classList.add('on'); },
+    onmouseleave: () => tip.classList.remove('on'), onfocus: e => e.currentTarget.dispatchEvent(new MouseEvent('mouseenter')), onblur: () => tip.classList.remove('on') },
+    h('div', { class: 'ppl-bs', style: { height: H + 'px' } }, o.opp ? h('i', { class: 'opp', style: { height: Math.max(3, o.opp / max * H) + 'px' } }) : null, o.win ? h('i', { class: 'win', style: { height: Math.max(3, o.win / max * H) + 'px' } }) : null), h('span', null, PPL_MON[o.m])));
+  return h('div', { class: 'ppl-bars' }, h('div', { class: 'ppl-legend' }, h('span', null, h('i', { style: { background: PPL_C.win } }), 'Wins'), h('span', null, h('i', { class: 'tx', style: { background: PPL_C.opp } }), 'Opportunities'), h('span', { class: 'ppl-muted' }, 'max ' + max + ' in a month')), h('div', { class: 'ppl-bw' }, ...cols, tip));
+}
+function pplHeat(D) {
+  const ks = pplSkills(), withR = D.rows.filter(r => r.qk);
+  if (!ks.length || !withR.length) return h('div', { class: 'ppl-empty' }, 'No skill ratings in this period. Rate people from their Skills tab.');
+  const cell = (v, lbl) => h('span', { class: 'ppl-hc ppl-sens', style: { background: v ? `color-mix(in srgb, #64748B ${Math.round(14 + v * 17)}%, transparent)` : 'transparent', color: v >= 4 ? '#fff' : 'var(--text)' }, title: lbl }, v ? (Math.round(v * 10) / 10).toString() : '–');
+  const avg = ks.map(k => { const vs = withR.map(r => (r.p.ratings[r.qk] || {})[k.id]).filter(Boolean); return vs.length ? vs.reduce((a, b) => a + b, 0) / vs.length : 0; });
+  return h('div', { class: 'ppl-heat', style: { gridTemplateColumns: `minmax(110px,1.3fr) repeat(${ks.length},minmax(38px,1fr))` } },
+    h('span'), ...ks.map(k => h('span', { class: 'ppl-skh', title: k.name }, k.name)),
+    ...withR.flatMap(r => [h('button', { class: 'ppl-hn', onclick: () => pplTeamPerson(r.p.id) }, r.p.name, h('em', null, r.qk.split('-')[1])), ...ks.map(k => { const v = (r.p.ratings[r.qk] || {})[k.id]; return cell(v, `${r.p.name} · ${k.name}: ${v || 'not rated'}`); })]),
+    h('span', { class: 'ppl-hn avg' }, 'Team average'), ...avg.map((v, i) => cell(v, 'Team average · ' + ks[i].name + ': ' + (v ? v.toFixed(1) : '–'))));
+}
+function pplTeam(g) {
+  const y0 = new Date().getFullYear(); if (!PPL.ty) PPL.ty = y0; const P = pplPeriod(PPL.ty, PPL.tq || 0), D = pplTeamData(g, P, true);
+  const ys = h('select', { class: 'hb-sel', 'aria-label': 'Year' }, ...[y0, y0 - 1, y0 - 2].map(y => h('option', { value: String(y) }, String(y)))); ys.value = String(PPL.ty); ys.onchange = () => { PPL.ty = +ys.value; hbRender(); };
+  const seg = h('div', { class: 'hb-tabs', role: 'group', 'aria-label': 'Period' }, ...[[1, 'Q1'], [2, 'Q2'], [3, 'Q3'], [4, 'Q4'], [0, 'Year']].map(([q, l]) => h('button', { class: (PPL.tq || 0) === q ? 'on' : '', 'aria-pressed': String((PPL.tq || 0) === q), onclick: () => { PPL.tq = q; hbRender(); } }, l)));
+  const tile = (l, n, s) => h('div', { class: 'ppl-panel ppl-tile' }, h('span', { class: 'ppl-eh' }, l), h('b', null, n), h('span', { class: 'ppl-muted' }, s));
+  const notR = D.rows.filter(r => r.exp != null && r.ones < r.exp);
+  const head = h('div', { class: 'ppl-top' }, h('button', { class: 'ppl-back', onclick: () => { PPL.team = null; hbRender(); } }, '← People'),
+    hbHead(['Team · ' + g.name, D.ps.length], P.label + ' · rolls up everything marked for the people in this group', pplPrivBtn(), hbBtn('Export team review', () => pplTeamDlg(g), 'hb-solid')), h('div', { class: 'hb-tools' }, seg, ys));
+  const tiles = h('div', { class: 'ppl-tiles' }, tile('Wins', String(D.wins), pplPl(D.ps.filter((p, i) => D.rows[i].wins).length, 'person', 'people') + ' with a win'), tile('Opportunities', String(D.opps), D.themes[0] ? 'Top theme: ' + D.themes[0].sk.name : D.opps ? 'Tag them with a skill to see themes' : 'None marked'),
+    tile('Goals done', D.gd + ' of ' + D.gt, D.rows.filter(r => r.G.L.some(x => x.status === 'behind')).length ? pplPl(D.rows.filter(r => r.G.L.some(x => x.status === 'behind')).length, 'person', 'people') + ' with a goal behind' : 'none behind'),
+    tile('1:1s held', D.hasExp ? D.ones + ' of ' + D.exp : String(D.ones), notR.length ? notR.map(r => pplFirst(r.p)).slice(0, 3).join(', ') + ' below schedule' : D.hasExp ? 'on schedule' : 'set a schedule on 1:1s tabs'));
+  const themes = h('section', { class: 'ppl-panel' }, h('div', { class: 'ppl-sh' }, h('b', null, 'Opportunity themes'), h('span', null, 'Opportunity notes grouped by the skill you tagged')),
+    D.themes.length ? h('div', { class: 'ppl-th' }, ...D.themes.map(t => h('div', { class: 'ppl-thr' }, h('span', null, t.sk.name), h('div', { class: 'ppl-bar' }, h('b', { style: { width: Math.round(t.n / D.themes[0].n * 100) + '%', background: PPL_C.opp } })), h('em', null, pplPl(t.n, 'note', 'notes') + ' · ' + pplPl(t.ppl.size, 'person', 'people'))))) : h('div', { class: 'ppl-empty' }, 'No tagged opportunities in this period.'),
+    D.untagged ? h('p', { class: 'ppl-muted', style: { marginTop: '8px' } }, pplPl(D.untagged, 'opportunity has', 'opportunities have') + ' no skill tag.') : null);
+  const table = h('section', { class: 'ppl-panel' }, h('div', { class: 'ppl-sh' }, h('b', null, 'People'), h('span', null, P.label)),
+    h('div', { class: 'ppl-tt', role: 'table' }, h('div', { class: 'ppl-ttr hd', role: 'row' }, ...['Person', 'Wins', 'Opportunities', 'Goals done', '1:1s', 'Last touched'].map(x => h('span', { role: 'columnheader' }, x))),
+      ...D.rows.map(r => h('button', { class: 'ppl-ttr', role: 'row', onclick: () => pplTeamPerson(r.p.id) }, h('span', { class: 'ppl-ttn' }, pplAv(r.p, 24), r.p.name), h('span', null, String(r.wins)), h('span', null, String(r.opps)), h('span', null, r.G.done + ' / ' + r.G.total), h('span', { class: r.exp != null && r.ones < r.exp ? 'ppl-late' : '' }, r.exp != null ? r.ones + ' / ' + r.exp : String(r.ones)), h('span', null, pplAgo(r.last)))),
+      !D.rows.length ? h('div', { class: 'ppl-empty' }, 'No one in this group yet.') : null));
+  return h('div', { class: 'hb-page ppl-page ppl-team' }, head, tiles,
+    h('div', { class: 'ppl-tg' }, h('section', { class: 'ppl-panel' }, h('div', { class: 'ppl-sh' }, h('b', null, 'Wins and opportunities by month')), pplBars(D)), themes),
+    h('section', { class: 'ppl-panel' }, h('div', { class: 'ppl-sh' }, h('b', null, 'Skills'), h('span', null, (PPL.tq ? 'Q' + PPL.tq : 'Latest rated quarter') + ' · 1–5')), pplHeat(D)), table);
+}
+async function pplTeamBlocks(g, P, d) {
+  const D = pplTeamData(g, P, d.priv), B = [pH(1, g.name + ' · ' + P.label + ' team review'), pP(pr('Prepared ' + new Date().toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }) + ' · ' + pplPl(D.ps.length, 'person', 'people') + (d.priv ? ' · includes private notes' : ''), { i: 1 }))];
+  B.push(pH(2, 'At a glance'), pTbl([['Wins', 'Opportunities', 'Goals done', '1:1s held'], [D.wins, D.opps, D.gd + ' of ' + D.gt, D.hasExp ? D.ones + ' of ' + D.exp : D.ones]]));
+  B.push(pH(2, 'By month'), pTbl([['Month', 'Wins', 'Opportunities'], ...D.months.map(o => [PPL_MON[o.m], o.win, o.opp])]));
+  B.push(pH(2, 'Opportunity themes')); if (D.themes.length) for (const t of D.themes) B.push(pLi(pr(t.sk.name, { b: 1 }), ' — ' + pplPl(t.n, 'note', 'notes') + ' across ' + pplPl(t.ppl.size, 'person', 'people'))); else B.push(pP(pr('No tagged opportunities.', { i: 1 }))); if (D.untagged) B.push(pP(pr(pplPl(D.untagged, 'opportunity has', 'opportunities have') + ' no skill tag.', { i: 1 })));
+  const ks = pplSkills(), withR = D.rows.filter(r => r.qk);
+  if (ks.length && withR.length) { B.push(pH(2, 'Skills (1–5)')); const avg = ks.map(k => { const vs = withR.map(r => (r.p.ratings[r.qk] || {})[k.id]).filter(Boolean); return vs.length ? (vs.reduce((a, b) => a + b, 0) / vs.length).toFixed(1) : ''; }); B.push(pTbl([['Person', ...ks.map(k => k.name)], ...withR.map(r => [r.p.name + ' (' + r.qk.split('-')[1] + ')', ...ks.map(k => (r.p.ratings[r.qk] || {})[k.id] || '')]), ['Team average', ...avg]])); }
+  B.push(pH(2, 'People'), pTbl([['Person', 'Wins', 'Opportunities', 'Goals done', '1:1s'], ...D.rows.map(r => [r.p.name, r.wins, r.opps, r.G.done + ' / ' + r.G.total, r.exp != null ? r.ones + ' / ' + r.exp : r.ones])]));
+  B.push(pH(2, 'Highlights'));
+  for (const r of D.rows) { const w = r.mk.filter(i => i.mark === 'win').sort((a, b) => a.at - b.at); if (!w.length) continue; B.push(pH(3, r.p.name)); for (const it of w) B.push(pLi(pplItemText(it, r.p), pr('  ·  ' + pplWhen(it.at), { i: 1 }))); }
+  return { blocks: B, name: g.name + ' - ' + P.label + ' team review' };
+}
+function pplTeamDlg(g) {
+  const P = pplPeriod(PPL.ty || new Date().getFullYear(), PPL.tq || 0);
+  pplExportDlg('Team review · ' + g.name + ' · ' + P.label, 'Totals, wins and opportunities by month, opportunity themes, skills, each person’s numbers and their wins.', d => pplTeamBlocks(g, P, d));
+}
+{ const _pp = pplPage; pplPage = function (ov) {
+  if (PPL.team && !pplGroup(PPL.team)) PPL.team = null;
+  if (PPL.team && !PPL.cur && !PPL.prep) { pplDirty(); ov.replaceChildren(pplTeam(pplGroup(PPL.team))); return; }
+  return _pp.apply(this, arguments);
+}; }
+const pplTeamOpen = gid => { PPL.team = gid; PPL.cur = null; PPL.prep = null; if (hbOpen() === 'people') hbRender(); else openHub('people'); };
+
+/* hub: Team roll-up link per group; menu item */
+{ const _ph = pplHub; pplHub = function () {
+  const el = _ph.apply(this, arguments);
+  try { for (const sec of el.querySelectorAll('.ppl-sec:not(.ppl-archs)')) { const name = sec.querySelector('.ppl-sh b')?.textContent, g = pplGroups().find(x => x.name === name); if (!g || !peopleList().some(p => !p.archived && p.group === g.id)) continue; const more = sec.querySelector('.ppl-sh .ppl-more'); const b = h('button', { class: 'ppl-lnk ppl-tlink', onclick: () => pplTeamOpen(g.id) }, 'Team roll-up →'); if (more) more.before(b); else sec.querySelector('.ppl-sh').append(b); } } catch (e) { console.warn(e); }
+  return el;
+}; }
+{ const _gm = pplGroupMenu; pplGroupMenu = function (g, anchor) {
+  _gm.apply(this, arguments); const m = $$('.menu').pop(); if (!m) return;
+  const row = h('div', { class: 'mi' }, h('span', { class: 'lbl' }, 'Team roll-up')); row.onclick = () => { closeTransient(); pplTeamOpen(g.id); }; m.prepend(row);
+}; }
+/* back from a profile opened from the team page returns there */
+{ const _po = pplOpen; pplOpen = function () { const keep = PPL._fromTeam; PPL._fromTeam = false; if (!keep) PPL.team = null; return _po.apply(this, arguments); }; }
+const pplTeamPerson = id => { PPL._fromTeam = true; pplOpen(id); };
+
+/* profile: Claude switch, Year in review */
+{ const _pf = pplProfile; pplProfile = function (p) {
+  const el = _pf.apply(this, arguments);
+  try {
+    el.querySelector('.ppl-pha')?.insertBefore(pplAiSwitch(p), el.querySelector('.ppl-pha .ppl-qs'));
+    if (PPL.tab === 'wins') { const sh = el.querySelector('.ppl-main .ppl-tl .ppl-sh'); if (sh) sh.append(hbBtn('Year in review', () => pplReviewDlg(p))); }
+    if (PPL.team) { const bk = el.querySelector('.ppl-back'); if (bk) { const g = pplGroup(PPL.team); bk.textContent = '← Team · ' + (g ? g.name : ''); bk.replaceWith(h('button', { class: 'ppl-back', onclick: () => { PPL.cur = null; hbRender(); } }, bk.textContent)); } }
+  } catch (e) { console.warn(e); }
+  return el;
+}; }
+{ const _pm = pplPersonMenu; pplPersonMenu = function (p, anchor) {
+  _pm.apply(this, arguments); const m = $$('.menu').pop(); if (!m) return;
+  const row = h('div', { class: 'mi' }, h('span', { class: 'lbl' }, 'Year in review…')); row.onclick = () => { closeTransient(); pplReviewDlg(p); };
+  const sep = m.querySelector('.sep'); if (sep) sep.before(row); else m.append(row);
+}; }
+/* the People sidebar entry clears the team view too */
+document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('#sbDyn [data-nv=people], #sbTop [data-nvt=people]'); if (b) { PPL.team = null; } }, true);
+
 init().then(() => { const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });
