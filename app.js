@@ -13151,7 +13151,7 @@ function rvRender(ov) {
   const overdue = [], next = [];
   for (const c of lists) for (const it of c.data.items) { if (it.done || !it.due) continue; if (it.due < t) overdue.push([it, c]); else if (it.due > t && it.due <= addDays(t, 7)) next.push([it, c]); }
   next.sort((a, b) => (a[0].due + (a[0].time || '')).localeCompare(b[0].due + (b[0].time || '')));
-  const stalled = nvItems('projects').filter(k => { const s = hbStats(k); return s.tasks === s.done; });
+  const stalled = nvItems('projects').filter(k => ctxKeepKey(k, 'projects') && (() => { const s = hbStats(k); return s.tasks === s.done; })());
   const step = (n, title, count, sub, ...kids) => h('section', { class: 'ds-panel rv-step' + (count === 0 ? ' clear' : '') },
     h('div', { class: 'rv-sh' }, h('i', { class: 'rv-n' }, count === 0 ? '✓' : String(n)), h('div', null, h('b', null, title), h('span', { class: 'hb-muted' }, sub)), count ? h('span', { class: 'hb-count' }, String(count)) : null), ...kids);
   const row = (title, sub, ...acts) => h('div', { class: 'rv-row' }, h('div', { class: 'rv-t' }, h('b', null, title), sub ? h('span', { class: 'hb-muted' }, sub) : null), h('div', { class: 'hb-row rv-acts' }, ...acts));
@@ -13753,10 +13753,12 @@ function pnDialog(kind) {
     const areas = nvItems('areas'), asel = h('select', { class: 'tm-input', 'aria-label': 'Parent area' }, h('option', { value: '' }, 'No area'), ...areas.map(a => h('option', { value: a }, refInfo(a).title))); asel.addEventListener('change', () => { st.area = asel.value; });
     fields.push(field('Status', seg), h('div', { class: 'src-2' }, field('Deadline', dl), field('Parent area', asel)));
   }
+  fields.push(ctxField(st, isP, field));
   fields.push(field('Cover', coverBox)); paintCover();
   let bg; const close = () => { bg.remove(); document.removeEventListener('keydown', onKey, true); };
   const create = () => {
     const n = name.value.trim(); if (!n) { name.focus(); return toast('Give it a name first'); }
+    if (st.ctx === '?') { st.ctxEl?.focus(); return toast('Pick a context, or No context'); }
     checkpoint();
     let pid = dest.value;
     if (pid === '__auto') { const c = createBoardIn(ST.rootId, NV_NAME[kind]); ST.settings.paraHome = ST.settings.paraHome || {}; ST.settings.paraHome[kind] = c.id; pid = c.id; }
@@ -13765,7 +13767,7 @@ function pnDialog(kind) {
     (ST.settings.paraDest = ST.settings.paraDest || {})[kind] = pid;
     const key = 'b:' + b.id;
     if (isP) { const m = paraSet(key); m.status = st.status; if (st.deadline) m.deadline = st.deadline; if (st.area) m.area = st.area; if (st.status === 'active') m.start = todayStr(); }
-    nvMap(kind)[key] = kind; save(); close(); renderBoard(); renderSidebar(); scheduleSidebar();
+    nvMap(kind)[key] = kind; ctxApplyNew(key, st, isP); save(); close(); renderBoard(); renderSidebar(); scheduleSidebar();
     toast(`${one[0].toUpperCase() + one.slice(1)} created in ${boardName(pid)}`);
     hbRender(); pdOpen(key, kind);
   };
@@ -14771,7 +14773,7 @@ function wsRender(ov) {
 
 /* ---- Weekly Review: standards ---- */
 { const _rv = rvRender; rvRender = function (ov) { _rv.apply(this, arguments);
-  const areas = nvItems('areas').filter(k => (paraGet(k).standard || '').trim()); if (!areas.length) return;
+  const areas = nvItems('areas').filter(k => (paraGet(k).standard || '').trim() && ctxKeepKey(k, 'areas')); if (!areas.length) return;
   const steps = ov.querySelectorAll('.rv-step'); const last = steps[steps.length - 1]; if (!last) return;
   const wk = wsWeek()[0], open = areas.filter(k => (paraGet(k).stdCheck || {}).week !== wk);
   const mark = (k, ok) => { checkpoint(); paraSet(k).stdCheck = { week: wk, ok, at: now() }; save(); hbRender(); };
@@ -15106,13 +15108,13 @@ function ctxBoardMap() {
 }
 function ctxOfBoard(bid) { if (!bid) return null; const m = ctxBoardMap(); let b = ST.boards[bid], n = 0; while (b && n++ < 40) { if (m.has(b.id)) return m.get(b.id); b = ST.boards[b.parentId]; } return null; }
 function ctxOfEntry(e) { const bid = e.boardId || (e.pid ? pageBoardId(e.pid) : e.db ? dbBoardId(e.db) : null); return ctxOfBoard(bid); }
-const ctxKeepKey = (k, kind) => { const on = ctxOn(); if (!on || (kind !== 'areas' && kind !== 'projects')) return true; const c = ctxOf(k); return !c || c === on; };
-const ctxKeepHabit = hb => { const on = ctxOn(); if (!on || !hb.area || !refExists(hb.area)) return true; const c = ctxOf(hb.area); return !c || c === on; };
+const ctxKeepKey = (k, kind) => { const on = ctxOn(); if (!on || CTX.bypass || !['areas', 'projects', 'archives', 'resources'].includes(kind)) return true; return ctxKeepC(ctxOf(k)); };
+const ctxKeepHabit = hb => { const on = ctxOn(); if (!on || CTX.bypass) return true; return ctxKeepC(hb.area && refExists(hb.area) ? ctxOf(hb.area) : null); };
 const CTX = { bypass: 0 };
 const ctxBypass = fn => function () { CTX.bypass++; try { return fn.apply(this, arguments); } finally { CTX.bypass--; } };
-{ const _te = taskEntries; taskEntries = function () { const all = _te.apply(this, arguments), on = ctxOn(); if (!on || CTX.bypass) return all; return all.filter(e => { const c = ctxOfEntry(e); return !c || c === on; }); }; }
+{ const _te = taskEntries; taskEntries = function () { const all = _te.apply(this, arguments), on = ctxOn(); if (!on || CTX.bypass) return all; return all.filter(e => ctxKeepC(ctxOfEntry(e))); }; }
 pdTasks = ctxBypass(pdTasks); entryMove = ctxBypass(entryMove); wsRender = ctxBypass(wsRender); wsStatus = ctxBypass(wsStatus);
-{ const _pb = plBlocks; plBlocks = function (day) { const r = _pb.apply(this, arguments), on = ctxOn(); if (!on || CTX.bypass) return r; return r.filter(x => { const c = ctxOfBoard(x.c.boardId); return !c || c === on; }); }; }
+{ const _pb = plBlocks; plBlocks = function (day) { const r = _pb.apply(this, arguments), on = ctxOn(); if (!on || CTX.bypass) return r; return r.filter(x => ctxKeepC(ctxOfBoard(x.c.boardId))); }; }
 function ctxSet(id) { ST.settings.ctxOn = id || null; save(); renderSidebar(); scheduleSidebar(); if (hbOpen()) hbRender(); if ($('.tasksview')) { try { renderTVHead(); renderTVBody(); } catch (_) { } } toast(id ? `Showing ${ctxById(id).name} only` : 'Showing everything'); }
 function ctxPill(id, small) { const c = ctxById(id); return c ? h('span', { class: 'ctx-pill' + (small ? ' sm' : ''), style: { '--cc': c.color } }, c.name) : null; }
 function ctxPick(anchor, key) {
@@ -15142,7 +15144,7 @@ function ctxSettingsSection(row) { return [row('Contexts', hbBtn('Edit contexts�
 /* sidebar switch */
 { const _sr = sbReorder; sbReorder = function () { const r = _sr.apply(this, arguments);
   const dyn = $('#sbDyn'); if (!dyn) return r; dyn.querySelector('.ctx-sw')?.remove();
-  const on = ctxOn(), cs = ctxList(); if (!cs.length) return r;
+  const on = ctxOn(), cs = ctxList(); if (!cs.length || typeof ctxBar === 'function') return r;
   const sw = h('div', { class: 'ctx-sw' + (on ? ' active' : ''), role: 'group', 'aria-label': 'Context filter', style: on ? { '--cc': ctxById(on).color } : null },
     h('button', { class: !on ? 'on' : '', 'aria-pressed': String(!on), onclick: () => ctxSet(null) }, 'All'),
     ...cs.map(c => h('button', { class: c.id === on ? 'on' : '', 'aria-pressed': String(c.id === on), style: { '--cc': c.color }, title: 'Show only ' + c.name, onclick: () => ctxSet(c.id === on ? null : c.id) }, h('i'), c.name)),
@@ -21004,5 +21006,215 @@ const pplTeamPerson = id => { PPL._fromTeam = true; pplOpen(id); };
 }; }
 /* the People sidebar entry clears the team view too */
 document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('#sbDyn [data-nv=people], #sbTop [data-nvt=people]'); if (b) { PPL.team = null; } }, true);
+
+/* ========== Release 40: context pill, Edit contexts, the pick narrows the whole app ========== */
+function ctxNoneOk() { return ST.settings.ctxNone !== false; }
+function ctxKeepC(c) { const on = ctxOn(); if (!on || CTX.bypass) return true; return c && ctxById(c) ? c === on : ctxNoneOk(); }
+function ctxNewMode() { const v = ST.settings.ctxNew; return v === 'none' || v === 'ask' ? v : 'current'; }
+/* context of a filed resource = the contexts of the projects / areas it links to */
+function ctxOfSrc(s) { return [...new Set([...(s.projects || []), ...(s.areas || [])].filter(k => refExists(k)).map(k => ctxOf(k)).filter(Boolean))]; }
+function ctxKeepSrc(s) { const on = ctxOn(); if (!on || CTX.bypass) return true; const cs = ctxOfSrc(s); return cs.length ? cs.includes(on) : ctxNoneOk(); }
+/* a person belongs to the contexts of the projects / areas they are on */
+function ctxOfPerson(p) { const out = new Set(); for (const [k, ms] of Object.entries(pplWsMap())) if (Array.isArray(ms) && ms.some(m => m && m.id === p.id) && refExists(k)) { const c = ctxOf(k); if (c) out.add(c); } return [...out]; }
+function ctxKeepPerson(p) { const on = ctxOn(); if (!on || CTX.bypass) return true; const cs = ctxOfPerson(p); return cs.length ? cs.includes(on) : ctxNoneOk(); }
+/* map node → context, walking up to its project / area */
+function ctxOfNode(B, k, x) {
+  let y = x, n = 0;
+  while (y && n++ < 40) { if ((y.type === 'area' || y.type === 'project') && y.k) return ctxOf(y.k); if (!y.up) break; y = B.N.get(y.up); }
+  if (x.area && refExists(x.area)) return ctxOf(x.area);
+  if (x.type === 'source' || x.type === 'resource') { const s = sources().find(z => 's:' + z.id === k || z.id === k); if (s) { const cs = ctxOfSrc(s); return cs.includes(ctxOn()) ? ctxOn() : cs[0] || null; } }
+  return null;
+}
+
+/* ---- narrowing everywhere else ---- */
+{ const _rm = rlMatch; rlMatch = function (s) { return _rm.apply(this, arguments) && ctxKeepSrc(s); }; }
+{ const _an = allNotes; allNotes = function () { const r = _an.apply(this, arguments); if (!ctxOn() || CTX.bypass) return r; return r.filter(c => ctxKeepC(ctxOfBoard(c.boardId))); }; }
+{ const _ms = mpShape; mpShape = function (B, keep, extraE) {
+  if (!ctxOn() || CTX.bypass) return _ms.apply(this, arguments);
+  const k2 = (k, x) => keep(k, x) && (k === 'today' || ctxKeepC(ctxOfNode(B, k, x)));
+  const ok = k => B.N.has(k) && k2(k, B.N.get(k));
+  return _ms.call(this, B, k2, (extraE || []).filter(e => ok(e.s) && ok(e.t))); }; }
+{ const _ph = pplHub; pplHub = function () {
+  if (!ctxOn()) return _ph.apply(this, arguments);
+  const _pl = peopleList, all = _pl();
+  peopleList = () => all.filter(p => ctxKeepPerson(pplNorm(p)));
+  let el; try { el = _ph.apply(this, arguments); } finally { peopleList = _pl; }
+  const live = all.filter(p => !pplNorm(p).archived), kept = live.filter(p => ctxKeepPerson(pplNorm(p)));
+  const ban = ctxBanner(kept.length, live.length, kept.filter(p => !ctxOfPerson(pplNorm(p)).length).length, 'people');
+  if (ban) { const top = el.querySelector('.ppl-top'); if (top) top.after(ban); else el.prepend(ban); }
+  return el; }; }
+
+/* ---- counts for the list ---- */
+function ctxCounts() {
+  CTX.bypass++;
+  try {
+    const m = new Map(), bump = c => { const id = c && ctxById(c) ? c : ''; m.set(id, (m.get(id) || 0) + 1); };
+    for (const kind of ['areas', 'projects']) for (const k of nvItems(kind)) bump(ctxOf(k));
+    for (const e of taskEntries()) if (e.col !== 'done') bump(ctxOfEntry(e));
+    let total = 0; for (const v of m.values()) total += v;
+    return { m, total, none: m.get('') || 0 };
+  } finally { CTX.bypass--; }
+}
+
+/* ---- banner: what the pick hides, with Show all ---- */
+function ctxBanner(shown, total, none, what) {
+  const on = ctxOn(); if (!on) return null; const c = ctxById(on);
+  return h('div', { class: 'ctx-ban', role: 'status', style: { '--cc': c.color } }, h('i', { class: 'ctx-dot' }), h('b', null, c.name),
+    h('span', null, `Showing ${shown - none} of ${total} ${what}` + (none ? `, plus ${none} with no context` : '')),
+    h('span', { class: 'hb-gap' }), h('button', { type: 'button', class: 'ctx-ban-all', onclick: () => ctxSet(null) }, 'Show all contexts'));
+}
+{ const _hp = hbPara; hbPara = function (ov, kind) {
+  const r = _hp.apply(this, arguments);
+  if (ctxOn() && ['projects', 'areas', 'archives', 'resources'].includes(kind) && ov) {
+    ov.querySelector('.ctx-ban')?.remove();
+    const all = nvItems(kind), kept = all.filter(k => ctxKeepKey(k, kind)), none = kept.filter(k => !ctxOf(k)).length;
+    const ban = ctxBanner(kept.length, all.length, none, NV_NAME[kind].toLowerCase()); const head = ov.querySelector('.hb-head');
+    if (ban && head) head.after(ban);
+  }
+  return r; }; }
+{ const _rl = rlRender; rlRender = function (ov) {
+  const r = _rl.apply(this, arguments);
+  if (ctxOn() && ov && !rlUI.legacy) {
+    ov.querySelector('.ctx-ban')?.remove();
+    const all = sources(), kept = all.filter(ctxKeepSrc), none = kept.filter(s => !ctxOfSrc(s).length).length;
+    const ban = ctxBanner(kept.length, all.length, none, 'resources'); const head = ov.querySelector('.hb-head');
+    if (ban && head) head.after(ban);
+  }
+  return r; }; }
+{ const _th = renderTVHead; renderTVHead = function () {
+  const r = _th.apply(this, arguments); const ov = $('.tasksview'); if (!ov) return r;
+  ov.querySelector('.ctx-ban')?.remove(); if (!ctxOn()) return r;
+  let all; CTX.bypass++; try { all = taskEntries().filter(e => e.col !== 'done'); } finally { CTX.bypass--; }
+  const kept = all.filter(e => ctxKeepC(ctxOfEntry(e))), none = kept.filter(e => !ctxOfEntry(e)).length;
+  const ban = ctxBanner(kept.length, all.length, none, 'open tasks'), top = ov.querySelector('.tv-top');
+  if (ban) { if (top) top.after(ban); else ov.prepend(ban); }
+  return r; }; }
+
+/* ---- switching ---- */
+{ const _cs = ctxSet; ctxSet = function (id) {
+  _cs.apply(this, arguments);
+  try { if ($('.notesview')) { renderNVHead(); renderNVBody(); } } catch (_) { }
+  try { if (typeof gvRefresh === 'function') gvRefresh(); } catch (_) { }
+  try { document.dispatchEvent(new CustomEvent('cb:ctx')); } catch (_) { }
+}; }
+document.addEventListener('keydown', e => {
+  if (!e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || !/^Digit[0-9]$/.test(e.code) || !ST) return;
+  const n = +e.code.slice(5);
+  if (n === 0) { e.preventDefault(); if (ctxOn()) ctxSet(null); return; }
+  const c = ctxList()[n - 1]; if (!c) return;
+  e.preventDefault(); if (ctxOn() !== c.id) ctxSet(c.id);
+}, true);
+
+/* ---- the sidebar pill ---- */
+const CTX_CHEV = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
+const CTX_CHECK = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>';
+function ctxBar() {
+  const on = ctxOn(), c = on && ctxById(on);
+  const pill = h('button', { type: 'button', class: 'ctx-pill2' + (c ? ' on' : ''), style: c ? { '--cc': c.color } : null, 'aria-haspopup': 'menu', 'aria-label': 'Context: ' + (c ? c.name : 'All contexts'), title: 'Context (⌃1–⌃' + Math.min(9, ctxList().length) + ', ⌃0 for all)' },
+    c ? h('i', { class: 'ctx-dot' }) : null, h('span', { class: 'ctx-nm' }, c ? c.name : 'All contexts'), h('span', { class: 'ctx-chev', html: CTX_CHEV }));
+  pill.onclick = e => { e.stopPropagation(); if ($('.ctx-dd')) { closeTransient(); return; } ctxMenu(pill); };
+  return h('div', { class: 'ctx-bar' }, pill);
+}
+function ctxMenu(anchor) {
+  closeTransient();
+  const on = ctxOn(), cnt = ctxCounts(), none = ctxNoneOk();
+  const row = (label, opts) => { const b = h('button', { type: 'button', class: 'ctx-r' + (opts.on ? ' on' : ''), role: opts.role || 'menuitemradio', 'aria-checked': opts.role === 'menuitem' ? null : String(!!opts.on), style: opts.color ? { '--cc': opts.color } : null, onclick: e => { e.stopPropagation(); opts.fn(); } },
+    opts.color ? h('i', { class: 'ctx-dot' }) : opts.lead || null, h('span', { class: 'ctx-l' }, label), opts.n != null ? h('em', null, String(opts.n)) : null, opts.on && opts.role !== 'menuitemcheckbox' ? h('span', { class: 'ctx-ck', html: CTX_CHECK }) : opts.role === 'menuitem' ? null : h('span', { class: 'ctx-ck' })); return b; };
+  const pick = id => { dd.remove(); ctxSet(id); };
+  const tgl = h('button', { type: 'button', class: 'ctx-r ctx-tg', role: 'menuitemcheckbox', 'aria-checked': String(none), onclick: e => { e.stopPropagation(); ST.settings.ctxNone = !ctxNoneOk(); save(); dd.remove(); ctxSet(ctxOn()); } },
+    h('span', { class: 'ctx-box' + (none ? ' on' : ''), html: none ? CTX_CHECK : '' }), h('span', { class: 'ctx-l' }, 'Show items with no context'), h('em', null, String(cnt.none)));
+  const dd = h('div', { class: 'pop ctx-dd', role: 'menu', 'aria-label': 'Context' },
+    row('All contexts', { on: !on, n: cnt.total, fn: () => pick(null), lead: h('span', { class: 'ctx-all', html: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></svg>' }) }),
+    h('hr'), ...ctxList().map((c, i) => row(c.name, { on: on === c.id, color: c.color, n: cnt.m.get(c.id) || 0, fn: () => pick(c.id) })),
+    h('hr'), tgl, h('hr'),
+    row('Edit contexts…', { role: 'menuitem', fn: () => { dd.remove(); ctxEdit(); }, lead: h('span', { class: 'ctx-all' }, '⋯') }),
+    h('div', { class: 'ctx-hint' }, `⌃1 – ⌃${Math.min(9, Math.max(1, ctxList().length))} switch · ⌃0 all`));
+  dd.addEventListener('keydown', e => {
+    const items = [...dd.querySelectorAll('.ctx-r')], i = items.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length].focus(); }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); dd.remove(); anchor.focus(); }
+  });
+  document.body.append(dd);
+  const r = anchor.getBoundingClientRect(); placeEl(dd, r.left, r.bottom + 6);
+  (dd.querySelector('.ctx-r.on') || dd.querySelector('.ctx-r')).focus();
+}
+{ const _sr = sbReorder; sbReorder = function () { const r = _sr.apply(this, arguments);
+  const dyn = $('#sbDyn'); if (!dyn) return r; dyn.querySelector('.ctx-sw')?.remove(); dyn.querySelector('.ctx-bar')?.remove();
+  if (!ctxList().length) return r;
+  const bar = ctxBar(), first = dyn.querySelector('.sb-sec'); if (first) first.before(bar); else dyn.prepend(bar);
+  return r; }; }
+
+/* ---- Edit contexts ---- */
+const CTX_COLORS = ['#4F7CF0', '#F59E0B', '#22C55E', '#A78BFA', '#F472B6', '#2DD4BF', '#EF4444', '#94A3B8'];
+function ctxUses(id) { let n = 0; for (const kind of ['areas', 'projects', 'archives', 'resources']) for (const k of nvItems(kind)) if (ctxOwn(k) === id) n++; return n; }
+ctxEdit = function () {
+  closeTransient(); const box = h('div', { class: 'ctxe-list' });
+  let drag = -1;
+  const after = () => { save(); renderSidebar(); scheduleSidebar(); if (hbOpen()) hbRender(); };
+  const move = (i, j) => { const L = ctxList(); if (j < 0 || j >= L.length || i === j) return; checkpoint(); const [c] = L.splice(i, 1); L.splice(j, 0, c); after(); paint(); };
+  const del = (c, i) => { const n = ctxUses(c.id);
+    confirmBox('Delete ' + c.name + '?', n ? `Used by ${n} project${n === 1 ? '' : 's'} or area${n === 1 ? '' : 's'}. ${n === 1 ? 'It keeps' : 'They keep'} everything and become “No context”, so ${n === 1 ? 'it still shows' : 'they still show'} everywhere.` : 'Nothing uses it yet.', 'Delete', () => {
+      checkpoint(); const all = paraAll(); for (const m of Object.values(all)) if (m && m.ctx === c.id) delete m.ctx;
+      ctxList().splice(i, 1); if (ST.settings.ctxOn === c.id) ST.settings.ctxOn = null; after(); paint(); }); };
+  const swatch = (c, btn) => { closeTransient();
+    const custom = h('input', { type: 'color', value: c.color, 'aria-label': 'Custom color' });
+    const set = v => { c.color = v; after(); paint(); };
+    custom.addEventListener('change', () => { set(custom.value); });
+    const pp = h('div', { class: 'pop ctxe-pal', role: 'dialog', 'aria-label': 'Color for ' + c.name }, ...CTX_COLORS.map(v => h('button', { type: 'button', class: 'ctxe-sw' + (v.toLowerCase() === c.color.toLowerCase() ? ' on' : ''), style: { background: v }, 'aria-label': 'Color ' + v, onclick: () => { pp.remove(); set(v); } })), h('label', { class: 'ctxe-cus', title: 'Custom color' }, custom, '+'));
+    document.body.append(pp); const r = btn.getBoundingClientRect(); placeEl(pp, r.left, r.bottom + 6); };
+  const paint = () => {
+    const L = ctxList();
+    box.replaceChildren(...L.map((c, i) => {
+      const nm = h('input', { class: 'ctxe-nm', value: c.name, 'aria-label': 'Context name' });
+      nm.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') nm.blur(); });
+      nm.addEventListener('change', () => { const v = nm.value.trim(); if (!v) { nm.value = c.name; return; } checkpoint(); c.name = v; after(); });
+      const sw = h('button', { type: 'button', class: 'ctxe-dot', style: { background: c.color }, 'aria-label': 'Color for ' + c.name });
+      sw.onclick = e => { e.stopPropagation(); swatch(c, sw); };
+      const more = h('button', { type: 'button', class: 'ctxe-more', 'aria-label': 'More for ' + c.name }, '⋯');
+      more.onclick = e => { e.stopPropagation(); showMenuAt(more, [i > 0 ? { label: 'Move up', fn: () => move(i, i - 1) } : null, i < L.length - 1 ? { label: 'Move down', fn: () => move(i, i + 1) } : null, '-', { label: 'Delete ' + c.name + '…', fn: () => del(c, i) }].filter(Boolean)); };
+      const rowEl = h('div', { class: 'ctxe-row', draggable: 'true' }, h('span', { class: 'ctxe-grip', title: 'Drag to reorder', html: '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><circle cx="9" cy="6" r="1.4"/><circle cx="15" cy="6" r="1.4"/><circle cx="9" cy="12" r="1.4"/><circle cx="15" cy="12" r="1.4"/><circle cx="9" cy="18" r="1.4"/><circle cx="15" cy="18" r="1.4"/></svg>' }),
+        sw, nm, h('span', { class: 'ctxe-n' }, i < 9 ? '⌃' + (i + 1) : ''), h('span', { class: 'ctxe-u' }, ctxUses(c.id) + ' using'), more);
+      rowEl.addEventListener('dragstart', e => { if (e.target.closest('input')) { e.preventDefault(); return; } drag = i; rowEl.classList.add('drag'); try { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(i)); } catch (_) { } });
+      rowEl.addEventListener('dragend', () => { drag = -1; rowEl.classList.remove('drag'); box.querySelectorAll('.over').forEach(x => x.classList.remove('over')); });
+      rowEl.addEventListener('dragover', e => { if (drag < 0) return; e.preventDefault(); box.querySelectorAll('.over').forEach(x => x.classList.remove('over')); rowEl.classList.add('over'); });
+      rowEl.addEventListener('drop', e => { e.preventDefault(); if (drag >= 0) move(drag, i); });
+      return rowEl;
+    }), (() => {
+      const add = h('input', { class: 'ctxe-nm ctxe-add', placeholder: 'Add a context…', 'aria-label': 'Add a context' });
+      add.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter' && add.value.trim()) { checkpoint(); const L = ctxList(); L.push({ id: uid(), name: add.value.trim(), color: CTX_COLORS[L.length % CTX_COLORS.length] }); after(); paint(); box.querySelector('.ctxe-add')?.focus(); } });
+      return h('div', { class: 'ctxe-row add' }, h('span', { class: 'ctxe-grip' }), h('span', { class: 'ctxe-dot empty' }), add, h('span'), h('span'), h('span'));
+    })());
+  };
+  paint();
+  const mode = h('div', { class: 'hb-tabs ctxe-mode', role: 'group', 'aria-label': 'New items get' });
+  const paintMode = () => mode.replaceChildren(...[['current', 'Current context'], ['none', 'No context'], ['ask', 'Ask']].map(([v, l]) => h('button', { type: 'button', class: ctxNewMode() === v ? 'on' : '', 'aria-pressed': String(ctxNewMode() === v), onclick: () => { ST.settings.ctxNew = v; save(); paintMode(); } }, l)));
+  paintMode();
+  let bg; const close = () => { bg.remove(); document.removeEventListener('keydown', onKey, true); };
+  const onKey = e => { if ($$('.modal-bg').at(-1) !== bg || e.target.closest('.menu,.pop')) return; if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
+  bg = h('div', { class: 'modal-bg src-bg' }, h('div', { class: 'src-modal pn-modal ctxe-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Edit contexts' },
+    h('div', { class: 'src-head' }, h('div', null, h('b', null, 'Edit contexts'), h('span', { class: 'hb-muted' }, 'Drag to reorder. The order sets the ⌃1 – ⌃9 shortcuts.')), h('span', { class: 'hb-gap' }), h('button', { class: 'hb-more', 'aria-label': 'Close', onclick: close }, '×')),
+    h('div', { class: 'pn-body' }, box,
+      h('div', { class: 'ctxe-opt' }, h('span', null, 'New projects and areas get'), mode),
+      h('div', { class: 'ctxe-note' }, 'Projects use their area’s context unless you set their own. Tasks, notes and plan blocks follow the board they live on. Deleting a context keeps its items; they become “No context” and still show everywhere.')),
+    h('div', { class: 'src-foot' }, h('span', { class: 'hb-gap' }), hbBtn('Done', close, 'hb-solid'))));
+  bg.addEventListener('pointerdown', e => { if (e.target === bg) close(); }); document.addEventListener('keydown', onKey, true); document.body.append(bg);
+};
+
+/* ---- new projects / areas ---- */
+function ctxField(st, isP, field) {
+  const m = ctxNewMode(), on = ctxOn();
+  st.ctx = m === 'ask' ? '?' : m === 'current' && on ? on : '';
+  const sel = h('select', { class: 'tm-input', 'aria-label': 'Context' },
+    m === 'ask' ? h('option', { value: '?', disabled: true }, 'Choose a context…') : null,
+    h('option', { value: '' }, isP ? 'Same as area, or none' : 'No context'), ...ctxList().map(c => h('option', { value: c.id }, c.name)));
+  sel.value = st.ctx; sel.addEventListener('change', () => { st.ctx = sel.value; }); st.ctxEl = sel;
+  return field('Context', sel);
+}
+function ctxApplyNew(key, st, isP) {
+  const v = st.ctx && st.ctx !== '?' && ctxById(st.ctx) ? st.ctx : '';
+  if (!v) return;
+  if (isP && st.area && ctxOf(st.area) === v) return;   // inherits it from the area
+  paraSet(key).ctx = v;
+}
 
 init().then(() => { const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });
