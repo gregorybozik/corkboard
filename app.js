@@ -6032,6 +6032,7 @@ function openSettings() {
     ],
     Today: () => tdSettingsSection(row),
     Contexts: () => ctxSettingsSection(row),
+    Tags: () => [row('Tags', hbBtn('Manage tags…', () => tagManager()), 'One tag list for tasks, pages and journal entries, cards and notes, projects and areas, and resources.')],
     AI: () => aiSettingsSection().slice(1),
     Data: () => [
       row('Trash', h('button', { class: 'btn', onclick: () => { bg.remove(); closePageView(); closeDashes(); openTrash(); } }, 'Open Trash'), 'Restore or permanently delete removed boards, pages and cards'),
@@ -15108,13 +15109,13 @@ function ctxBoardMap() {
 }
 function ctxOfBoard(bid) { if (!bid) return null; const m = ctxBoardMap(); let b = ST.boards[bid], n = 0; while (b && n++ < 40) { if (m.has(b.id)) return m.get(b.id); b = ST.boards[b.parentId]; } return null; }
 function ctxOfEntry(e) { const bid = e.boardId || (e.pid ? pageBoardId(e.pid) : e.db ? dbBoardId(e.db) : null); return ctxOfBoard(bid); }
-const ctxKeepKey = (k, kind) => { const on = ctxOn(); if (!on || CTX.bypass || !['areas', 'projects', 'archives', 'resources'].includes(kind)) return true; return ctxKeepC(ctxOf(k)); };
+const ctxKeepKey = (k, kind) => { const on = ctxOn() || tagOn().length; if (!on || CTX.bypass || !['areas', 'projects', 'archives', 'resources'].includes(kind)) return true; return ctxKeepC(ctxOf(k)) && tagKeepKey(k); };
 const ctxKeepHabit = hb => { const on = ctxOn(); if (!on || CTX.bypass) return true; return ctxKeepC(hb.area && refExists(hb.area) ? ctxOf(hb.area) : null); };
 const CTX = { bypass: 0 };
 const ctxBypass = fn => function () { CTX.bypass++; try { return fn.apply(this, arguments); } finally { CTX.bypass--; } };
-{ const _te = taskEntries; taskEntries = function () { const all = _te.apply(this, arguments), on = ctxOn(); if (!on || CTX.bypass) return all; return all.filter(e => ctxKeepC(ctxOfEntry(e))); }; }
+{ const _te = taskEntries; taskEntries = function () { const all = _te.apply(this, arguments), on = ctxOn() || tagOn().length; if (!on || CTX.bypass) return all; return all.filter(e => ctxKeepC(ctxOfEntry(e)) && tagKeepEntry(e)); }; }
 pdTasks = ctxBypass(pdTasks); entryMove = ctxBypass(entryMove); wsRender = ctxBypass(wsRender); wsStatus = ctxBypass(wsStatus);
-{ const _pb = plBlocks; plBlocks = function (day) { const r = _pb.apply(this, arguments), on = ctxOn(); if (!on || CTX.bypass) return r; return r.filter(x => ctxKeepC(ctxOfBoard(x.c.boardId))); }; }
+{ const _pb = plBlocks; plBlocks = function (day) { const r = _pb.apply(this, arguments), on = ctxOn() || tagOn().length; if (!on || CTX.bypass) return r; return r.filter(x => ctxKeepC(ctxOfBoard(x.c.boardId)) && tagKeepCard(x.c)); }; }
 function ctxSet(id) { ST.settings.ctxOn = id || null; save(); renderSidebar(); scheduleSidebar(); if (hbOpen()) hbRender(); if ($('.tasksview')) { try { renderTVHead(); renderTVBody(); } catch (_) { } } toast(id ? `Showing ${ctxById(id).name} only` : 'Showing everything'); }
 function ctxPill(id, small) { const c = ctxById(id); return c ? h('span', { class: 'ctx-pill' + (small ? ' sm' : ''), style: { '--cc': c.color } }, c.name) : null; }
 function ctxPick(anchor, key) {
@@ -21027,11 +21028,11 @@ function ctxOfNode(B, k, x) {
 }
 
 /* ---- narrowing everywhere else ---- */
-{ const _rm = rlMatch; rlMatch = function (s) { return _rm.apply(this, arguments) && ctxKeepSrc(s); }; }
-{ const _an = allNotes; allNotes = function () { const r = _an.apply(this, arguments); if (!ctxOn() || CTX.bypass) return r; return r.filter(c => ctxKeepC(ctxOfBoard(c.boardId))); }; }
+{ const _rm = rlMatch; rlMatch = function (s) { return _rm.apply(this, arguments) && ctxKeepSrc(s) && tagKeepSrc(s); }; }
+{ const _an = allNotes; allNotes = function () { const r = _an.apply(this, arguments); if (!fltOn() || CTX.bypass) return r; return r.filter(c => ctxKeepC(ctxOfBoard(c.boardId)) && tagKeepCard(c)); }; }
 { const _ms = mpShape; mpShape = function (B, keep, extraE) {
-  if (!ctxOn() || CTX.bypass) return _ms.apply(this, arguments);
-  const k2 = (k, x) => keep(k, x) && (k === 'today' || ctxKeepC(ctxOfNode(B, k, x)));
+  if (!fltOn() || CTX.bypass) return _ms.apply(this, arguments);
+  const k2 = (k, x) => keep(k, x) && (k === 'today' || (ctxKeepC(ctxOfNode(B, k, x)) && tagKeepNode(B, k, x)));
   const ok = k => B.N.has(k) && k2(k, B.N.get(k));
   return _ms.call(this, B, k2, (extraE || []).filter(e => ok(e.s) && ok(e.t))); }; }
 { const _ph = pplHub; pplHub = function () {
@@ -21065,7 +21066,7 @@ function ctxBanner(shown, total, none, what) {
 }
 { const _hp = hbPara; hbPara = function (ov, kind) {
   const r = _hp.apply(this, arguments);
-  if (ctxOn() && ['projects', 'areas', 'archives', 'resources'].includes(kind) && ov) {
+  if (fltOn() && ['projects', 'areas', 'archives', 'resources'].includes(kind) && ov) {
     ov.querySelector('.ctx-ban')?.remove();
     const all = nvItems(kind), kept = all.filter(k => ctxKeepKey(k, kind)), none = kept.filter(k => !ctxOf(k)).length;
     const ban = ctxBanner(kept.length, all.length, none, NV_NAME[kind].toLowerCase()); const head = ov.querySelector('.hb-head');
@@ -21074,18 +21075,18 @@ function ctxBanner(shown, total, none, what) {
   return r; }; }
 { const _rl = rlRender; rlRender = function (ov) {
   const r = _rl.apply(this, arguments);
-  if (ctxOn() && ov && !rlUI.legacy) {
+  if (fltOn() && ov && !rlUI.legacy) {
     ov.querySelector('.ctx-ban')?.remove();
-    const all = sources(), kept = all.filter(ctxKeepSrc), none = kept.filter(s => !ctxOfSrc(s).length).length;
+    const all = sources(), kept = all.filter(s => ctxKeepSrc(s) && tagKeepSrc(s)), none = kept.filter(s => !ctxOfSrc(s).length).length;
     const ban = ctxBanner(kept.length, all.length, none, 'resources'); const head = ov.querySelector('.hb-head');
     if (ban && head) head.after(ban);
   }
   return r; }; }
 { const _th = renderTVHead; renderTVHead = function () {
   const r = _th.apply(this, arguments); const ov = $('.tasksview'); if (!ov) return r;
-  ov.querySelector('.ctx-ban')?.remove(); if (!ctxOn()) return r;
+  ov.querySelector('.ctx-ban')?.remove(); if (!fltOn()) return r;
   let all; CTX.bypass++; try { all = taskEntries().filter(e => e.col !== 'done'); } finally { CTX.bypass--; }
-  const kept = all.filter(e => ctxKeepC(ctxOfEntry(e))), none = kept.filter(e => !ctxOfEntry(e)).length;
+  const kept = all.filter(e => ctxKeepC(ctxOfEntry(e)) && tagKeepEntry(e)), none = kept.filter(e => !ctxOfEntry(e)).length;
   const ban = ctxBanner(kept.length, all.length, none, 'open tasks'), top = ov.querySelector('.tv-top');
   if (ban) { if (top) top.after(ban); else ov.prepend(ban); }
   return r; }; }
@@ -21113,7 +21114,7 @@ function ctxBar() {
   const pill = h('button', { type: 'button', class: 'ctx-pill2' + (c ? ' on' : ''), style: c ? { '--cc': c.color } : null, 'aria-haspopup': 'menu', 'aria-label': 'Context: ' + (c ? c.name : 'All contexts'), title: 'Context (⌃1–⌃' + Math.min(9, ctxList().length) + ', ⌃0 for all)' },
     c ? h('i', { class: 'ctx-dot' }) : null, h('span', { class: 'ctx-nm' }, c ? c.name : 'All contexts'), h('span', { class: 'ctx-chev', html: CTX_CHEV }));
   pill.onclick = e => { e.stopPropagation(); if ($('.ctx-dd')) { closeTransient(); return; } ctxMenu(pill); };
-  return h('div', { class: 'ctx-bar' }, pill);
+  return h('div', { class: 'ctx-bar' }, pill, tagPill());
 }
 function ctxMenu(anchor) {
   closeTransient();
@@ -21217,4 +21218,244 @@ function ctxApplyNew(key, st, isP) {
   paraSet(key).ctx = v;
 }
 
-init().then(() => { const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });
+/* ========== Release 41: one shared tag list, tags everywhere, global tag filter ========== */
+function tagOn() { const s = ST.settings, a = Array.isArray(s.tagOn) ? s.tagOn.filter(id => tagById(id)) : []; if (a.length !== (s.tagOn || []).length) s.tagOn = a; return a; }
+function tagAll() { return ST.settings.tagMatch === 'all'; }
+function fltOn() { return !!ctxOn() || tagOn().length > 0; }
+function tagMatch(ids) { const on = tagOn(); if (!on.length || CTX.bypass) return true; const set = ids instanceof Set ? ids : new Set(ids || []); return tagAll() ? on.every(id => set.has(id)) : on.some(id => set.has(id)); }
+const tagNorm = n => String(n || '').trim().toLowerCase();
+function tagByName(n) { const q = tagNorm(n); return q ? ST.labels.find(l => tagNorm(l.name) === q) || null : null; }
+function tagEnsure(name) { const n = String(name || '').trim().replace(/^#/, ''); if (!n) return null; let l = tagByName(n); if (!l) { l = { id: uid(), name: n, color: LABEL_COLORS[ST.labels.length % LABEL_COLORS.length] }; ST.labels.push(l); } return l; }
+
+/* ---- what tags an item carries (its own + the project / area it lives in) ---- */
+const TGM = { m: null, t: 0 };
+function tagBoardMap() {
+  if (TGM.m && TGM.t === ST) return TGM.m; const m = new Map();
+  for (const k of [...nvItems('areas'), ...nvItems('projects'), ...nvItems('resources'), ...nvItems('archives')]) { const t = tagsOfKey(k); if (!t.length) continue; const b = wsBoardId(k); if (b) m.set(b, t); }
+  TGM.m = m; TGM.t = ST; setTimeout(() => { TGM.m = null; }, 0); return m;
+}
+function tagsOfKey(k) { const own = paraTags(k); const a = nvItems('projects').includes(k) ? pjArea(k) : ''; return a && refExists(a) ? [...new Set([...own, ...paraTags(a)])] : own; }
+function tagsOfBoard(bid) { const out = new Set(); if (!bid) return out; const m = tagBoardMap(); let b = ST.boards[bid], n = 0; while (b && n++ < 40) { for (const t of m.get(b.id) || []) out.add(t); b = ST.boards[b.parentId]; } return out; }
+function tagsOfPage(p) { const s = tagsOfBoard(p ? pageBoardId(p.id) : null); for (const t of (p && p.tags) || []) s.add(t); return s; }
+function tagsOfEntry(e) {
+  const bid = e.boardId || (e.pid ? pageBoardId(e.pid) : e.db ? dbBoardId(e.db) : null), s = tagsOfBoard(bid);
+  for (const t of (e.it && e.it.tags) || (e.b && e.b.tags) || []) s.add(t);
+  if (e.pid && ST.pages[e.pid]) for (const t of ST.pages[e.pid].tags || []) s.add(t);
+  return s;
+}
+function tagsOfCard(c) { const s = tagsOfBoard(c.boardId); for (const t of c.labels || []) s.add(t); return s; }
+function tagsOfSrc(s) { const out = new Set(); for (const n of s.tags || []) { const l = tagByName(n); if (l) out.add(l.id); } for (const k of [...(s.projects || []), ...(s.areas || [])]) if (refExists(k)) for (const t of tagsOfKey(k)) out.add(t); return out; }
+const tagKeepEntry = e => tagMatch(tagsOfEntry(e));
+const tagKeepCard = c => !c || tagMatch(tagsOfCard(c));
+const tagKeepSrc = s => tagMatch(tagsOfSrc(s));
+const tagKeepKey = k => tagMatch(tagsOfKey(k));
+function tagKeepNode(B, k, x) {
+  if (!tagOn().length) return true; const s = new Set();
+  let y = x, n = 0;
+  while (y && n++ < 40) {
+    const kk = y.k || '';
+    if (kk.startsWith('b:')) { for (const t of tagsOfKey(kk)) s.add(t); for (const t of tagsOfBoard(kk.slice(2))) s.add(t); }
+    else if (kk.startsWith('p:') && ST.pages[kk.slice(2)]) for (const t of tagsOfPage(ST.pages[kk.slice(2)])) s.add(t);
+    const up = y.up || y.par; if (!up) break; y = B.N.get(up);
+  }
+  if (x.type === 'source' || x.type === 'resource') { const src = sources().find(z => 's:' + z.id === k || z.id === k); if (src) for (const t of tagsOfSrc(src)) s.add(t); }
+  return tagMatch(s);
+}
+/* journal index follows the tag filter (today's line always stays) */
+{ const _jp = jn3Pages; jn3Pages = function () { const r = _jp.apply(this, arguments); if (!tagOn().length || CTX.bypass) return r; return r.filter(p => p.journal === todayStr() || tagMatch(tagsOfPage(p))); }; }
+
+/* ---- refresh after a filter change ---- */
+function fltApply() {
+  save(); renderSidebar(); scheduleSidebar(); if (hbOpen()) hbRender();
+  if ($('.tasksview')) { try { renderTVHead(); renderTVBody(); } catch (_) { } }
+  try { if ($('.notesview')) { renderNVHead(); renderNVBody(); } } catch (_) { }
+  try { if (typeof gvRefresh === 'function') gvRefresh(); } catch (_) { }
+}
+function tagSetFilter(ids) { ST.settings.tagOn = [...new Set(ids)].filter(id => tagById(id)); fltApply(); }
+
+/* ---- banner: context and tags together ---- */
+ctxBanner = function (shown, total, none, what) {
+  const on = ctxOn(), c = on && ctxById(on), tg = tagOn(); if (!c && !tg.length) return null;
+  const chip = id => { const l = tagById(id); return h('span', { class: 'tg-chip', style: { '--tg': l.color } }, h('i'), l.name); };
+  const tags = tg.length ? [h('span', { class: 'tg-sep' }, c ? '·' : ''), ...tg.flatMap((id, i) => i ? [h('span', { class: 'tg-or' }, tagAll() ? 'and' : 'or'), chip(id)] : [chip(id)])] : [];
+  return h('div', { class: 'ctx-ban', role: 'status', style: c ? { '--cc': c.color } : { '--cc': '#94A3B8' } },
+    c ? h('i', { class: 'ctx-dot' }) : null, c ? h('b', null, c.name) : null, ...tags,
+    h('span', null, `· Showing ${c ? shown - none : shown} of ${total} ${what}` + (c && none ? `, plus ${none} with no context` : '')),
+    h('span', { class: 'hb-gap' }),
+    tg.length ? h('button', { type: 'button', class: 'ctx-ban-all', onclick: () => tagSetFilter([]) }, 'Clear tags') : null,
+    c ? h('button', { type: 'button', class: 'ctx-ban-all', onclick: () => ctxSet(null) }, 'Show all contexts') : null);
+};
+
+/* ---- usage counts ---- */
+function tagEachTask(fn) { for (const c of Object.values(ST.cards)) if (c.type === 'todo' && c.data && Array.isArray(c.data.items)) for (const it of c.data.items) fn(it); for (const p of Object.values(ST.pages)) if (p.blocks) eachBlock(p.blocks, b => { if (b.type === 'todo') fn(b); }); }
+function tagUsage() {
+  const U = new Map(), u = id => U.get(id) || (U.set(id, { tasks: 0, pages: 0, cards: 0, para: 0, res: 0 }), U.get(id));
+  tagEachTask(it => { for (const id of it.tags || []) u(id).tasks++; });
+  for (const p of Object.values(ST.pages)) if (pageIsLive(p.id)) for (const id of p.tags || []) u(id).pages++;
+  for (const c of Object.values(ST.cards)) if (!c.trashed) for (const id of c.labels || []) u(id).cards++;
+  for (const m of Object.values(paraAll())) for (const id of (m && m.tags) || []) u(id).para++;
+  for (const s of sources()) for (const n of s.tags || []) { const l = tagByName(n); if (l) u(l.id).res++; }
+  return U;
+}
+/* per-tag counts of what the filter would show, inside the current context */
+function tagCounts() {
+  const M = new Map(), bump = set => { for (const id of set) M.set(id, (M.get(id) || 0) + 1); };
+  const keepCtx = c => { const on = ctxOn(); return !on || (c ? c === on : ctxNoneOk()); };
+  CTX.bypass++;
+  try {
+    for (const kind of ['areas', 'projects']) for (const k of nvItems(kind)) if (keepCtx(ctxOf(k))) bump(new Set(tagsOfKey(k)));
+    for (const e of taskEntries()) if (e.col !== 'done' && keepCtx(ctxOfEntry(e))) bump(tagsOfEntry(e));
+    for (const c of Object.values(ST.cards)) if (c.type === 'note' && liveCard(c) && (c.labels || []).length && keepCtx(ctxOfBoard(c.boardId))) bump(new Set(c.labels));
+    for (const p of Object.values(ST.pages)) if (pageIsLive(p.id) && (p.tags || []).length && keepCtx(ctxOfBoard(pageBoardId(p.id)))) bump(new Set(p.tags));
+    for (const s of sources()) { const cs = ctxOfSrc(s); if (!ctxOn() || (cs.length ? cs.includes(ctxOn()) : ctxNoneOk())) { const own = new Set(); for (const n of s.tags || []) { const l = tagByName(n); if (l) own.add(l.id); } bump(own); } }
+  } finally { CTX.bypass--; }
+  return M;
+}
+
+/* ---- the Tags pill + list ---- */
+const TAG_SVG = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/></svg>';
+function tagPill() {
+  const on = tagOn(), first = on[0] && tagById(on[0]);
+  const pill = h('button', { type: 'button', class: 'ctx-pill2 tag-pill' + (on.length ? ' on' : ''), style: first ? { '--cc': first.color } : null, 'aria-haspopup': 'menu', 'aria-label': on.length ? 'Tag filter: ' + on.map(id => tagById(id).name).join(', ') : 'Filter by tag' },
+    h('span', { class: 'ctx-chev', html: TAG_SVG }), h('span', { class: 'ctx-nm' }, first ? '#' + first.name : 'Tags'), on.length > 1 ? h('em', { class: 'tag-more' }, '+' + (on.length - 1)) : null, on.length ? null : h('span', { class: 'ctx-chev', html: CTX_CHEV }));
+  pill.onclick = e => { e.stopPropagation(); if ($('.tag-dd')) { closeTransient(); return; } tagMenu(pill); };
+  return pill;
+}
+function tagMenu(anchor) {
+  closeTransient();
+  const cnt = tagCounts(), on = ctxOn();
+  const q = h('input', { class: 'tag-q', type: 'search', placeholder: 'Filter tags…', 'aria-label': 'Filter tags' });
+  const list = h('div', { class: 'tag-list', role: 'group', 'aria-label': 'Tags' });
+  const paint = () => {
+    const s = tagNorm(q.value), sel = new Set(tagOn());
+    const L = ST.labels.filter(l => !s || tagNorm(l.name).includes(s)).sort((a, b) => (sel.has(b.id) - sel.has(a.id)) || ((cnt.get(b.id) || 0) - (cnt.get(a.id) || 0)) || a.name.localeCompare(b.name));
+    list.replaceChildren(...(L.length ? L.map(l => { const isOn = sel.has(l.id), n = cnt.get(l.id) || 0;
+      return h('button', { type: 'button', class: 'ctx-r tag-r' + (isOn ? ' on' : '') + (n ? '' : ' zero'), role: 'menuitemcheckbox', 'aria-checked': String(isOn), style: { '--cc': l.color }, onclick: e => { e.stopPropagation(); const cur = tagOn(); tagSetFilter(isOn ? cur.filter(x => x !== l.id) : [...cur, l.id]); paint(); foot(); syncPill(); } },
+        h('span', { class: 'ctx-box' + (isOn ? ' on' : ''), html: isOn ? CTX_CHECK : '' }), h('i', { class: 'ctx-dot' }), h('span', { class: 'ctx-l' }, l.name), h('em', null, String(n))); })
+      : [h('div', { class: 'tag-none' }, ST.labels.length ? 'No tags match.' : 'No tags yet. Add tags on tasks, pages, cards, projects or resources.')]));
+  };
+  const match = h('div', { class: 'hb-tabs tag-match', role: 'group', 'aria-label': 'Match' });
+  const foot = () => { match.replaceChildren(...[['any', 'Any'], ['all', 'All']].map(([v, l]) => { const cur = tagAll() ? 'all' : 'any'; return h('button', { type: 'button', class: cur === v ? 'on' : '', 'aria-pressed': String(cur === v), onclick: e => { e.stopPropagation(); ST.settings.tagMatch = v; fltApply(); foot(); syncPill(); } }, l); })); clr.disabled = !tagOn().length; };
+  const clr = h('button', { type: 'button', class: 'tag-lnk', onclick: e => { e.stopPropagation(); tagSetFilter([]); paint(); foot(); syncPill(); } }, 'Clear');
+  const syncPill = () => { const p = $('#sbDyn .tag-pill'); if (p) p.replaceWith(tagPill()); };
+  const dd = h('div', { class: 'pop ctx-dd tag-dd', role: 'menu', 'aria-label': 'Tag filter' }, q,
+    h('div', { class: 'ctx-hd' }, on ? 'Tags · in ' + ctxById(on).name : 'Tags'), list, h('hr'),
+    h('div', { class: 'tag-row' }, h('span', null, 'Match'), match), h('hr'),
+    h('div', { class: 'tag-row' }, clr, h('span', { class: 'hb-gap' }), h('button', { type: 'button', class: 'tag-lnk', onclick: e => { e.stopPropagation(); dd.remove(); tagManager(); } }, 'Manage tags…')));
+  q.addEventListener('input', paint);
+  q.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'ArrowDown') { e.preventDefault(); list.querySelector('.tag-r')?.focus(); } if (e.key === 'Enter') { e.preventDefault(); list.querySelector('.tag-r')?.click(); } if (e.key === 'Escape') { e.preventDefault(); dd.remove(); anchor.focus(); } });
+  dd.addEventListener('keydown', e => {
+    if (e.target === q) return; const items = [...dd.querySelectorAll('.tag-r')], i = items.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); if (e.key === 'ArrowUp' && i <= 0) { q.focus(); return; } items[Math.min(items.length - 1, i + 1)]?.focus(); if (e.key === 'ArrowUp') items[i - 1]?.focus(); }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); dd.remove(); anchor.focus(); }
+  });
+  paint(); foot();
+  document.body.append(dd); const r = anchor.getBoundingClientRect(); placeEl(dd, r.left, r.bottom + 6); q.focus();
+}
+
+/* ---- a tag field for any list of tag ids ---- */
+function tagField(get, set, label) {
+  const box = h('div', { class: 'tm-tags tg-field', role: 'group', 'aria-label': label || 'Tags' });
+  const paint = () => {
+    const tags = get().filter(id => tagById(id)); box.replaceChildren();
+    for (const id of tags) { const l = tagById(id); box.append(h('span', { class: 'tchip tag', style: { background: l.color } }, l.name, h('button', { type: 'button', class: 'x', 'aria-label': 'Remove tag ' + l.name, onclick: () => { set(T => { const i = T.indexOf(id); if (i >= 0) T.splice(i, 1); }); paint(); } }, '×'))); }
+    const inp = h('input', { class: 'tm-taginput', placeholder: tags.length ? 'Add tag…' : 'Add a tag…', 'aria-label': 'Add a tag' }), sug = h('div', { class: 'tm-sug' });
+    const add = id => { set(T => { if (!T.includes(id)) T.push(id); }); paint(); box.querySelector('input')?.focus(); };
+    const create = () => { const n = inp.value.trim(); if (!n) return; checkpoint(); const l = tagEnsure(n); add(l.id); };
+    const show = () => { sug.replaceChildren(); const q = tagNorm(inp.value), cur = get();
+      for (const l of ST.labels.filter(l => !cur.includes(l.id) && (!q || tagNorm(l.name).includes(q))).slice(0, 8)) sug.append(h('div', { class: 'sug', onmousedown: e => { e.preventDefault(); add(l.id); } }, h('span', { class: 'dot', style: { background: l.color } }), l.name));
+      if (q && !tagByName(q)) sug.append(h('div', { class: 'sug new', onmousedown: e => { e.preventDefault(); create(); } }, '+ Create “' + inp.value.trim() + '”'));
+      sug.style.display = sug.children.length ? 'block' : 'none'; };
+    inp.addEventListener('input', show); inp.addEventListener('focus', show); inp.addEventListener('blur', () => setTimeout(() => { sug.style.display = 'none'; }, 120));
+    inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); const first = sug.querySelector('.sug:not(.new)'); if (first && inp.value.trim()) first.dispatchEvent(new MouseEvent('mousedown')); else create(); } if (e.key === 'Escape') { inp.blur(); } if (e.key === 'Backspace' && !inp.value) { const T = get(); if (T.length) { set(X => X.pop()); paint(); box.querySelector('input')?.focus(); } } });
+    box.append(h('div', { class: 'tg-inw' }, inp, sug));
+  };
+  paint(); return box;
+}
+/* pages (and journal entries, which are pages) */
+function pageTagSet(p) { return fn => { checkpoint(); p.tags = (p.tags || []).filter(id => tagById(id)); fn(p.tags); p.updatedAt = now(); save(); try { syncPageCard(p.id); } catch (_) { } }; }
+{ const _rp = renderPageView; renderPageView = function () {
+  const r = _rp.apply(this, arguments);
+  const p = ST.pages[S.pageId], head = $('.pv-wrap .pv-head'); if (!p || !head) return r;
+  head.querySelector('.pv-tagrow')?.remove();
+  const row = h('div', { class: 'pv-tagrow' }, h('span', { class: 'pv-tagl', html: TAG_SVG + '<span>Tags</span>' }), tagField(() => p.tags || [], pageTagSet(p), 'Page tags'));
+  const title = head.querySelector('.pv-title'); if (title) title.after(row); else head.append(row);
+  return r; }; }
+{ const _jp = jn3Page; jn3Page = function (d) {
+  const el = _jp.apply(this, arguments); const p = jnEntry(d);
+  const set = fn => { let pg = jnEntry(d); if (!pg) { checkpoint(); pg = jnEnsure(d); renderBoard(); } pageTagSet(pg)(fn); jn3RefreshIdx(); };
+  const row = h('div', { class: 'jn3-tags' }, h('span', null, 'Tags'), tagField(() => (jnEntry(d) || {}).tags || [], set, 'Entry tags'));
+  const moods = el.querySelector('.jn3-moods'); if (moods) moods.after(row); else el.append(row);
+  return el; }; }
+
+/* ---- Tags manager ---- */
+function tagDupes() {
+  const key = n => tagNorm(n).replace(/[^a-z0-9]/g, '').replace(/s$/, ''), by = new Map(), out = [];
+  for (const l of ST.labels) { const k = key(l.name); if (!k) continue; if (by.has(k)) out.push([l, by.get(k)]); else by.set(k, l); }
+  return out;   // [from, into]
+}
+function tagReplace(fromId, intoId) {
+  const swap = arr => { if (!Array.isArray(arr) || !arr.includes(fromId)) return arr; const o = arr.filter(x => x !== fromId); if (intoId && !o.includes(intoId)) o.push(intoId); return o; };
+  tagEachTask(it => { it.tags = swap(it.tags); });
+  for (const p of Object.values(ST.pages)) if (p.tags) p.tags = swap(p.tags);
+  for (const c of Object.values(ST.cards)) if (c.labels) c.labels = swap(c.labels);
+  for (const m of Object.values(paraAll())) if (m && m.tags) m.tags = swap(m.tags);
+  const from = tagById(fromId), into = intoId && tagById(intoId);
+  for (const s of sources()) if (Array.isArray(s.tags) && from && s.tags.some(n => tagNorm(n) === tagNorm(from.name))) { s.tags = s.tags.filter(n => tagNorm(n) !== tagNorm(from.name)); if (into && !s.tags.some(n => tagNorm(n) === tagNorm(into.name))) s.tags.push(into.name); }
+  if (Array.isArray(ST.settings.tagOn)) ST.settings.tagOn = swap(ST.settings.tagOn);
+  try { const st = tvState(); if (st && st.tags) st.tags = swap(st.tags); } catch (_) { }
+  ST.labels = ST.labels.filter(l => l.id !== fromId);
+}
+function tagRename(l, name) {
+  const n = String(name || '').trim().replace(/^#/, ''); if (!n || n === l.name) return false;
+  const ex = tagByName(n); if (ex && ex.id !== l.id) { toast(`“${ex.name}” already exists. Use Merge instead.`); return false; }
+  for (const s of sources()) if (Array.isArray(s.tags)) s.tags = s.tags.map(x => tagNorm(x) === tagNorm(l.name) ? n : x);
+  l.name = n; return true;
+}
+function tagManager() {
+  closeTransient();
+  const body = h('div', { class: 'tgm-body' });
+  const after = () => { save(); renderBoard(); fltApply(); paint(); };
+  const swatch = (l, btn) => { closeTransient();
+    const custom = h('input', { type: 'color', value: l.color, 'aria-label': 'Custom color' }); custom.addEventListener('change', () => { checkpoint(); l.color = custom.value; after(); });
+    const pp = h('div', { class: 'pop ctxe-pal', role: 'dialog', 'aria-label': 'Color for ' + l.name }, ...LABEL_COLORS.map(v => h('button', { type: 'button', class: 'ctxe-sw' + (v.toLowerCase() === String(l.color).toLowerCase() ? ' on' : ''), style: { background: v }, 'aria-label': 'Color ' + v, onclick: () => { pp.remove(); checkpoint(); l.color = v; after(); } })), h('label', { class: 'ctxe-cus', title: 'Custom color' }, custom, '+'));
+    document.body.append(pp); const r = btn.getBoundingClientRect(); placeEl(pp, r.left, r.bottom + 6); };
+  const merge = (l, into) => confirmBox(`Merge “${l.name}” into “${into.name}”?`, `Everything tagged “${l.name}” gets “${into.name}” instead, and “${l.name}” is removed.`, 'Merge', () => { checkpoint(); tagReplace(l.id, into.id); after(); toast(`Merged into ${into.name}`); });
+  const del = (l, n) => confirmBox(`Delete “${l.name}”?`, n ? `It comes off ${n} item${n === 1 ? '' : 's'}. The items themselves stay.` : 'Nothing uses it.', 'Delete', () => { checkpoint(); tagReplace(l.id, null); after(); });
+  const paint = () => {
+    const U = tagUsage(), dup = tagDupes();
+    const rows = ST.labels.map(l => {
+      const u = U.get(l.id) || { tasks: 0, pages: 0, cards: 0, para: 0, res: 0 }, tot = u.tasks + u.pages + u.cards + u.para + u.res;
+      const nm = h('input', { class: 'ctxe-nm', value: l.name, 'aria-label': 'Tag name' });
+      nm.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') nm.blur(); if (e.key === 'Escape') { nm.value = l.name; nm.blur(); } });
+      nm.addEventListener('change', () => { checkpoint(); if (tagRename(l, nm.value)) after(); else nm.value = l.name; });
+      const sw = h('button', { type: 'button', class: 'ctxe-dot', style: { background: l.color }, 'aria-label': 'Color for ' + l.name }); sw.onclick = e => { e.stopPropagation(); swatch(l, sw); };
+      const more = h('button', { type: 'button', class: 'ctxe-more', 'aria-label': 'More for ' + l.name }, '⋯');
+      more.onclick = e => { e.stopPropagation(); const others = ST.labels.filter(x => x.id !== l.id);
+        showMenuAt(more, [others.length ? { label: 'Merge into…', sub: others.map(x => ({ label: x.name, fn: () => merge(l, x) })) } : null, { label: 'Filter by this tag', fn: () => { tagSetFilter([l.id]); } }, '-', { label: 'Delete…', fn: () => del(l, tot) }].filter(Boolean)); };
+      const n = v => h('td', { class: v ? '' : 'z' }, v ? String(v) : '—');
+      return h('tr', null, h('td', null, h('div', { class: 'tgm-name' }, sw, nm)), n(u.tasks), n(u.pages), n(u.cards), n(u.para), n(u.res), h('td', { class: 'tgm-act' }, more));
+    });
+    const add = h('input', { class: 'ctxe-nm ctxe-add', placeholder: 'New tag…', 'aria-label': 'New tag' });
+    add.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter' && add.value.trim()) { checkpoint(); if (tagByName(add.value)) { toast('That tag already exists'); return; } tagEnsure(add.value); after(); body.querySelector('.ctxe-add')?.focus(); } });
+    body.replaceChildren(
+      ...dup.map(([from, into]) => h('div', { class: 'tgm-dup' }, h('span', { html: TAG_SVG }), h('span', null, 'Looks like a duplicate: ', h('b', null, from.name), ' and ', h('b', null, into.name)), h('span', { class: 'hb-gap' }), hbBtn(`Merge “${from.name}” into “${into.name}”`, () => merge(from, into)))),
+      ST.labels.length ? h('table', { class: 'tgm-tbl' }, h('thead', null, h('tr', null, ...['Tag', 'Tasks', 'Pages', 'Cards', 'Projects', 'Resources', ''].map(t => h('th', null, t)))), h('tbody', null, ...rows)) : h('div', { class: 'tag-none' }, 'No tags yet.'),
+      h('div', { class: 'tgm-add' }, add));
+  };
+  paint();
+  let bg; const close = () => { bg.remove(); document.removeEventListener('keydown', onKey, true); };
+  const onKey = e => { if ($$('.modal-bg').at(-1) !== bg || e.target.closest('.menu,.pop')) return; if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
+  bg = h('div', { class: 'modal-bg src-bg' }, h('div', { class: 'src-modal pn-modal tgm-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Tags' },
+    h('div', { class: 'src-head' }, h('div', null, h('b', null, 'Tags'), h('span', { class: 'hb-muted' }, 'One list for tasks, pages and journal, cards and notes, projects and areas, and resources')), h('span', { class: 'hb-gap' }), h('button', { class: 'hb-more', 'aria-label': 'Close', onclick: close }, '×')),
+    h('div', { class: 'pn-body' }, body), h('div', { class: 'src-foot' }, h('span', { class: 'hb-muted' }, 'Projects and areas pass their tags down to the tasks, pages and cards inside them when you filter.'), h('span', { class: 'hb-gap' }), hbBtn('Done', close, 'hb-solid'))));
+  bg.addEventListener('pointerdown', e => { if (e.target === bg) close(); }); document.addEventListener('keydown', onKey, true); document.body.append(bg);
+}
+
+/* ---- one-time upgrade: resource tags join the shared list ---- */
+function tagUpgrade41() {
+  const s = ST.settings; if (s.tagsV41) return; s.tagsV41 = 1;
+  for (const src of sources()) for (const n of src.tags || []) tagEnsure(n);
+}
+
+init().then(() => { try { tagUpgrade41(); } catch (_) { } const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });
