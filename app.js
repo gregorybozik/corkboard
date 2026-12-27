@@ -21458,4 +21458,197 @@ function tagUpgrade41() {
   for (const src of sources()) for (const n of src.tags || []) tagEnsure(n);
 }
 
+/* ========== Release 42: one search box for the whole app ========== */
+const SRCH = { q: '', type: 'all', sel: 0, rows: [], panel: null, inp: null, own: false };
+const SRCH_TYPES = [['all', 'All'], ['pages', 'Pages'], ['tasks', 'Tasks'], ['projects', 'Projects'], ['resources', 'Resources'], ['people', 'People'], ['journal', 'Journal'], ['cards', 'Cards'], ['boards', 'Boards']];
+const SRCH_ICON = {
+  pages: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/>', tasks: '<path d="M9 6h11M9 12h11M9 18h11"/><path d="m3.5 6 1 1 2-2M3.5 12l1 1 2-2M3.5 18l1 1 2-2"/>',
+  projects: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/>', areas: '<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>',
+  resources: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 4v16"/>', people: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>',
+  journal: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 7h6M9 11h6"/>', cards: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 10h8M8 14h5"/>',
+  boards: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  dbs: '<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+  actions: '<path d="m13 2-9 12h7l-1 8 9-12h-7z"/>', plus: '<path d="M12 5v14M5 12h14"/>', search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>'
+};
+const fxSvg = k => `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${SRCH_ICON[k] || SRCH_ICON.cards}</svg>`;
+const SRCH_GROUP = { pages: 'Pages', tasks: 'Tasks', projects: 'Projects and areas', resources: 'Resources', people: 'People', journal: 'Journal', cards: 'Cards', boards: 'Boards', dbs: 'Databases', actions: 'Actions' };
+
+/* ---- matching ---- */
+function fxScore(q, title, body) {
+  const t = String(title || '').toLowerCase(), b = String(body || '').toLowerCase();
+  if (!q) return 0; if (t === q) return 100; if (t.startsWith(q)) return 80; if (new RegExp('\\b' + q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).test(t)) return 65; if (t.includes(q)) return 50; if (b.includes(q)) return 25; return 0;
+}
+function fxSnip(text, q) { const s = String(text || '').replace(/\s+/g, ' ').trim(); if (!q) return s.slice(0, 90); const i = s.toLowerCase().indexOf(q); if (i < 0) return s.slice(0, 90); const a = Math.max(0, i - 36); return (a ? '…' : '') + s.slice(a, i + q.length + 60) + (i + q.length + 60 < s.length ? '…' : ''); }
+function fxMark(text, q) {
+  const frag = document.createDocumentFragment(), s = String(text || ''); if (!q) { frag.append(s); return frag; }
+  const lo = s.toLowerCase(); let i = 0, j;
+  while ((j = lo.indexOf(q, i)) >= 0) { frag.append(s.slice(i, j), h('mark', null, s.slice(j, j + q.length))); i = j + q.length; }
+  frag.append(s.slice(i)); return frag;
+}
+function fxCtxOfKey(k) { try { return ctxOf(k); } catch (_) { return null; } }
+function fxCollect(q) {
+  const R = [], push = (type, score, o) => { if (score > 0) R.push(Object.assign({ type, score, at: o.at || 0 }, o)); };
+  CTX.bypass++;
+  try {
+    const paraKind = new Map(); for (const kind of ['areas', 'projects', 'archives', 'resources']) for (const k of nvItems(kind)) paraKind.set(k, kind);
+    for (const [k, kind] of paraKind) {
+      if (kind === 'resources') continue; const inf = refInfo(k), m = paraGet(k), body = [m.desc, m.outcome, m.standard].filter(Boolean).join(' ');
+      push('projects', fxScore(q, inf.title, body), { key: k, kind, title: inf.title || 'Untitled', meta: (kind === 'areas' ? 'Area' : kind === 'archives' ? 'Archived' : 'Project') + (body && !String(inf.title || '').toLowerCase().includes(q) ? ' · ' + fxSnip(body, q) : ''), icon: kind === 'areas' ? 'areas' : 'projects', ctx: fxCtxOfKey(k), at: m.updatedAt || 0, open: () => kind === 'archives' ? openRef(k) : wsOpen(k, kind) });
+    }
+    for (const p of Object.values(ST.pages)) {
+      if (!pageIsLive(p.id)) continue;
+      if (p.journal) { const txt = jn3Text(p); push('journal', fxScore(q, p.title, txt) || (txt.toLowerCase().includes(q) ? 25 : 0), { key: 'p:' + p.id, title: new Date(p.journal + 'T12:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }), meta: fxSnip(txt, q) || 'Journal entry', icon: 'journal', ctx: null, at: p.updatedAt, open: () => { jnUI.sel = p.journal; jnUI.mob = 'page'; closePageView(); openHub('journal'); } }); continue; }
+      let txt = pageText(p); const bid = pageBoardId(p.id), where = isRow(p) ? 'Row in ' + ((ST.dbs[p.parent.id] || {}).title || 'a database') : bid && ST.boards[bid] ? 'Page · ' + (ST.boards[bid].title || 'board') : 'Page';
+      { const t0 = String(p.title || '').trim(); const tt = txt.replace(/^\s+/, ''); if (t0 && tt.toLowerCase().startsWith(t0.toLowerCase())) txt = tt.slice(t0.length); }
+      push('pages', fxScore(q, p.title || 'Untitled', txt), { key: 'p:' + p.id, title: p.title || 'Untitled', meta: where + (txt && !(p.title || '').toLowerCase().includes(q) ? ' · ' + fxSnip(txt, q) : ''), icon: 'pages', ctx: ctxOfBoard(bid), at: p.updatedAt, open: () => { closeDashes(); openPage(p.id); } });
+    }
+    for (const e of taskEntries()) {
+      const txt = strip(e.text || ''), bid = e.boardId || (e.pid ? pageBoardId(e.pid) : null);
+      push('tasks', fxScore(q, txt, e.note || ''), { title: txt || 'Untitled task', meta: [e.col === 'done' ? 'Done' : e.due ? 'Due ' + e.due : 'Task', bid && ST.boards[bid] ? ST.boards[bid].title : ''].filter(Boolean).join(' · '), icon: 'tasks', ctx: ctxOfEntry(e), at: e.at || 0, done: e.col === 'done', open: () => entryOpen(e) });
+    }
+    for (const s of sources()) {
+      const body = [s.author, s.site, s.takeaway, s.summary, (s.tags || []).join(' ')].filter(Boolean).join(' ');
+      push('resources', fxScore(q, s.title, body), { title: s.title || 'Untitled', meta: [(RS_PLURAL[s.type] || 'Resources').replace(/s$/, '').replace(/Webpage$/, 'Webpage'), s.author || s.site || ''].filter(Boolean).join(' · ') + (body && !(s.title || '').toLowerCase().includes(q) ? ' · ' + fxSnip(body, q) : ''), icon: 'resources', ctx: (ctxOfSrc(s) || [])[0] || null, at: s.updatedAt, open: () => { closePageView(); svOpen(s.id); } });
+    }
+    for (const p0 of peopleList()) {
+      const p = pplNorm(p0); if (p.archived) continue; const notes = (p.notes || []).filter(n => !n.priv).map(n => n.text).join(' ');
+      push('people', fxScore(q, p.name, [p.role, p.how, notes].filter(Boolean).join(' ')), { title: p.name || 'Unnamed', meta: (p.role || 'Person') + (notes && !(p.name || '').toLowerCase().includes(q) && notes.toLowerCase().includes(q) ? ' · ' + fxSnip(notes, q) : ''), icon: 'people', ctx: (ctxOfPerson(p) || [])[0] || null, at: p.createdAt || 0, open: () => { closePageView(); pplOpen(p.id); } });
+    }
+    const paraBoards = new Set([...paraKind.keys()].map(k => k.slice(2)));
+    for (const b of liveBoards()) {
+      if (b.id === ST.rootId || paraBoards.has(b.id)) continue;
+      push('boards', fxScore(q, b.title, ''), { key: 'b:' + b.id, title: b.title || 'Untitled board', meta: 'Board' + (ST.boards[b.parentId] ? ' · in ' + (ST.boards[b.parentId].title || 'board') : ''), icon: 'boards', ctx: ctxOfBoard(b.id), at: b.updatedAt, open: () => { closeDashes(); closePageView(); openBoard(b.id); } });
+    }
+    for (const d of liveDbs()) push('boards', fxScore(q, d.title || 'Untitled database', ''), { key: 'd:' + d.id, title: d.title || 'Untitled database', meta: 'Database', icon: 'dbs', ctx: null, at: d.updatedAt, open: () => openRef('d:' + d.id) });
+    for (const c of Object.values(ST.cards)) {
+      if (c.trashed || ['board', 'page', 'todo', 'column', 'database', 'ink', 'heading'].includes(c.type) || !ST.boards[c.boardId] || !liveCard(c)) continue;
+      const txt = (cardText(c) + ' ' + (c.caption || '')).trim(); if (!txt) continue;
+      push('cards', fxScore(q, cardTitle(c), txt), { title: cardTitle(c), meta: (TYPE_NAME[c.type] || 'Card') + ' on ' + (ST.boards[c.boardId].title || 'a board') + (txt.toLowerCase().indexOf(q) > cardTitle(c).length ? ' · ' + fxSnip(txt, q) : ''), icon: 'cards', ctx: ctxOfBoard(c.boardId), at: c.updatedAt,
+        open: () => { closeDashes(); closePageView(); openBoard(c.boardId); if (c.unsorted) { openUnsorted(); return; } S.sel = new Set([c.columnId || c.id]); updateSelUI(); requestAnimationFrame(() => centerOn(c.id)); } });
+    }
+    for (const a of paletteItems().filter(i => i.type === 'Action')) push('actions', fxScore(q, a.label, a.kw) * 0.6, { title: a.label, meta: 'Action', icon: 'actions', ctx: null, open: () => a.fn() });
+  } finally { CTX.bypass--; }
+  return R;
+}
+function fxRecent() {
+  return (ST.settings.recentItems || []).filter(refExists).slice(0, 8).map(k => { const inf = refInfo(k), kind = paraKindOf(k);
+    return { type: kind ? 'projects' : k[0] === 'p' ? 'pages' : k[0] === 'd' ? 'boards' : 'boards', score: 1, key: k, title: inf.title || 'Untitled', meta: kind ? (kind === 'areas' ? 'Area' : 'Project') : k[0] === 'p' ? 'Page' : k[0] === 'd' ? 'Database' : 'Board', icon: kind === 'areas' ? 'areas' : kind ? 'projects' : k[0] === 'p' ? 'pages' : k[0] === 'd' ? 'dbs' : 'boards', ctx: kind ? fxCtxOfKey(k) : k[0] === 'b' ? ctxOfBoard(k.slice(2)) : null, open: () => kind ? wsOpen(k, kind) : openRef(k) }; });
+}
+function paraKindOf(k) { for (const kind of ['areas', 'projects']) if (nvItems(kind).includes(k)) return kind; return ''; }
+
+/* ---- the panel ---- */
+function fxNewPage(title) {
+  const t = String(title || '').trim(); fxClose();
+  checkpoint(); ensureInbox(); const ib = nvInbox(); if (!ib) return;
+  const prev = S.boardId, spot = openSpot(ib.id); S.boardId = ib.id;
+  const c = newCard('page', spot.x, spot.y); S.boardId = prev;
+  const p = ST.pages[c.data.pageId]; p.title = t || 'Untitled'; p.updatedAt = now();
+  if (tagOn().length) p.tags = [...tagOn()];
+  save(); scheduleSidebar(); closeDashes(); openPage(p.id); toast('New page in Capture');
+}
+function fxRun(row) { if (!row) return; fxClose(); try { row.open(); } catch (e) { console.warn(e); } }
+function fxDraw() {
+  const P = SRCH.panel; if (!P) return;
+  const q = SRCH.q.trim().toLowerCase(), list = P.querySelector('.gs-list'), chips = P.querySelector('.gs-chips'), cnt = P.querySelector('.gs-count');
+  let rows = [], groups = [];
+  if (!q) { rows = fxRecent(); groups = rows.length ? [['Recent', rows]] : []; }
+  else {
+    const all = fxCollect(q), want = SRCH.type;
+    const sel = want === 'all' ? all : all.filter(r => (want === 'projects' ? r.type === 'projects' : want === 'boards' ? r.type === 'boards' : r.type === want));
+    const by = new Map(); for (const r of sel) { if (!by.has(r.type)) by.set(r.type, []); by.get(r.type).push(r); }
+    for (const arr of by.values()) arr.sort((a, b) => (b.score - a.score) || ((a.done ? 1 : 0) - (b.done ? 1 : 0)) || ((b.at || 0) - (a.at || 0)));
+    const order = [...by.entries()].filter(([t]) => t !== 'actions').sort((a, b) => (b[1][0].score - a[1][0].score) || (Object.keys(SRCH_GROUP).indexOf(a[0]) - Object.keys(SRCH_GROUP).indexOf(b[0])));
+    if (by.has('actions')) order.push(['actions', by.get('actions')]);
+    const cap = want === 'all' ? 5 : 40;
+    groups = order.map(([t, arr]) => [SRCH_GROUP[t], arr.slice(0, cap), arr.length]);
+    rows = groups.flatMap(g => g[1]);
+    cnt.textContent = 'Everything · ' + sel.length;
+  }
+  if (!q) cnt.textContent = 'Recent';
+  chips.style.display = q ? '' : 'none';
+  chips.replaceChildren(...SRCH_TYPES.map(([v, l]) => h('button', { type: 'button', class: 'gs-chip' + (SRCH.type === v ? ' on' : ''), 'aria-pressed': String(SRCH.type === v), onmousedown: e => e.preventDefault(), onclick: () => { SRCH.type = v; SRCH.sel = 0; fxDraw(); SRCH.inp?.focus(); } }, l)));
+  SRCH.rows = rows; SRCH.sel = Math.min(Math.max(SRCH.sel, q ? -1 : 0), rows.length - 1);
+  const nodes = [];
+  if (q) nodes.push(h('div', { class: 'gs-r gs-new' + (SRCH.sel === -1 ? ' hl' : ''), role: 'option', 'aria-selected': String(SRCH.sel === -1), onmousedown: e => e.preventDefault(), onclick: () => fxNewPage(SRCH.q) },
+    h('span', { class: 'gs-ic', html: fxSvg('plus') }), h('div', { class: 'gs-t' }, h('b', null, `New page “${SRCH.q.trim()}”`), h('div', null, 'Goes to Capture' + (tagOn().length ? ' · tagged ' + tagOn().map(id => tagById(id).name).join(', ') : ''))), h('span', { class: 'gs-kb' }, MOD === '⌘' ? '⌘ ↵' : 'Ctrl ↵')));
+  let i = 0;
+  for (const [name, arr, total] of groups) {
+    nodes.push(h('div', { class: 'gs-g' }, name, total > arr.length ? h('em', null, `${arr.length} of ${total}`) : h('em', null, String(arr.length))));
+    for (const r of arr) {
+      const idx = i++, c = r.ctx && ctxById(r.ctx);
+      nodes.push(h('div', { class: 'gs-r' + (idx === SRCH.sel ? ' hl' : '') + (r.done ? ' done' : ''), role: 'option', 'aria-selected': String(idx === SRCH.sel), 'data-i': idx, onmousedown: e => e.preventDefault(), onclick: () => fxRun(r), onmousemove: () => { if (SRCH.sel !== idx) { SRCH.sel = idx; fxHl(); } } },
+        h('span', { class: 'gs-ic', html: fxSvg(r.icon) }), h('div', { class: 'gs-t' }, h('b', null, fxMark(r.title, q)), r.meta ? h('div', null, fxMark(r.meta, q)) : null),
+        c ? h('i', { class: 'ctx-dot', style: { '--cc': c.color }, title: c.name }) : null, h('span', { class: 'gs-kb gs-enter' }, '↵')));
+    }
+  }
+  if (q && !rows.length) nodes.push(h('div', { class: 'gs-empty' }, SRCH.type === 'all' ? 'Nothing matches. Press ' + (MOD === '⌘' ? '⌘' : 'Ctrl') + ' ↵ to make it a new page.' : 'Nothing in ' + SRCH_TYPES.find(t => t[0] === SRCH.type)[1] + '. Try All.'));
+  if (!q && !rows.length) nodes.push(h('div', { class: 'gs-empty' }, 'Type to search pages, tasks, projects, resources, people, journal entries, cards and boards.'));
+  list.replaceChildren(...nodes);
+  fxHl();
+}
+function fxHl() {
+  const P = SRCH.panel; if (!P) return;
+  P.querySelectorAll('.gs-r').forEach(el => { const on = el.classList.contains('gs-new') ? SRCH.sel === -1 : +el.dataset.i === SRCH.sel; el.classList.toggle('hl', on); el.setAttribute('aria-selected', String(on)); });
+  P.querySelector('.gs-r.hl')?.scrollIntoView({ block: 'nearest' });
+}
+function fxKey(e) {
+  if (!SRCH.panel) return;
+  const q = SRCH.q.trim(), n = SRCH.rows.length;
+  if (e.key === 'ArrowDown') { e.preventDefault(); SRCH.sel = Math.min(n - 1, SRCH.sel + 1); fxHl(); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); SRCH.sel = Math.max(q ? -1 : 0, SRCH.sel - 1); fxHl(); }
+  else if (e.key === 'Enter') { e.preventDefault(); if ((e.metaKey || e.ctrlKey) && q) return fxNewPage(SRCH.q); if (SRCH.sel === -1) return fxNewPage(SRCH.q); if (SRCH.rows[SRCH.sel]) fxRun(SRCH.rows[SRCH.sel]); else if (q) fxNewPage(SRCH.q); }
+  else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); fxClose(true); }
+  else if (e.key === 'Tab' && q) { e.preventDefault(); const i = SRCH_TYPES.findIndex(t => t[0] === SRCH.type); SRCH.type = SRCH_TYPES[(i + (e.shiftKey ? -1 : 1) + SRCH_TYPES.length) % SRCH_TYPES.length][0]; SRCH.sel = 0; fxDraw(); }
+}
+function fxOpen(inp) {
+  if (SRCH.panel && SRCH.inp === inp) return;
+  fxClose(); closeTransient();
+  const own = !inp;
+  if (own) { inp = h('input', { class: 'gs-in', type: 'search', placeholder: 'Search or create…', 'aria-label': 'Search or create', spellcheck: 'false', autocomplete: 'off' }); }
+  SRCH.inp = inp; SRCH.own = own; SRCH.type = 'all'; SRCH.sel = 0; SRCH.q = inp.value || '';
+  const P = h('div', { class: 'gs-panel' + (own ? ' own' : ''), role: 'listbox', 'aria-label': 'Search results' },
+    own ? h('div', { class: 'gs-top' }, h('span', { class: 'gs-ic', html: fxSvg('search') }), inp, h('span', { class: 'gs-kb' }, 'esc')) : null,
+    h('div', { class: 'gs-chips' }), h('div', { class: 'gs-list' }),
+    h('div', { class: 'gs-foot' }, h('span', null, h('span', { class: 'gs-kb' }, '↑↓'), ' move'), h('span', null, h('span', { class: 'gs-kb' }, '↵'), ' open top result'), h('span', null, h('span', { class: 'gs-kb' }, MOD === '⌘' ? '⌘ ↵' : 'Ctrl ↵'), ' new page'), h('span', null, h('span', { class: 'gs-kb' }, 'tab'), ' type'), h('span', { class: 'hb-gap' }), h('span', { class: 'gs-count' }, 'Searches all contexts')));
+  P.addEventListener('pointerdown', e => { if (!e.target.closest('input')) e.preventDefault(); });
+  SRCH.panel = P;
+  const bg = own ? h('div', { class: 'gs-bg' }, P) : P;
+  if (own) bg.addEventListener('pointerdown', e => { if (e.target === bg) fxClose(); });
+  document.body.append(bg);
+  if (!own) { const r = inp.getBoundingClientRect(), sb = $('#sidebar') || $('.sidebar'); const sr = sb ? sb.getBoundingClientRect() : r; P.style.left = Math.round(Math.max(sr.right, r.right) + 10) + 'px'; P.style.top = Math.round(Math.max(8, r.top - 6)) + 'px'; }
+  if (own) { inp.addEventListener('input', () => { SRCH.q = inp.value; SRCH.sel = 0; fxDraw(); }); inp.addEventListener('keydown', e => { e.stopPropagation(); fxKey(e); }); }
+  fxDraw(); if (own) inp.focus();
+}
+function fxClose(clear) {
+  const P = SRCH.panel; if (!P) return; SRCH.panel = null;
+  (P.closest('.gs-bg') || P).remove();
+  if (SRCH.inp && !SRCH.own) { if (clear) { SRCH.inp.value = ''; SRCH.q = ''; } SRCH.inp.blur(); }
+  SRCH.inp = null;
+}
+function fxFocus() {
+  const box = $('#sbDyn .sb-find'), vis = box && box.offsetParent && box.getBoundingClientRect().width > 40 && !isMobileSb() && !document.body.classList.contains('sb-rail');
+  if (vis) { box.focus(); box.select(); fxOpen(box); } else fxOpen(null);
+}
+function fxBox() {
+  const box = h('input', { class: 'sb-find', type: 'search', placeholder: 'Search or create…', 'aria-label': 'Search or create a page', spellcheck: 'false', autocomplete: 'off', value: SRCH.inp && !SRCH.own ? SRCH.q : '' });
+  box.addEventListener('focus', () => fxOpen(box));
+  box.addEventListener('input', () => { if (!SRCH.panel) fxOpen(box); SRCH.q = box.value; SRCH.sel = 0; fxDraw(); });
+  box.addEventListener('keydown', e => { e.stopPropagation(); if (!SRCH.panel && e.key !== 'Escape') fxOpen(box); fxKey(e); });
+  box.addEventListener('blur', () => setTimeout(() => { if (SRCH.inp === box && document.activeElement !== box) fxClose(); }, 120));
+  return h('div', { class: 'sb-findw' }, h('span', { class: 'sb-find-ic', html: fxSvg('search') }), box, h('kbd', { class: 'sb-find-kb' }, MOD === '⌘' ? '⌘K' : 'Ctrl K'));
+}
+
+/* ---- wire up: the sidebar box replaces New page + Find anything; ⌘K, ⌘F and the phone search use it too ---- */
+{ const _rs = renderSidebar; renderSidebar = function () {
+  if (S.sbQuery) S.sbQuery = '';
+  const keep = SRCH.panel && SRCH.inp && !SRCH.own && document.activeElement === SRCH.inp, q = keep ? SRCH.inp.value : '';
+  const r = _rs.apply(this, arguments);
+  const top = $('#sbDyn .sb-top');
+  if (top) { top.replaceChildren(fxBox()); top.classList.add('sb-findtop');
+    if (keep) { const box = top.querySelector('.sb-find'); box.value = q; SRCH.inp = box; SRCH.q = q; box.focus(); box.setSelectionRange(q.length, q.length); } }
+  return r; }; }
+openPalette = function () { if (SRCH.panel) { fxClose(); return; } fxFocus(); };
+openSearch = function () { fxFocus(); };
+closePalette = function () { fxClose(); };
+
 init().then(() => { try { tagUpgrade41(); } catch (_) { } const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });
