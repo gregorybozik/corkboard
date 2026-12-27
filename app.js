@@ -1113,7 +1113,7 @@ function gcBlobs() {
   const used = new Set(); for (const c of Object.values(ST.cards)) for (const b of cardBlobIds(c)) used.add(b);
   for (const p of Object.values(ST.pages || {})) for (const b of blobIdsOfPage(p)) used.add(b);
   for (const bd of Object.values(ST.boards || {})) if (bd.cover && bd.cover.blobId) used.add(bd.cover.blobId);
-  for (const s of [...S.hist, ...S.fut, JSON.stringify({ st: ST.settings, src: ST.sources || [], para: ST.para || {}, cds: ST.countdowns || [] })]) for (const m of s.matchAll(/"(?:blobId|thumbId)":"(b[\w]+)"/g)) used.add(m[1]);
+  for (const s of [...S.hist, ...S.fut, JSON.stringify({ st: ST.settings, src: ST.sources || [], para: ST.para || {}, cds: ST.countdowns || [], prods: ST.prods || [] })]) for (const m of s.matchAll(/"(?:blobId|thumbId)":"(b[\w]+)"/g)) used.add(m[1]);
   for (const id of Object.keys(Blobs.mem)) if (!used.has(id)) Blobs.remove(id);
 }
 function descendantBoards(bid) { const out = new Set([bid]); let grew = true; while (grew) { grew = false; for (const b of Object.values(ST.boards)) if (!out.has(b.id) && out.has(b.parentId)) { out.add(b.id); grew = true; } } return out; }
@@ -2160,7 +2160,7 @@ function makePdf(jpeg, pxW, pxH, cssW, cssH) {
 /* ========== backup ========== */
 async function exportBackup() {
   toast('Preparing backup…');
-  const used = new Set([...Object.values(ST.cards).flatMap(cardBlobIds), ...Object.values(ST.pages || {}).flatMap(blobIdsOfPage), ...(ST.countdowns || []).map(k => k.cover && k.cover.blobId).filter(Boolean)]), blobs = {};
+  const used = new Set([...Object.values(ST.cards).flatMap(cardBlobIds), ...Object.values(ST.pages || {}).flatMap(blobIdsOfPage), ...(ST.countdowns || []).map(k => k.cover && k.cover.blobId).filter(Boolean), ...prdBlobs()]), blobs = {};
   for (const id of used) { const b = Blobs.get(id); if (b) blobs[id] = await blobToDataURL(b); }
   download(new Blob([JSON.stringify({ app: 'corkboard', version: 1, exportedAt: new Date().toISOString(), state: ST, blobs })], { type: 'application/json' }), `corkboard-backup-${new Date().toISOString().slice(0, 10)}.json`);
 }
@@ -8078,7 +8078,7 @@ async function abLoadHandle() { try { const db = await abIdb(); return await new
 async function abSaveHandle(hd) { try { const db = await abIdb(); await new Promise((res, rej) => { const t = db.transaction('h', 'readwrite'); hd ? t.objectStore('h').put(hd, 'dir') : t.objectStore('h').delete('dir'); t.oncomplete = res; t.onerror = rej; }); } catch (_) { } }
 const abHash = s => { let x = 5381; for (let i = 0; i < s.length; i++) x = ((x << 5) + x + s.charCodeAt(i)) | 0; return x; };
 async function backupPayload() {
-  const used = new Set([...Object.values(ST.cards).flatMap(cardBlobIds), ...Object.values(ST.pages || {}).flatMap(blobIdsOfPage), ...(ST.countdowns || []).map(k => k.cover && k.cover.blobId).filter(Boolean)]), blobs = {};
+  const used = new Set([...Object.values(ST.cards).flatMap(cardBlobIds), ...Object.values(ST.pages || {}).flatMap(blobIdsOfPage), ...(ST.countdowns || []).map(k => k.cover && k.cover.blobId).filter(Boolean), ...prdBlobs()]), blobs = {};
   for (const id of used) { const b = Blobs.get(id); if (b) blobs[id] = await blobToDataURL(b); }
   const st = JSON.parse(JSON.stringify(ST)); if (st.settings && st.settings.autoBackup) { st.settings.autoBackup.lastAt = 0; st.settings.autoBackup.lastHash = 0; }
   return JSON.stringify({ app: 'corkboard', version: 1, exportedAt: new Date().toISOString(), state: st, blobs });
@@ -10881,7 +10881,7 @@ if (window.visualViewport) visualViewport.addEventListener('resize', () => { cle
 /* ===== v6.1.1: sturdier backups (stream to a Blob, real error messages, skip unreadable files) ===== */
 blobToDataURL = function (b) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error || new Error('Could not read a stored file')); r.readAsDataURL(b); }); };
 async function bkParts() {
-  const used = new Set([...Object.values(ST.cards).flatMap(cardBlobIds), ...Object.values(ST.pages || {}).flatMap(blobIdsOfPage), ...(ST.countdowns || []).map(k => k.cover && k.cover.blobId).filter(Boolean)]);
+  const used = new Set([...Object.values(ST.cards).flatMap(cardBlobIds), ...Object.values(ST.pages || {}).flatMap(blobIdsOfPage), ...(ST.countdowns || []).map(k => k.cover && k.cover.blobId).filter(Boolean), ...prdBlobs()]);
   const st = JSON.parse(JSON.stringify(ST)); if (st.settings && st.settings.autoBackup) { st.settings.autoBackup.lastAt = 0; st.settings.autoBackup.lastHash = 0; }
   const stJson = JSON.stringify(st), parts = ['{"app":"corkboard","version":1,"exportedAt":' + JSON.stringify(new Date().toISOString()) + ',"state":', stJson, ',"blobs":{'];
   let skipped = 0, n = 0;
@@ -14762,7 +14762,7 @@ function wsRender(ov) {
   if (!key || !refExists(key)) { ov.replaceChildren(h('div', { class: 'hb-page' }, h('p', { class: 'hb-muted' }, 'This area or project no longer exists.'), hbBtn('Back to Areas', () => openHub('areas')))); return; }
   const isA = wsKind(key) === 'areas', list = isA ? WS_TABS_A : WS_TABS_P;
   let tab = wsTabGet(key); if (!list.some(t => t[0] === tab)) tab = 'overview';
-  const body = { overview: wsOverview, board: wsBoardTab, projects: wsProjectsTab, goals: wsGoalsTab, habits: wsHabitsTab, notes: wsNotesTab, resources: wsResTab, tasks: wsTasksTab, pages: k => wsPagesTab(k), dbs: k => wsDbsTab(k) }[tab](key);
+  const body = { overview: wsOverview, board: wsBoardTab, projects: wsProjectsTab, goals: wsGoalsTab, habits: wsHabitsTab, notes: wsNotesTab, resources: wsResTab, tasks: wsTasksTab, pages: k => wsPagesTab(k), dbs: k => wsDbsTab(k), production: k => prdTab(k) }[tab](key);
   ov.replaceChildren(h('div', { class: 'hb-page hb-scroll ws', 'data-key': key, 'data-tab': tab }, wsHeader(key, tab), wsTabBar(key, tab), h('div', { class: 'wsp-body' }, body)));
 }
 { const _hr = hbRender; hbRender = function () { if (hbOpen() === 'ws') { const ov = $('.dashview.hubview'), sc = ov && ov.querySelector('.hb-scroll'), y = sc ? sc.scrollTop : 0; wsRender(ov); const n = ov.querySelector('.hb-scroll'); if (n) n.scrollTop = y; return; } return _hr.apply(this, arguments); }; }
@@ -15752,7 +15752,7 @@ function rlRender(ov) {
   const paste = h('input', { class: 'hb-search rl-paste', type: 'url', placeholder: 'Paste a YouTube, Vimeo or web link (or embed code) and press Enter', 'aria-label': 'Add a resource from a link' });
   paste.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter' && paste.value.trim()) { const v = paste.value; paste.value = ''; rsAddLink(v); } });
   paste.addEventListener('paste', e => { const t = e.clipboardData.getData('text/plain'); if (/<iframe/i.test(t)) { e.preventDefault(); rsAddLink(t); } });
-  const newb = hbBtn('+ New resource', e => { e.stopPropagation(); rsNewMenu(newb); }, 'hb-solid');
+  const isProd = rlUI.type === 'prod', newb = isProd ? prdNewBtn() : hbBtn('+ New resource', e => { e.stopPropagation(); rsNewMenu(newb); }, 'hb-solid');
   const cnt = t => all.filter(s => t === 'other' ? !RS_MAIN.includes(s.type) : s.type === t).length;
   const chip = (t, label, n) => h('button', { type: 'button', class: 'rl-chip' + (rlUI.type === t ? ' on' : ''), 'aria-pressed': String(rlUI.type === t), style: t === 'all' ? null : { '--tc': rsCol(t === 'other' ? 'file' : t) }, onclick: () => { rlUI.type = rlUI.type === t && t !== 'all' ? 'all' : t; hbRender(); } }, t === 'all' ? null : wsIco(RS_ICON[t === 'other' ? 'file' : t], 12), label, h('b', null, String(n)));
   const sel = (label, opts, cur, fn) => { const s = h('select', { class: 'hb-sel', 'aria-label': label }, ...opts.map(([a, b]) => h('option', { value: a }, b))); s.value = cur; s.onchange = () => fn(s.value); return s; };
@@ -15760,10 +15760,10 @@ function rlRender(ov) {
   if (!projOpts.some(o => o[0] === rlUI.proj)) rlUI.proj = 'any';
   const search = h('input', { class: 'hb-search', type: 'search', placeholder: 'Search resources', 'aria-label': 'Search resources', value: rlUI.q });
   search.addEventListener('input', () => { rlUI.q = search.value; rlPaintResults(); });
-  const head = h('header', { class: 'hb-head' }, h('div', null, h('h2', null, 'Resources', h('span', { class: 'hb-count' }, String(all.length))), h('p', null, 'What you’re learning from. Open one to study it with notes pinned to the exact spot.')),
-    h('div', { class: 'hb-row' }, hbBtn('Add files', () => pickFiles('application/pdf,.pdf,.eml,message/rfc822,*/*', f => rsAddFiles(f))), newb));
-  const chips = h('div', { class: 'rl-chips' }, chip('all', 'All', all.length), ...RS_MAIN.map(t => chip(t, RS_PLURAL[t], cnt(t))), cnt('other') ? chip('other', 'Other', cnt('other')) : null);
-  const tools = h('div', { class: 'hb-tools' }, search, h('span', { class: 'hb-gap' }),
+  const head = h('header', { class: 'hb-head' }, h('div', null, h('h2', null, 'Resources', h('span', { class: 'hb-count' }, String(all.length))), h('p', null, '' + (isProd ? 'Every project’s playbooks and set reports. Make new ones in a project’s Production tab, or here.' : 'What you’re learning from. Open one to study it with notes pinned to the exact spot.'))),
+    h('div', { class: 'hb-row' }, isProd ? null : hbBtn('Add files', () => pickFiles('application/pdf,.pdf,.eml,message/rfc822,*/*', f => rsAddFiles(f))), newb));
+  const chips = h('div', { class: 'rl-chips' }, chip('all', 'All', all.length), ...RS_MAIN.map(t => chip(t, RS_PLURAL[t], cnt(t))), cnt('other') ? chip('other', 'Other', cnt('other')) : null, prdChip());
+  const tools = isProd ? prdTools(search, sel('Project', projOpts, rlUI.proj, v => { rlUI.proj = v; hbRender(); })) : h('div', { class: 'hb-tools' }, search, h('span', { class: 'hb-gap' }),
     sel('Status', [['any', 'Any status'], ['queued', 'Queued'], ['progress', 'In progress'], ['distilled', 'Distilled']], rlUI.status, v => { rlUI.status = v; hbRender(); }),
     sel('Project', projOpts, rlUI.proj, v => { rlUI.proj = v; hbRender(); }));
   const results = h('div', { class: 'rl-results' });
@@ -15772,13 +15772,14 @@ function rlRender(ov) {
   const filed = nvItems('resources');
   const filedSec = filed.length ? h('section', { class: 'rl-sec' }, h('div', { class: 'rl-sh' }, h('b', null, 'Boards and pages in Resources'), h('span', null, String(filed.length)), h('span', { class: 'hb-gap' }), hbBtn('Browse their notes, links and files', () => { rlUI.legacy = true; hbRender(); })),
     h('div', { class: 'hb-results hb-grid' }, ...filed.map(k => hbCard(k, 'resources')))) : null;
-  const drop = h('div', { class: 'hb-page hb-scroll rl-page' }, head, paste, chips, tools, results, strip_, filedSec);
+  const drop = h('div', { class: 'hb-page hb-scroll rl-page' }, head, isProd ? null : paste, chips, tools, results, isProd ? null : strip_, isProd ? null : filedSec);
   drop.addEventListener('dragover', e => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); drop.classList.add('rl-over'); } });
   drop.addEventListener('dragleave', e => { if (e.target === drop) drop.classList.remove('rl-over'); });
   drop.addEventListener('drop', e => { drop.classList.remove('rl-over'); if (!e.dataTransfer.files.length) return; e.preventDefault(); rsAddFiles(e.dataTransfer.files); });
   ov.replaceChildren(drop);
   rlPaintResults();
   function rlPaintResults() {
+    if (isProd) return results.replaceChildren(...prdLibrary());
     const L = sources().filter(rlMatch), filt = rlUI.type !== 'all' || rlUI.status !== 'any' || rlUI.proj !== 'any' || rlUI.q.trim();
     const grid = items => h('div', { class: 'rl-grid' }, ...items.map(rlCard));
     const sec = (title, sub, items) => items.length ? h('section', { class: 'rl-sec' }, h('div', { class: 'rl-sh' }, h('b', null, title), sub ? h('span', null, sub) : null), grid(items)) : null;
@@ -20045,6 +20046,7 @@ function pplIndex() {
     }
   }
   for (const p of peopleList()) for (const n of p.notes) add(p.id, { key: 'n:' + n.id, kind: 'note', at: n.at || 0, title: 'Note', where: 'Quick note' + (n.proj && refExists(n.proj) ? ' · ' + refInfo(n.proj).title : ''), text: n.text, priv: !!n.priv, note: n });
+  prdIndex(add);
   for (const p of peopleList()) { const a = m.get(p.id); for (const it of a) it.mark = p.marks[it.key] || null; a.sort((x, y) => (y.at || 0) - (x.at || 0)); }
   PPL.memo = m; PPL.memoAt = Date.now(); return m;
 }
@@ -21076,9 +21078,9 @@ function ctxBanner(shown, total, none, what) {
 { const _rl = rlRender; rlRender = function (ov) {
   const r = _rl.apply(this, arguments);
   if (fltOn() && ov && !rlUI.legacy) {
-    ov.querySelector('.ctx-ban')?.remove();
-    const all = sources(), kept = all.filter(s => ctxKeepSrc(s) && tagKeepSrc(s)), none = kept.filter(s => !ctxOfSrc(s).length).length;
-    const ban = ctxBanner(kept.length, all.length, none, 'resources'); const head = ov.querySelector('.hb-head');
+    ov.querySelector('.ctx-ban')?.remove(); const isP = rlUI.type === 'prod';
+    const all = isP ? prods() : sources(), kept = isP ? all.filter(prdKept) : all.filter(s => ctxKeepSrc(s) && tagKeepSrc(s)), none = isP ? kept.filter(o => !prdProj(o) || !ctxOf(o.proj)).length : kept.filter(s => !ctxOfSrc(s).length).length;
+    const ban = ctxBanner(kept.length, all.length, none, isP ? 'productions' : 'resources'); const head = ov.querySelector('.hb-head');
     if (ban && head) head.after(ban);
   }
   return r; }; }
@@ -21506,6 +21508,7 @@ function fxCollect(q) {
       const txt = strip(e.text || ''), bid = e.boardId || (e.pid ? pageBoardId(e.pid) : null);
       push('tasks', fxScore(q, txt, e.note || ''), { title: txt || 'Untitled task', meta: [e.col === 'done' ? 'Done' : e.due ? 'Due ' + e.due : 'Task', bid && ST.boards[bid] ? ST.boards[bid].title : ''].filter(Boolean).join(' · '), icon: 'tasks', ctx: ctxOfEntry(e), at: e.at || 0, done: e.col === 'done', open: () => entryOpen(e) });
     }
+    prdSearch(q, push);
     for (const s of sources()) {
       const body = [s.author, s.site, s.takeaway, s.summary, (s.tags || []).join(' ')].filter(Boolean).join(' ');
       push('resources', fxScore(q, s.title, body), { title: s.title || 'Untitled', meta: [(RS_PLURAL[s.type] || 'Resources').replace(/s$/, '').replace(/Webpage$/, 'Webpage'), s.author || s.site || ''].filter(Boolean).join(' · ') + (body && !(s.title || '').toLowerCase().includes(q) ? ' · ' + fxSnip(body, q) : ''), icon: 'resources', ctx: (ctxOfSrc(s) || [])[0] || null, at: s.updatedAt, open: () => { closePageView(); svOpen(s.id); } });
@@ -21650,5 +21653,316 @@ function fxBox() {
 openPalette = function () { if (SRCH.panel) { fxClose(); return; } fxFocus(); };
 openSearch = function () { fxFocus(); };
 closePalette = function () { fxClose(); };
+
+/* ===== Release 43: Productions — Production tab, Playbook, set reports, library ===== */
+const PRD_SV = {
+  book: '<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>', cam: '<rect x="3" y="7" width="12" height="10" rx="2"/><path d="M15 11l6-3v8l-6-3z"/>', clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M5 21a7 7 0 0 1 14 0"/>', bulb: '<path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-4 10.5c.7.7 1 1.5 1 2.5h6c0-1 .3-1.8 1-2.5A6 6 0 0 0 12 3z"/>', img: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M4 18l5-4 4 3 3-3 4 4"/>',
+  check: '<path d="M5 12l5 5 9-10"/>', slate: '<path d="M4 10h16v10H4z"/><path d="M4 10l-1-4 16-3 1 4z"/>'
+};
+const prdIco = (k, s) => h('span', { class: 'wsp-i', html: `<svg width="${s || 16}" height="${s || 16}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PRD_SV[k]}</svg>` });
+const PRD = { id: null, look: {}, focus: null };
+const prdLib = { kind: 'all', status: 'any', who: 'any' };
+const PRD_KIND = { playbook: 'Playbook', setreport: 'Set report' };
+const PRD_ST = { playbook: [['draft', 'Draft'], ['active', 'Active'], ['filed', 'Filed']], setreport: [['plan', 'Planning'], ['shoot', 'Shoot day'], ['wrap', 'Wrapped']] };
+const PRD_DT = { prep: ['Prep', '#94a3b8'], shoot: ['Shoot day', '#f97316'], cut: ['Edit', '#60a5fa'], review: ['Review', '#a78bfa'], deliver: ['Delivery', '#22c55e'] };
+const PRD_SHOT = { todo: 'To shoot', got: 'Got it', skip: 'Skipped' };
+const PRD_GEAR = [['cam', 'Cameras', 'cam'], ['lens', 'Lenses', 'img'], ['light', 'Lighting', 'bulb'], ['grip', 'Grip', 'slate'], ['sound', 'Sound', 'user'], ['other', 'Other', 'book']];
+const PRD_ROLES = ['DP', 'Director', 'Producer', 'Camera A op', 'Camera B op', '1st AC', 'Gaffer', 'Grip', 'Sound', 'DIT', 'PA', 'Client', 'Talent'];
+const prods = () => Array.isArray(ST.prods) ? ST.prods : (ST.prods = []);
+const prdById = id => prods().find(x => x.id === id) || null;
+const prdProj = o => o.proj && refExists(o.proj) ? o.proj : null;
+const prdFor = (key, kind) => prods().filter(x => x.proj === key && (!kind || x.kind === kind)).sort((a, b) => kind === 'setreport' ? (a.date || '9').localeCompare(b.date || '9') || a.createdAt - b.createdAt : b.createdAt - a.createdAt);
+const prdPlaybook = key => prdFor(key, 'playbook')[0] || null;
+const prdOn = key => !!key && (paraGet(key).prod === true || (paraGet(key).prod !== false && prods().some(x => x.proj === key)));
+const prdStat = o => (PRD_ST[o.kind].find(s => s[0] === o.status) || PRD_ST[o.kind][0])[1];
+const prdDay = d => d ? parseYmd(d).toLocaleDateString(undefined, Object.assign({ month: 'short', day: 'numeric' }, Math.abs(parseYmd(d) - Date.now()) < 200 * 864e5 ? {} : { year: 'numeric' })) : '';
+const prdMoney = n => '$' + Math.round(n || 0).toLocaleString('en-US');
+const prdNum = v => { const n = parseFloat(String(v).replace(/[^0-9.]/g, '')); return isFinite(n) ? n : 0; };
+const prdUndoTip = () => 'Undo with ' + (MOD === '⌘' ? '⌘' : 'Ctrl ') + 'Z.';
+function prdDays(ds) {
+  ds = [...new Set(ds.filter(Boolean))].sort(); if (!ds.length) return '—'; if (ds.length === 1) return prdDay(ds[0]);
+  const a = parseYmd(ds[0]), b = parseYmd(ds.at(-1)), run = Math.round((b - a) / 864e5) === ds.length - 1;
+  if (!run) return ds.length + ' days'; return a.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + '–' + (a.getMonth() === b.getMonth() ? prdDay(ds.at(-1)).replace(/^\D+/, '') : prdDay(ds.at(-1)));
+}
+function prdCommit(o, fn, focus) { checkpoint(); fn(); if (o) o.updatedAt = now(); save(); pplDirty(); if (focus) PRD.focus = focus; hbRender(); }
+
+/* ---- making and removing ---- */
+function prdNew(kind, key, from) {
+  const t = now(), base = { id: uid(), kind, proj: key, createdAt: t, updatedAt: t };
+  const cp = from ? JSON.parse(JSON.stringify(from)) : null, fresh = L => (L || []).map(x => Object.assign({}, x, { id: uid() }));
+  const o = kind === 'playbook' ? Object.assign(base, { title: '', status: 'draft', goal: cp ? cp.goal : '', audience: cp ? cp.audience : '', deliver: cp ? cp.deliver : [], msgs: cp ? cp.msgs : [],
+    dates: cp ? fresh(cp.dates).map(d => Object.assign(d, { date: '', done: false, ref: null })) : [], budget: { total: cp ? cp.budget.total : 0, spent: 0, committed: 0 }, places: cp ? cp.places : '', vendors: cp ? cp.vendors : '',
+    stake: cp ? fresh(cp.stake).map(s => Object.assign(s, { st: 'none', date: '' })) : [], from: cp ? from.id : null })
+    : Object.assign(base, { title: cp ? cp.title + ' (copy)' : 'New set report', status: 'plan', date: '', call: cp ? cp.call : '', talentCall: cp ? cp.talentCall : '', shoot: cp ? cp.shoot : '', wrap: cp ? cp.wrap : '', place: cp ? cp.place : '', deliver: cp ? cp.deliver : '',
+      crew: cp ? fresh(cp.crew) : [], looks: cp ? cp.looks : [{ id: uid(), name: 'Look 1', note: '' }], shots: cp ? fresh(cp.shots).map(s => Object.assign(s, { st: 'todo' })) : [], gear: cp ? fresh(cp.gear).map(g => Object.assign(g, { on: false })) : [], notes: cp ? cp.notes : '' });
+  prods().push(o); if (paraGet(key).prod !== true) paraSet(key).prod = true; return o;
+}
+function prdStart(kind, key, from, more) {
+  if (kind === 'playbook' && prdPlaybook(key)) return prdOpen(prdPlaybook(key).id);
+  checkpoint(); const o = prdNew(kind, key, from); if (more) Object.assign(o, more); save(); pplDirty(); if (kind === 'setreport') PRD.focus = '.prd-title'; prdOpen(o.id); return o;
+}
+function prdPickProj(btn, title, fn, ok) {
+  const L = nvItems('projects').filter(k => refExists(k) && (!ok || ok(k)));
+  if (!L.length) return toast(nvItems('projects').length ? 'Every project already has a playbook' : 'Make a project first. Productions live inside one.');
+  prdMenu(btn, [{ info: title }, ...L.map(k => ({ label: refInfo(k).title, fn: () => fn(k) }))]);
+}
+function prdMenu(btn, items) { showMenuAt(btn, items); const m = $$('.menu').at(-1); if (m) { m.classList.add('prd-menu'); const r = btn.getBoundingClientRect(); placeEl(m, r.left, r.bottom + 4); } }
+function prdTemplate(btn, pb) { prdPickProj(btn, 'Start a playbook in', k => { prdStart('playbook', k, pb); toast('Playbook started from “' + prdTitle(pb) + '”. Dates and approvals are cleared.'); }, k => !prdPlaybook(k)); }
+function prdDelete(o) {
+  const key = prdProj(o);
+  prdCommit(null, () => { ST.prods = prods().filter(x => x !== o); for (const p of prods()) for (const d of p.dates || []) if (d.ref === o.id) d.ref = null; if (key) paraSet(key).prod = true; if (PRD.id === o.id) PRD.id = null; });
+  if (hbOpen() === 'prodv') key ? wsOpen(key, null, 'production') : prdOpenLib(); toast(PRD_KIND[o.kind] + ' deleted. ' + prdUndoTip());
+}
+function prdFile(pb) {
+  const open = pb.stake.filter(s => s.st !== 'ok').length;
+  confirmBox('File this playbook?', (open ? open + ' approval' + (open === 1 ? ' is' : 's are') + ' still open. ' : '') + 'It becomes read-only and goes to Resources → Productions, where you can use it as a template. You can reopen it any time.', 'File it', () => { prdCommit(pb, () => { pb.status = 'filed'; pb.filedAt = now(); }); toast('Filed in Resources → Productions'); });
+}
+const prdTitle = o => o.kind === 'playbook' ? (prdProj(o) ? refInfo(o.proj).title : o.title || 'Playbook') : o.title || 'Set report';
+function prdSetStatus(o, s) {
+  if (o.status === s) return; if (o.kind === 'playbook' && s === 'filed') return prdFile(o);
+  prdCommit(o, () => { o.status = s; if (o.kind === 'playbook') o.filedAt = null; });
+}
+function prdOpen(id) { const o = prdById(id); if (!o) return toast('That one was deleted'); PRD.id = id; closeTransient(); openHub('prodv'); }
+function prdOpenLib(kind) { rlUI.type = 'prod'; if (kind) prdLib.kind = kind; openHub('resources'); }
+
+/* ---- fields that save as you type ---- */
+function prdIn(o, get, set, x) {
+  x = x || {}; const v = get() || '';
+  if (x.lock) return h(x.area ? 'div' : 'span', { class: 'prd-ro ' + (x.cls || '') + (v ? '' : ' none') }, x.type === 'date' ? prdDay(v) || '—' : v || '—');
+  const i = h(x.area ? 'textarea' : 'input', { class: 'prd-in ' + (x.cls || ''), type: x.area ? null : x.type || 'text', rows: x.area ? '1' : null, placeholder: x.ph || '', 'aria-label': x.label || x.ph || '', list: x.list || null, 'data-f': x.f || null });
+  i.value = v; let armed = true; const grow = () => { if (x.area) { i.style.height = 'auto'; i.style.height = i.scrollHeight + 2 + 'px'; } };
+  i.addEventListener('focus', () => { armed = true; });
+  i.addEventListener('input', () => { if (armed) { checkpoint(); armed = false; } set(i.value); o.updatedAt = now(); save(); grow(); });
+  i.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && x.enter) { e.preventDefault(); x.enter(i); } else if (e.key === 'Enter' && !x.area) { e.preventDefault(); i.blur(); } if (e.key !== 'Escape' && !e.metaKey && !e.ctrlKey) e.stopPropagation(); });
+  if (x.after) i.addEventListener('change', () => { pplDirty(); setTimeout(() => { if (!i.isConnected) return; const a = document.activeElement, f = a && a !== i && a.dataset && a.dataset.f; if (f) PRD.focus = `[data-f="${f}"]`; hbRender(); }, 0); });
+  if (x.area) requestAnimationFrame(grow); return i;
+}
+const prdRow = (l, el) => h('div', { class: 'prd-kv' }, h('span', null, l), el);
+const prdX = (label, fn) => h('button', { class: 'prd-x', 'aria-label': label, title: label, onclick: fn }, '×');
+const prdAdd = (label, fn) => h('button', { class: 'prd-add', onclick: fn }, wsIco('plus', 13), label);
+const prdHead = (title, sub, right) => h('header', { class: 'prd-h' }, h('b', null, title), sub ? h('span', null, sub) : null, h('span', { class: 'hb-gap' }), right || null);
+
+/* ---- people on a production ---- */
+const prdPerson = m => m.pid && personById(m.pid);
+const prdName = m => { const p = prdPerson(m); return p ? p.name : m.name || 'Someone'; };
+function prdAv(m, px) { return pplAv(prdPerson(m) || { name: prdName(m), color: '#6b7280' }, px); }
+function prdAvs(L) { return h('span', { class: 'prd-avs', title: L.map(prdName).join(', ') }, ...L.slice(0, 4).map(m => prdAv(m, 24)), L.length > 4 ? h('em', null, '+' + (L.length - 4)) : null); }
+function prdPick(btn, o, L, add) {
+  const have = new Set(L.map(m => m.pid).filter(Boolean)), on = new Set(o.proj ? pplWs(o.proj).map(m => m.id) : []), all = pplActive().filter(p => !have.has(p.id)).sort((a, b) => a.name.localeCompare(b.name));
+  const it = p => ({ label: p.name + (p.role ? ' · ' + p.role : ''), fn: () => add({ pid: p.id, name: p.name }) }), a = all.filter(p => on.has(p.id)), b = all.filter(p => !on.has(p.id));
+  prdMenu(btn, [{ label: 'Someone not in People…', fn: () => askText(btn, 'Name', '', v => { v = (v || '').trim(); if (!v) return; const ex = peopleList().find(p => p.name.toLowerCase() === v.toLowerCase()); add(ex ? { pid: ex.id, name: ex.name } : { name: v }); }) }, a.length ? { info: 'On this project' } : null, ...a.map(it), b.length ? { info: 'People' } : null, ...b.map(it)]);
+}
+function prdWhoBtn(o, m, L, lock) {
+  const p = prdPerson(m), b = h('button', { class: 'prd-who', onclick: e => { e.stopPropagation(); showMenuAt(b, [p ? { label: 'Open ' + pplFirst(p) + '’s profile', fn: () => pplOpen(p.id) } : lock ? null : { label: 'Add to People', fn: () => prdCommit(o, () => { const q = pplCreate({ name: m.name }); if (q) m.pid = q.id; }) }, lock ? null : { label: 'Remove', danger: true, fn: () => prdCommit(o, () => { L.splice(L.indexOf(m), 1); }) }]); } }, prdAv(m, 28), h('b', null, prdName(m))); return b;
+}
+
+/* ---- page shell ---- */
+HB_KINDS.push('prodv'); NV_NAME.prodv = 'Production';
+{ const _co = curOverlay; curOverlay = function () { if (hbOpen() === 'prodv' && PRD.id && !$('.pv-wrap')) return 'd:prod:' + PRD.id; return _co.apply(this, arguments); }; }
+{ const _tl = tabLabel; tabLabel = function (t) { if (t.o && t.o.startsWith('d:prod:')) { const o = prdById(t.o.slice(7)); return [o ? (o.kind === 'playbook' ? 'Playbook · ' : '') + prdTitle(o) : 'Production', null, `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PRD_SV[o && o.kind === 'setreport' ? 'cam' : 'book']}</svg>`]; } return _tl.apply(this, arguments); }; }
+{ const _ta = tabApply; tabApply = function (t) { const o = t.o; _ta.apply(this, arguments); if (o && o.startsWith('d:prod:') && prdById(o.slice(7))) prdOpen(o.slice(7)); }; }
+{ const _wb = wsBarsOff; wsBarsOff = function () { if (!document.body.classList.contains('nobar') && $('.dashview') && hbOpen() === 'prodv' && !$('.pv-wrap,.tasksview,.dbfull')) return true; return _wb.apply(this, arguments); }; }
+{ const _sr = sbReorder; sbReorder = function () { const r = _sr.apply(this, arguments); if (hbOpen() === 'prodv') { const o = prdById(PRD.id); $$(`#sbDyn .nv-row[data-nv="${o && prdProj(o) ? 'projects' : 'resources'}"]`).forEach(b => b.classList.add('on')); } return r; }; }
+{ const _hr = hbRender; hbRender = function () {
+  const k = hbOpen(); if (k !== 'prodv') { const r = _hr.apply(this, arguments); if (k === 'ws' || k === 'resources') prdFocus(); return r; }
+  const ov = $('.dashview.hubview'), y = ov.querySelector('.hb-scroll')?.scrollTop || 0; prdRender(ov);
+  const n = ov.querySelector('.hb-scroll'); if (n) n.scrollTop = ov.dataset.prd === PRD.id ? y : 0; ov.dataset.prd = PRD.id; prdFocus(); try { wsBarsSoon(); } catch (_) { }
+}; }
+function prdFocus() { const f = PRD.focus; if (!f) return; PRD.focus = null; const el = $$('.dashview ' + f).at(-1); if (el) { el.focus(); if (el.select && el.type !== 'date') el.select(); } }
+function prdRender(ov) {
+  const o = prdById(PRD.id);
+  if (!o) { ov.replaceChildren(h('div', { class: 'hb-page hb-scroll' }, hbEmpty('This was deleted', 'It is no longer in your productions.', hbBtn('Open Productions', () => prdOpenLib())))); return; }
+  ov.replaceChildren(h('div', { class: 'hb-page hb-scroll prd-page' }, prdTop(o), o.kind === 'playbook' ? prdBookBody(o) : prdSetBody(o),
+    h('datalist', { id: 'prdRoles' }, ...PRD_ROLES.map(r => h('option', { value: r })))));
+}
+function prdTop(o) {
+  const key = prdProj(o), book = o.kind === 'playbook', cur = PRD_ST[o.kind].findIndex(s => s[0] === o.status);
+  const crumb = h('nav', { class: 'prd-crumb', 'aria-label': 'Breadcrumb' }, wsIco('back', 13), key ? h('button', { onclick: () => openHub('projects') }, 'Projects') : null, key ? h('i', null, '›') : null, key ? h('button', { onclick: () => wsOpen(key, null, 'overview') }, refInfo(key).title) : null, key ? h('i', null, '›') : null,
+    h('button', { onclick: () => key ? wsOpen(key, null, 'production') : prdOpenLib() }, key ? 'Production' : 'Productions'));
+  const src = book && o.from && prdById(o.from);
+  const sub = book ? [src ? 'Started from “' + prdTitle(src) + '”' : null, o.status === 'filed' ? 'Filed ' + pplWhen(o.filedAt) : 'edited ' + wsWhen(o.updatedAt)].filter(Boolean).join(' · ')
+    : [o.date ? parseYmd(o.date).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) : 'No date yet', o.call ? 'call ' + o.call : null, o.place || null].filter(Boolean).join(' · ');
+  const more = h('button', { class: 'prd-ib', 'aria-label': 'More options', onclick: e => { e.stopPropagation(); showMenuAt(more, [
+    book ? { label: 'Use as template…', fn: () => setTimeout(() => prdTemplate(more, o), 0) } : { label: 'Duplicate for another day', fn: () => { if (!key) return toast('This report’s project is gone'); prdStart('setreport', key, o); } },
+    book && o.status === 'filed' ? { label: 'Reopen', fn: () => prdSetStatus(o, 'active') } : null, { label: 'All productions', fn: () => prdOpenLib() }, '-', { label: 'Delete ' + PRD_KIND[o.kind].toLowerCase(), danger: true, fn: () => prdDelete(o) }]); } }, '⋯');
+  return h('header', { class: 'prd-top' }, h('div', { class: 'prd-tl' }, crumb, book ? h('h1', null, 'Playbook · ' + prdTitle(o)) : prdIn(o, () => o.title, v => { o.title = v; }, { cls: 'prd-title', label: 'Report name', ph: 'Name this set report' }), h('p', null, sub)),
+    h('div', { class: 'prd-tr' }, h('div', { class: 'prd-seg', role: 'group', 'aria-label': 'Status' }, ...PRD_ST[o.kind].map(([s, l], i) => h('button', { class: s === o.status ? 'on' : '', 'aria-pressed': String(s === o.status), onclick: () => prdSetStatus(o, s) }, i < cur ? prdIco('check', 12) : h('em', null, String(i + 1)), l))), more));
+}
+
+/* ---- Playbook ---- */
+function prdList(o, L, x) { /* list of short lines: deliverables, key messages */
+  if (x.lock) return h('div', { class: x.chips ? 'prd-chips' : 'prd-lines' }, ...(L.length ? L.map((t, i) => h('span', { class: x.chips ? 'prd-chip' : '' }, x.chips ? t : (i + 1) + ' · ' + t)) : [h('span', { class: 'prd-ro none' }, '—')]));
+  const f = x.f, add = at => prdCommit(o, () => L.splice(at, 0, ''), `[data-f="${f}${at}"]`);
+  return h('div', { class: 'prd-lines' }, ...L.map((t, i) => h('div', { class: 'prd-line' }, x.chips ? null : h('i', null, String(i + 1)), prdIn(o, () => L[i], v => { L[i] = v; }, { f: f + i, ph: x.ph, enter: () => add(i + 1) }), prdX('Remove', () => prdCommit(o, () => L.splice(i, 1))))), prdAdd(x.add, () => add(L.length)));
+}
+function prdStakeChip(o, s, lock) {
+  const late = s.st === 'sent' && s.date && s.date < todayStr();
+  const lab = s.st === 'ok' ? 'Approved' + (s.date ? ' ' + prdDay(s.date) : '') : s.st === 'sent' ? (s.date ? 'Due ' + prdDay(s.date) : 'Waiting') : 'Not sent';
+  const b = h('button', { class: 'prd-st ' + (s.st === 'ok' ? 'ok' : late ? 'late' : s.st === 'sent' ? 'wait' : ''), disabled: lock ? '' : null, onclick: e => { e.stopPropagation(); showMenuAt(b, [
+    { label: 'Not sent', check: s.st === 'none', fn: () => prdCommit(o, () => { s.st = 'none'; s.date = ''; }) },
+    { label: 'Waiting on them, due…', check: s.st === 'sent', fn: () => prdDate(b, 'Approval due', s.st === 'sent' ? s.date : '', v => prdCommit(o, () => { s.st = 'sent'; s.date = v; })) },
+    { label: 'Approved today', check: s.st === 'ok', fn: () => prdCommit(o, () => { s.st = 'ok'; s.date = todayStr(); }) }]); } }, lab); return b;
+}
+function prdDate(anchor, title, val, cb) {
+  const i = h('input', { type: 'date', 'aria-label': title }); i.value = val || ''; const ok = () => { const v = i.value; closeTransient(); cb(v); };
+  i.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); ok(); } if (e.key === 'Escape') closeTransient(); });
+  setTimeout(() => { popAt(anchor, [h('h4', null, title), i, h('div', { class: 'row' }, h('button', { class: 'btn primary', onclick: ok }, 'Save'), h('button', { class: 'btn', onclick: closeTransient }, 'Cancel'))]); i.focus(); }, 0);
+}
+function prdBookBody(o) {
+  const lock = o.status === 'filed', key = prdProj(o), sets = key ? prdFor(key, 'setreport') : [], open = key ? pdTasks(key).filter(e => e.col !== 'done').length : 0, ok = o.stake.filter(s => s.st === 'ok').length;
+  const go = id => { const el = $('#prd-' + id); if (el) el.scrollIntoView({ block: 'start', behavior: 'smooth' }); };
+  const nav = h('aside', { class: 'prd-nav' }, ...[['brief', 'Brief', 'book'], ['sched', 'Schedule & logistics', 'clock'], ['stake', 'Stakeholders & approvals', 'user']].map(([id, l, ic]) => h('button', { onclick: () => go(id) }, prdIco(ic, 15), l)),
+    key ? h('em', null, 'Linked') : null, key ? h('button', { onclick: () => wsOpen(key, null, 'production') }, prdIco('cam', 15), pplPl(sets.length, 'set report', 'set reports')) : null, key ? h('button', { onclick: () => wsOpen(key, null, 'tasks') }, wsIco('task', 15), 'Tasks · ' + open + ' open') : null,
+    h('p', null, lock ? 'Filed and read-only. Reopen it to make changes.' : 'Filing locks the playbook and adds it to the library with “Use as template”.'),
+    lock ? hbBtn('Reopen', () => prdSetStatus(o, 'active')) : hbBtn('File it', () => prdFile(o)), lock ? (() => { const b = hbBtn('Use as template', e => { e.stopPropagation(); prdTemplate(b, o); }, 'hb-solid'); return b; })() : null);
+  const area = (f, ph) => prdIn(o, () => o[f], v => { o[f] = v; }, { area: true, ph, lock, label: ph });
+  const brief = wsCard('prd-card', prdHead('Brief'), prdRow('Goal', area('goal', 'What this production has to achieve')), prdRow('Audience', area('audience', 'Who watches it, and where')),
+    prdRow('Deliverables', prdList(o, o.deliver, { f: 'dv', ph: 'e.g. 3 × 90 s cutdowns', add: 'Deliverable', chips: true, lock })), prdRow('Key messages', prdList(o, o.msgs, { f: 'km', ph: 'One thing they should remember', add: 'Message', lock }))); brief.id = 'prd-brief';
+  const dates = [...o.dates].sort((a, b) => (a.date || '9').localeCompare(b.date || '9'));
+  const addDate = (type, text) => { const id = uid(); prdCommit(o, () => o.dates.push({ id, date: '', text: text || '', type: type || 'prep', done: false, ref: null }), `[data-f="dt${id}"]`); };
+  const addB = prdAdd('Date', e => { e.stopPropagation(); showMenuAt(addB, Object.entries(PRD_DT).map(([t, [l, c]]) => ({ label: l, dot: c, fn: () => addDate(t) }))); });
+  const dRow = d => { const rep = d.ref && prdById(d.ref), T = PRD_DT[d.type] || PRD_DT.prep;
+    const dot = h('button', { class: 'prd-dot', style: { background: T[1] }, title: T[0], 'aria-label': 'Type: ' + T[0], disabled: lock ? '' : null, onclick: e => { e.stopPropagation(); showMenuAt(dot, [...Object.entries(PRD_DT).map(([t, [l, c]]) => ({ label: l, dot: c, check: d.type === t, fn: () => prdCommit(o, () => { d.type = t; }) }))]); } });
+    const act = d.type === 'shoot' && key ? h('button', { class: 'prd-pill', onclick: () => { if (rep) return prdOpen(rep.id); if (lock) return; const n = prdStart('setreport', key, null, { title: d.text || 'Shoot day', date: d.date }); d.ref = n.id; save(); } }, rep ? 'Set report' : '+ Set report')
+      : h('button', { class: 'prd-pill' + (d.done ? ' ok' : ''), 'aria-pressed': String(d.done), disabled: lock ? '' : null, onclick: () => prdCommit(o, () => { d.done = !d.done; }) }, d.done ? 'Done' : 'Mark done');
+    return h('div', { class: 'prd-date' + (d.done ? ' done' : '') }, prdIn(o, () => d.date, v => { d.date = v; if (rep && rep.status === 'plan') rep.date = v; }, { type: 'date', label: 'Date', lock, after: true, f: 'dd' + d.id }), dot, prdIn(o, () => d.text, v => { d.text = v; }, { ph: T[0], f: 'dt' + d.id, lock }), lock && rep == null && d.type === 'shoot' ? null : act, lock ? null : prdX('Remove date', () => prdCommit(o, () => { o.dates.splice(o.dates.indexOf(d), 1); }))); };
+  const B = o.budget, tot = Math.max(B.total, B.spent + B.committed, 1), left = B.total - B.spent - B.committed;
+  const money = (f, l) => h('label', { class: 'prd-mny' }, h('span', null, l), prdIn(o, () => B[f] ? prdMoney(B[f]) : '', v => { B[f] = prdNum(v); }, { ph: '$0', lock, after: true, label: l, f: 'bg' + f }));
+  const sched = wsCard('prd-card', prdHead('Schedule & logistics', '', lock ? null : addB), dates.length ? h('div', { class: 'prd-dates' }, ...dates.map(dRow)) : h('p', { class: 'wsp-none' }, 'No dates yet. Add prep, shoot days, reviews and delivery.'),
+    h('div', { class: 'prd-lab' }, 'Budget'), h('div', { class: 'prd-bar', role: 'img', 'aria-label': `${prdMoney(B.spent)} spent, ${prdMoney(B.committed)} committed of ${prdMoney(B.total)}` }, h('i', { style: { width: B.spent / tot * 100 + '%' } }), h('i', { class: 'com', style: { width: B.committed / tot * 100 + '%' } })),
+    h('div', { class: 'prd-mnys' }, money('total', 'Budget'), money('spent', 'Spent'), money('committed', 'Committed'), h('div', { class: 'prd-mny' }, h('span', null, left < 0 ? 'Over' : 'Left'), h('b', { class: left < 0 ? 'late' : '' }, prdMoney(Math.abs(left))))),
+    prdRow('Locations', area('places', 'Studio, stage, address')), prdRow('Vendors', area('vendors', 'Rentals and outside help, with status'))); sched.id = 'prd-sched';
+  const addS = prdAdd('Person', e => { e.stopPropagation(); prdPick(addS, o, o.stake, m => { const id = uid(), p = m.pid && personById(m.pid); prdCommit(o, () => o.stake.push(Object.assign({ id, role: (p && p.role) || '', what: '', st: 'none', date: '' }, m)), `[data-f="sw${id}"]`); }); });
+  const stake = wsCard('prd-card', prdHead('Stakeholders & approvals', o.stake.length ? ok + ' of ' + o.stake.length : '', lock ? null : addS),
+    ...o.stake.map(s => h('div', { class: 'prd-stake' }, prdWhoBtn(o, s, o.stake, lock), prdStakeChip(o, s, lock), h('div', { class: 'prd-s2' }, prdIn(o, () => s.role, v => { s.role = v; }, { ph: 'Team or role', lock }), prdIn(o, () => s.what, v => { s.what = v; }, { ph: 'What they approve', lock, f: 'sw' + s.id })))),
+    o.stake.length ? null : h('p', { class: 'wsp-none' }, 'Add who has to sign off, and on what.'), h('p', { class: 'prd-note' }, 'Names link to their People profile. Nothing is posted to their timeline: a playbook is a guide, not a credit.')); stake.id = 'prd-stake';
+  return h('div', { class: 'prd-book' }, nav, h('div', { class: 'prd-col' }, brief, sched), h('div', { class: 'prd-col' }, stake));
+}
+
+/* ---- Set report ---- */
+function prdSetBody(o) {
+  if (!o.looks.length) o.looks.push({ id: uid(), name: 'Look 1', note: '' });
+  const key = prdProj(o), look = o.looks.find(l => l.id === PRD.look[o.id]) || o.looks[0], url = look.blobId && Blobs.url(look.blobId);
+  const pickImg = () => pickFiles('image/*', async f => { if (!f[0]) return; const blob = await resizeImage(f[0], 2000), id = await Blobs.put(blob); prdCommit(o, () => { look.blobId = id; }); });
+  const lkMore = h('button', { class: 'prd-ib', 'aria-label': 'Look options', onclick: e => { e.stopPropagation(); showMenuAt(lkMore, [{ label: url ? 'Replace image' : 'Add image', fn: pickImg }, url ? { label: 'Remove image', fn: () => prdCommit(o, () => { look.blobId = null; }) } : null, o.looks.length > 1 ? { label: 'Delete this look', danger: true, fn: () => prdCommit(o, () => { o.looks.splice(o.looks.indexOf(look), 1); for (const s of o.shots) if (s.look === look.id) s.look = ''; }) } : null]); } }, '⋯');
+  const looks = wsCard('prd-card', h('header', { class: 'prd-h' }, h('b', null, 'Looks'), h('div', { class: 'prd-tabs', role: 'tablist' }, ...o.looks.map(l => h('button', { role: 'tab', class: l === look ? 'on' : '', 'aria-selected': String(l === look), onclick: () => { PRD.look[o.id] = l.id; hbRender(); } }, l.name || 'Look')), h('button', { onclick: () => { const id = uid(); PRD.look[o.id] = id; prdCommit(o, () => o.looks.push({ id, name: 'Look ' + (o.looks.length + 1), note: '' }), '[data-f="lkn"]'); } }, '+ Look')), h('span', { class: 'hb-gap' }), lkMore),
+    url ? h('img', { class: 'prd-plot', src: url, alt: look.name || 'Look image' }) : h('button', { class: 'prd-plot empty', onclick: pickImg }, prdIco('img', 24), h('b', null, 'Add a plot or reference image'), h('span', null, 'A sketch, a plot from another app, or a frame you’re matching')),
+    h('div', { class: 'prd-2' }, prdIn(o, () => look.name, v => { look.name = v; }, { ph: 'Look name', f: 'lkn', after: true }), prdIn(o, () => look.note, v => { look.note = v; }, { ph: 'Key, fill, back, color temperature…', area: true })));
+  const addShot = (at, after) => { const id = uid(); prdCommit(o, () => o.shots.splice(at, 0, { id, text: '', cam: after ? after.cam : 'A', lens: after ? after.lens : '', look: after ? after.look : o.looks[0].id, st: 'todo' }), `[data-f="sh${id}"]`); };
+  const got = o.shots.filter(s => s.st === 'got').length;
+  const sel = (label, opts, val, fn, cls) => { const s = h('select', { class: 'prd-sel ' + (cls || ''), 'aria-label': label }, ...opts.map(([v, l]) => h('option', { value: v }, l))); s.value = val; s.addEventListener('change', () => fn(s.value)); return s; };
+  const shot = (s, i) => { const more = h('button', { class: 'prd-ib sm', 'aria-label': 'Shot options', onclick: e => { e.stopPropagation(); const mv = d => prdCommit(o, () => { o.shots.splice(i, 1); o.shots.splice(i + d, 0, s); }); showMenuAt(more, [i ? { label: 'Move up', fn: () => mv(-1) } : null, i < o.shots.length - 1 ? { label: 'Move down', fn: () => mv(1) } : null, { label: 'Add shot below', fn: () => addShot(i + 1, s) }, '-', { label: 'Delete shot', danger: true, fn: () => prdCommit(o, () => o.shots.splice(i, 1)) }]); } }, '⋯');
+    const st = h('button', { class: 'prd-st ' + (s.st === 'got' ? 'ok' : s.st === 'skip' ? 'skip' : ''), title: 'Change status', onclick: e => { e.stopPropagation(); showMenuAt(st, Object.entries(PRD_SHOT).map(([v, l]) => ({ label: l, check: s.st === v, fn: () => prdCommit(o, () => { s.st = v; }) }))); } }, PRD_SHOT[s.st]);
+    return h('div', { class: 'prd-shot' + (s.st === 'skip' ? ' done' : '') }, h('i', null, String(i + 1)), prdIn(o, () => s.text, v => { s.text = v; }, { ph: 'Describe the shot', f: 'sh' + s.id, enter: () => addShot(i + 1, s) }), sel('Camera', ['A', 'B', 'C', 'D'].map(c => [c, c]), s.cam, v => prdCommit(o, () => { s.cam = v; }), 'cam-' + s.cam),
+      prdIn(o, () => s.lens, v => { s.lens = v; }, { ph: 'Lens', cls: 'lens' }), sel('Look', [['', 'Any look'], ...o.looks.map(l => [l.id, l.name || 'Look'])], s.look || '', v => prdCommit(o, () => { s.look = v; })), st, more); };
+  const shots = wsCard('prd-card', prdHead('Shot list', o.shots.length ? pplPl(o.shots.length, 'shot', 'shots') + (got ? ' · ' + got + ' got' : '') : '', prdAdd('Shot', () => addShot(o.shots.length, o.shots.at(-1)))),
+    o.shots.length ? h('div', { class: 'prd-shot head', 'aria-hidden': 'true' }, ...['#', 'Shot', 'Cam', 'Lens', 'Look', 'Status', ''].map(t => h('span', null, t))) : h('p', { class: 'wsp-none' }, 'No shots yet. Press Enter in a shot to add the next one.'), ...o.shots.map(shot));
+  const fld = (l, f, ph, x) => prdRow(l, prdIn(o, () => o[f], v => { o[f] = v; }, Object.assign({ ph, label: l, f: 'sd' + f }, x || {})));
+  const det = wsCard('prd-card', prdHead('Shoot details'), fld('Date', 'date', '', { type: 'date', after: true }), fld('Crew call', 'call', '7:00', { after: true }), fld('Talent call', 'talentCall', '8:30'), fld('Shoot', 'shoot', '9:00 – 12:00'), fld('Wrap', 'wrap', '13:00 out of studio'), fld('Location', 'place', 'Studio, stage or address', { after: true }), fld('Deliverable', 'deliver', 'What this shoot feeds'));
+  const addC = prdAdd('Add', e => { e.stopPropagation(); prdPick(addC, o, o.crew, m => { const id = uid(); prdCommit(o, () => o.crew.push(Object.assign({ id, role: '' }, m)), `[data-f="cr${id}"]`); }); });
+  const crew = wsCard('prd-card', prdHead('Crew & talent', '', addC), ...o.crew.map(m => h('div', { class: 'prd-crew' }, prdWhoBtn(o, m, o.crew), prdIn(o, () => m.role, v => { m.role = v; }, { ph: 'Role', list: 'prdRoles', f: 'cr' + m.id, cls: 'r' }), prdX('Remove ' + prdName(m), () => prdCommit(o, () => { o.crew.splice(o.crew.indexOf(m), 1); })))),
+    o.crew.length ? h('p', { class: 'prd-note' }, 'This report shows on the People timeline of everyone here who has a profile.') : h('p', { class: 'wsp-none' }, 'Add crew, client and talent.'));
+  const addG = (g, after) => { const id = uid(); prdCommit(o, () => { const n = { id, g, name: '', note: '', on: false }; after ? o.gear.splice(o.gear.indexOf(after) + 1, 0, n) : o.gear.push(n); }, `[data-f="gr${id}"]`); };
+  const gb = prdAdd('Item', e => { e.stopPropagation(); showMenuAt(gb, PRD_GEAR.map(([g, l]) => ({ label: l, fn: () => addG(g) }))); });
+  const packed = o.gear.filter(g => g.on).length;
+  const gear = wsCard('prd-card', prdHead('Gear list', o.gear.length ? packed + ' of ' + o.gear.length + ' packed' : '', gb), ...PRD_GEAR.flatMap(([g, l, ic]) => { const L = o.gear.filter(x => x.g === g); if (!L.length) return [];
+    return [h('div', { class: 'prd-lab' }, prdIco(ic, 12), l), ...L.map(x => h('div', { class: 'prd-gear' + (x.on ? ' on' : '') }, h('input', { type: 'checkbox', checked: x.on ? '' : null, 'aria-label': 'Packed: ' + (x.name || 'item'), onchange: () => prdCommit(o, () => { x.on = !x.on; }) }), prdIn(o, () => x.name, v => { x.name = v; }, { ph: 'Item', f: 'gr' + x.id, enter: () => addG(g, x) }), prdIn(o, () => x.note, v => { x.note = v; }, { ph: 'Use', cls: 'r' }), prdX('Remove', () => prdCommit(o, () => { o.gear.splice(o.gear.indexOf(x), 1); }))))]; }),
+    o.gear.length ? null : h('p', { class: 'wsp-none' }, 'Tick items as they’re packed.'));
+  const notes = wsCard('prd-card', prdHead('Notes'), prdIn(o, () => o.notes, v => { o.notes = v; }, { area: true, cls: 'prd-notes', ph: 'Anything the crew should know, or what to repeat next time' }));
+  const pb = key && prdPlaybook(key);
+  return h('div', { class: 'prd-set' }, h('div', { class: 'prd-col' }, looks, shots, notes), h('div', { class: 'prd-col' }, det, crew, gear, pb ? h('button', { class: 'prd-pb', onclick: () => prdOpen(pb.id) }, prdIco('book', 15), 'Open the playbook') : null));
+}
+
+/* ---- Production tab in a project ---- */
+WS_TABS_P.push(['production', 'Production']);
+{ const cut = (el, key) => { if (!prdOn(key)) [...el.querySelectorAll('[role=tab]')].filter(b => b.textContent === 'Production').forEach(b => b.remove()); return el; };
+  const _tb = wsTabBar; wsTabBar = function (key) { return cut(_tb.apply(this, arguments), key); };
+  const _st = wsStrip; wsStrip = function (key) { return cut(_st.apply(this, arguments), key); }; }
+{ const _tg = wsTabGet; wsTabGet = function (key) { const t = _tg.apply(this, arguments); return t === 'production' && !prdOn(key) ? 'overview' : t; }; }
+function prdToggle(key, on) { checkpoint(); paraSet(key).prod = on; save(); if (on) wsOpen(key, null, 'production'); else hbRender(); toast(on ? 'Production tab added' : 'Production tab hidden. Its playbook and reports stay in Resources → Productions.'); }
+{ const _mm = wsMoreMenu; wsMoreMenu = function (btn, key) {
+  if (wsKind(key) !== 'projects') return _mm.apply(this, arguments); const _sm = showMenuAt, on = prdOn(key);
+  showMenuAt = (b, items) => _sm(b, [...items.slice(0, -2), { label: on ? 'Hide the Production tab' : 'Mark as a production', fn: () => prdToggle(key, !on) }, ...items.slice(-2)]);
+  try { return _mm.apply(this, arguments); } finally { showMenuAt = _sm; } }; }
+{ const _nm = wsNewMenu; wsNewMenu = function (btn, key) {
+  if (wsKind(key) !== 'projects') return _nm.apply(this, arguments); const _sm = showMenuAt;
+  showMenuAt = (b, items) => _sm(b, [...items, '-', { info: 'Production' }, { label: prdPlaybook(key) ? 'Open playbook' : 'Playbook', fn: () => prdStart('playbook', key) }, { label: 'Set report', fn: () => prdStart('setreport', key) }]);
+  try { return _nm.apply(this, arguments); } finally { showMenuAt = _sm; } }; }
+{ const _we = wsEdit; wsEdit = function (key) {
+  _we.apply(this, arguments); if (wsKind(key) !== 'projects') return; const m = $$('.pn-modal').at(-1), body = m && m.querySelector('.pn-body'); if (!body) return;
+  const el = h('label', { class: 'we-tg prd-tg' }, prdIco('slate', 16), h('div', null, h('b', null, 'This is a production'), h('span', null, 'Adds a Production tab with a playbook and set reports.')), h('input', { type: 'checkbox', role: 'switch', class: 'we-sw', checked: prdOn(key) ? '' : null, 'aria-label': 'This is a production', onchange: e => { checkpoint(); paraSet(key).prod = e.target.checked; save(); hbRender(); } }));
+  const ins = body.querySelector('.we-ins'); ins ? ins.before(el) : body.append(el); }; }
+function prdSetRow(o) {
+  const url = (o.looks.find(l => l.blobId) || {}).blobId, src = url && Blobs.url(url);
+  return h('button', { class: 'prd-sr', onclick: () => prdOpen(o.id) }, src ? h('img', { src, alt: '' }) : h('span', { class: 'prd-th' }, prdIco('cam', 20)),
+    h('div', null, h('b', null, prdTitle(o)), h('span', null, [prdDay(o.date) || 'No date', o.place, pplPl(o.looks.length, 'look', 'looks'), pplPl(o.shots.length, 'shot', 'shots')].filter(Boolean).join(' · '))), prdAvs(o.crew), h('span', { class: 'prd-st s-' + o.status }, prdStat(o)));
+}
+function prdTab(key) {
+  const pb = prdPlaybook(key), sets = prdFor(key, 'setreport'), lock = pb && pb.status === 'filed';
+  const line = (ok, l, r) => h('div', { class: 'prd-ln' }, h('i', { class: ok ? 'ok' : '' }, ok ? prdIco('check', 11) : '·'), h('b', null, l), h('span', null, r));
+  const tplB = hbBtn('From a filed playbook', e => { e.stopPropagation(); const L = prods().filter(x => x.kind === 'playbook' && x.status === 'filed'); prdMenu(tplB, [{ info: 'Filed playbooks' }, ...L.map(x => ({ label: prdTitle(x), fn: () => prdStart('playbook', key, x) }))]); });
+  const book = !pb ? wsCard('prd-card', h('header', { class: 'prd-h' }, prdIco('book', 18), h('b', null, 'Playbook')), h('p', { class: 'wsp-none' }, 'The guide for the whole production: brief, schedule, budget, and who signs off.'), h('div', { class: 'hb-row prd-acts' }, hbBtn('Start the playbook', () => prdStart('playbook', key), 'hb-solid'), prods().some(x => x.kind === 'playbook' && x.status === 'filed') ? tplB : null))
+    : wsCard('prd-card', h('header', { class: 'prd-h' }, prdIco('book', 18), h('b', null, 'Playbook'), h('span', { class: 'hb-gap' }), h('span', { class: 'prd-st s-' + pb.status }, prdStat(pb))), h('p', { class: 'wsp-none' }, lock ? 'Filed ' + pplWhen(pb.filedAt) + '. Read-only, and ready to use as a template.' : 'The guide for the whole production. File it when it wraps.'),
+      line(!!pb.goal && pb.deliver.some(Boolean), 'Brief', pplPl(pb.deliver.filter(Boolean).length, 'deliverable', 'deliverables') + ' · ' + pplPl(pb.msgs.filter(Boolean).length, 'key message', 'key messages')),
+      line(pb.dates.some(d => d.date), 'Schedule & logistics', pplPl(pb.dates.length, 'date', 'dates') + (pb.budget.total ? ' · ' + prdMoney(pb.budget.spent + pb.budget.committed) + ' of ' + prdMoney(pb.budget.total) : '')),
+      line(pb.stake.length > 0 && pb.stake.every(s => s.st === 'ok'), 'Stakeholders & approvals', pb.stake.length ? pb.stake.filter(s => s.st === 'ok').length + ' of ' + pb.stake.length + ' signed off' : 'Nobody added'),
+      h('div', { class: 'hb-row prd-acts' }, hbBtn('Open playbook', () => prdOpen(pb.id), 'hb-solid grow'), lock ? hbBtn('Reopen', () => prdSetStatus(pb, 'active')) : hbBtn('File it', () => prdFile(pb))));
+  const days = [...sets.map(s => s.date), ...(pb ? pb.dates.filter(d => d.type === 'shoot').map(d => d.date) : [])], shots = sets.flatMap(s => s.shots), wait = pb ? pb.stake.filter(s => s.st !== 'ok') : [];
+  const tile = (v, l) => h('div', { class: 'prd-tile' }, h('b', null, v), h('span', null, l));
+  const glance = wsCard('prd-card', prdHead('At a glance'), h('div', { class: 'prd-tiles' }, tile(prdDays(days), 'Shoot days'), tile(String(sets.length), sets.length === 1 ? 'Set report' : 'Set reports'), tile(shots.filter(s => s.st === 'got').length + '/' + shots.length, 'Shots got'), tile(pb ? pb.stake.length - wait.length + '/' + pb.stake.length : '—', 'Approvals')));
+  const next = wait.length ? wsCard('prd-card', prdHead('Next approvals'), ...wait.sort((a, b) => (b.st === 'sent') - (a.st === 'sent') || (a.date || '9').localeCompare(b.date || '9')).slice(0, 4).map(s => h('div', { class: 'prd-nx' }, prdAv(s, 28), h('div', null, h('b', null, prdName(s)), h('span', null, [s.role, s.what].filter(Boolean).join(' · ') || 'Approval')), prdStakeChip(pb, s, lock)))) : null;
+  const sr = wsCard('prd-card', prdHead('Set reports', 'Cinematography · crew tagged', prdAdd('Set report', () => prdStart('setreport', key))), ...sets.map(prdSetRow), sets.length ? null : h('p', { class: 'wsp-none' }, 'One per shoot: looks, shot list, crew and gear.'));
+  return h('div', { class: 'prd-tab' }, h('div', { class: 'prd-col' }, book, glance, next), h('div', { class: 'prd-col' }, sr));
+}
+
+/* ---- library: Resources → Productions ---- */
+const prdKept = o => !fltOn() || !prdProj(o) || (ctxKeepC(ctxOf(o.proj)) && tagKeepKey(o.proj));
+const prdTeam = o => o.kind === 'setreport' ? o.crew : o.stake;
+function prdMatch(o) {
+  const q = rlUI.q.trim().toLowerCase(); if (!prdKept(o)) return false;
+  if (rlUI.proj !== 'any' && o.proj !== rlUI.proj && pjArea(o.proj) !== rlUI.proj) return false;
+  if (prdLib.status === 'open' ? ['filed', 'wrap'].includes(o.status) : prdLib.status === 'done' ? !['filed', 'wrap'].includes(o.status) : false) return false;
+  if (prdLib.who !== 'any' && !prdTeam(o).some(m => m.pid === prdLib.who)) return false;
+  return !q || (prdTitle(o) + ' ' + prdText(o)).toLowerCase().includes(q);
+}
+function prdText(o) {
+  const ppl = prdTeam(o).map(m => prdName(m) + ' ' + (m.role || '') + ' ' + (m.what || '')).join(' ');
+  return (o.kind === 'playbook' ? [o.goal, o.audience, ...o.deliver, ...o.msgs, ...o.dates.map(d => d.text), o.places, o.vendors, ppl] : [o.place, o.deliver, ...o.looks.map(l => l.name + ' ' + l.note), ...o.shots.map(s => s.text), ...o.gear.map(g => g.name + ' ' + g.note), o.notes, ppl]).filter(Boolean).join(' ');
+}
+function prdNewBtn() {
+  const b = hbBtn('+ New', e => { e.stopPropagation(); const F = prods().filter(x => x.kind === 'playbook' && x.status === 'filed'); prdMenu(b, [{ info: 'New · pick a project' }, { label: 'Playbook', fn: () => setTimeout(() => prdPickProj(b, 'Playbook for', k => prdStart('playbook', k), k => !prdPlaybook(k)), 0) }, { label: 'Set report', fn: () => setTimeout(() => prdPickProj(b, 'Set report for', k => prdStart('setreport', k)), 0) },
+    F.length ? { info: 'From a filed playbook' } : null, ...F.map(x => ({ label: prdTitle(x), fn: () => setTimeout(() => prdTemplate(b, x), 0) }))]); }, 'hb-solid'); return b;
+}
+function prdChip() { const on = rlUI.type === 'prod'; return h('button', { type: 'button', class: 'rl-chip prd-lchip' + (on ? ' on' : ''), 'aria-pressed': String(on), onclick: () => { rlUI.type = on ? 'all' : 'prod'; hbRender(); } }, prdIco('slate', 12), 'Productions', h('b', null, String(prods().length))); }
+function prdTools(search, projSel) {
+  const all = prods().filter(prdKept), n = k => all.filter(o => k === 'all' || o.kind === k).length, who = new Map(); for (const o of all) for (const m of prdTeam(o)) { const p = prdPerson(m); if (p) who.set(p.id, p.name); }
+  if (!who.has(prdLib.who)) prdLib.who = 'any';
+  const sel = (label, opts, cur, fn) => { const s = h('select', { class: 'hb-sel', 'aria-label': label }, ...opts.map(([a, b]) => h('option', { value: a }, b))); s.value = cur; s.onchange = () => { fn(s.value); hbRender(); }; return s; };
+  return h('div', { class: 'hb-tools' }, hbTabs([['all', 'All', n('all')], ['playbook', 'Playbooks', n('playbook')], ['setreport', 'Set reports', n('setreport')]], prdLib.kind, v => { prdLib.kind = v; hbRender(); }), search, h('span', { class: 'hb-gap' }),
+    sel('Status', [['any', 'Any status'], ['open', 'In progress'], ['done', 'Filed or wrapped']], prdLib.status, v => { prdLib.status = v; }), projSel, sel('Person', [['any', 'Anyone'], ...[...who].sort((a, b) => a[1].localeCompare(b[1]))], prdLib.who, v => { prdLib.who = v; }));
+}
+function prdCard(o) {
+  const url = o.kind === 'setreport' && (o.looks.find(l => l.blobId) || {}).blobId, src = url && Blobs.url(url), key = prdProj(o);
+  const cnt = o.kind === 'setreport' ? [pplPl(o.looks.length, 'look', 'looks'), pplPl(o.shots.length, 'shot', 'shots'), o.gear.length ? pplPl(o.gear.length, 'gear item', 'gear items') : ''] : [pplPl(o.dates.length, 'date', 'dates'), o.stake.filter(s => s.st === 'ok').length + ' of ' + o.stake.length + ' approved'];
+  return h('article', { class: 'prd-lc', tabindex: '0', 'data-prod': o.id, onclick: () => prdOpen(o.id), onkeydown: e => { if (e.key === 'Enter') prdOpen(o.id); } }, h('div', { class: 'prd-lt' }, src ? h('img', { src, alt: '' }) : prdIco(o.kind === 'setreport' ? 'cam' : 'book', 28), h('span', { class: 'prd-st s-' + o.status }, prdStat(o))),
+    h('div', { class: 'prd-lb' }, h('b', null, prdTitle(o)), h('span', null, o.kind === 'setreport' ? [prdDay(o.date) || 'No date', o.call ? o.call + ' call' : '', o.place].filter(Boolean).join(' · ') : 'Playbook · edited ' + wsWhen(o.updatedAt)), h('div', { class: 'prd-lr' }, h('span', { class: 'prd-chip' }, key ? refInfo(key).title : 'Project removed'), h('span', { class: 'hb-gap' }), prdAvs(prdTeam(o))), h('span', null, cnt.filter(Boolean).join(' · '))));
+}
+function prdLibrary() {
+  if (!prods().length) return [hbEmpty('No productions yet', 'Open a project, press + New, and choose Playbook or Set report. Everything you make there is listed here.', prdNewBtn())];
+  const L = prods().filter(prdMatch).sort((a, b) => b.updatedAt - a.updatedAt), filed = L.filter(o => o.status === 'filed' && prdLib.kind !== 'setreport'), live = L.filter(o => o.status !== 'filed' && (prdLib.kind === 'all' || o.kind === prdLib.kind));
+  if (!live.length && !filed.length) return [hbEmpty('No matches', 'Try another status, project, person or search.')];
+  return [live.length ? h('div', { class: 'prd-grid' }, ...live.map(prdCard)) : null,
+    filed.length ? wsCard('prd-card', prdHead('Filed playbooks', 'Read-only reference for the next production'), ...filed.map(o => { const key = o.proj, used = prods().filter(x => x.from === o.id).length; const b = prdAdd('Use as template', e => { e.stopPropagation(); prdTemplate(b, o); });
+      return h('div', { class: 'prd-fr' }, h('button', { class: 'prd-fo', onclick: () => prdOpen(o.id) }, prdIco('book', 16), h('div', null, h('b', null, prdTitle(o)), h('span', null, ['Filed ' + pplWhen(o.filedAt), pplPl(prdFor(key, 'setreport').length, 'set report', 'set reports'), used ? 'template for ' + pplPl(used, 'production', 'productions') : ''].filter(Boolean).join(' · ')))), b); })) : null].filter(Boolean);
+}
+
+/* ---- People, search, files ---- */
+PPL_KIND_IC.setrep = PRD_SV.cam; PPL_FILT.splice(4, 0, ['setreps', 'Set reports', it => it.kind === 'setrep']);
+function prdIndex(add) { for (const o of prods()) if (o.kind === 'setreport') for (const m of o.crew) if (m.pid) add(m.pid, { key: 'sr:' + o.id, kind: 'setrep', at: o.date ? parseYmd(o.date).getTime() + 12 * 3600e3 : o.updatedAt, title: prdTitle(o), where: ['Set report', m.role, prdProj(o) ? refInfo(o.proj).title : ''].filter(Boolean).join(' · '), open: () => prdOpen(o.id) }); }
+{ const _rw = pplRewireRefs; pplRewireRefs = function (from, to) { const r = _rw.apply(this, arguments), P = personById(from);
+  for (const o of prods()) { const L = prdTeam(o); for (const m of [...L]) if (m.pid === from) { if (!to) { m.name = P ? P.name : m.name; m.pid = null; } else if (L.some(x => x.pid === to)) L.splice(L.indexOf(m), 1); else m.pid = to; } } return r; }; }
+function prdSearch(q, push) { for (const o of prods()) { const t = prdTitle(o), body = prdText(o); push('resources', fxScore(q, (o.kind === 'playbook' ? 'Playbook ' : '') + t, body), { title: o.kind === 'playbook' ? 'Playbook · ' + t : t, meta: PRD_KIND[o.kind] + (o.kind === 'setreport' && prdProj(o) ? ' · ' + refInfo(o.proj).title : '') + (body.toLowerCase().includes(q) && !t.toLowerCase().includes(q) ? ' · ' + fxSnip(body, q) : ''), icon: 'resources', ctx: prdProj(o) ? ctxOf(o.proj) : null, at: o.updatedAt, open: () => { closePageView(); prdOpen(o.id); } }); } }
+const prdBlobs = () => (ST.prods || []).flatMap(o => (o.looks || []).map(l => l.blobId).filter(Boolean));
 
 init().then(() => { try { tagUpgrade41(); } catch (_) { } const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });
