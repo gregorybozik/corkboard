@@ -11628,11 +11628,11 @@ function frVideoModal(b, persist, redraw, pick) {
   const use = h('button', { class: 'btn primary', disabled: true, onclick: async () => {
     if (!vid.videoWidth) return; const cv = document.createElement('canvas'), k = Math.min(1, 2000 / Math.max(vid.videoWidth, vid.videoHeight)); cv.width = Math.round(vid.videoWidth * k); cv.height = Math.round(vid.videoHeight * k);
     try { cv.getContext('2d').drawImage(vid, 0, 0, cv.width, cv.height); cv.toDataURL('image/jpeg', 0.5); } catch (e) { toast('This browser blocked reading that video frame'); return; }
-    const bl = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.92)); close(); if (pick) pick(bl); else frSetFrame(b, bl, persist, redraw);
+    const bl = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.92)); const at = vid.currentTime; if (!(pick && pick.many)) close(); if (pick) pick(bl, at); else frSetFrame(b, bl, persist, redraw);
   } }, 'Use this frame');
   vid.addEventListener('loadeddata', () => { use.disabled = false; });
   const close = () => { if (url) URL.revokeObjectURL(url); bg.remove(); };
-  bg = modal([h('h3', null, 'Pick a frame from a video'), h('div', { class: 'frm' }, file, vid, rng, h('div', { class: 'fr-row' }, h('button', { class: 'btn', onclick: () => step(-1) }, '−1 frame'), h('button', { class: 'btn', onclick: () => step(1) }, '+1 frame'), lab), h('div', { class: 'muted', style: { fontSize: '12px' } }, 'The video stays on your device. Only the frame you pick is saved. Frame steps assume 30 fps.'), h('div', { class: 'wse-btns' }, h('button', { class: 'btn', onclick: close }, 'Cancel'), use))]);
+  bg = modal([h('h3', null, 'Pick a frame from a video'), h('div', { class: 'frm' }, file, vid, rng, h('div', { class: 'fr-row' }, h('button', { class: 'btn', onclick: () => step(-1) }, '−1 frame'), h('button', { class: 'btn', onclick: () => step(1) }, '+1 frame'), lab), h('div', { class: 'muted', style: { fontSize: '12px' } }, 'The video stays on your device. Only the frame you pick is saved. Frame steps assume 30 fps.'), h('div', { class: 'wse-btns' }, h('button', { class: 'btn', onclick: close }, pick && pick.many ? 'Done' : 'Cancel'), use))]);
   bg.closeOverlay = close;
 }
 
@@ -15760,7 +15760,7 @@ function rlRender(ov) {
   if (!projOpts.some(o => o[0] === rlUI.proj)) rlUI.proj = 'any';
   const search = h('input', { class: 'hb-search', type: 'search', placeholder: 'Search resources', 'aria-label': 'Search resources', value: rlUI.q });
   search.addEventListener('input', () => { rlUI.q = search.value; rlPaintResults(); });
-  const head = h('header', { class: 'hb-head' }, h('div', null, h('h2', null, 'Resources', h('span', { class: 'hb-count' }, String(all.length))), h('p', null, '' + (isProd ? 'Every project’s playbooks and set reports. Make new ones in a project’s Production tab, or here.' : 'What you’re learning from. Open one to study it with notes pinned to the exact spot.'))),
+  const head = h('header', { class: 'hb-head' }, h('div', null, h('h2', null, 'Resources', h('span', { class: 'hb-count' }, String(all.length))), h('p', null, '' + (isProd ? 'Every project’s playbooks, set reports and frame reviews. Make new ones in a project’s Production tab, or here.' : 'What you’re learning from. Open one to study it with notes pinned to the exact spot.'))),
     h('div', { class: 'hb-row' }, isProd ? null : hbBtn('Add files', () => pickFiles('application/pdf,.pdf,.eml,message/rfc822,*/*', f => rsAddFiles(f))), newb));
   const chips = h('div', { class: 'rl-chips' }, chip('all', 'All', all.length), ...RS_MAIN.map(t => chip(t, RS_PLURAL[t], cnt(t))), cnt('other') ? chip('other', 'Other', cnt('other')) : null, prdChip());
   const tools = isProd ? prdTools(search, sel('Project', projOpts, rlUI.proj, v => { rlUI.proj = v; hbRender(); })) : h('div', { class: 'hb-tools' }, search, h('span', { class: 'hb-gap' }),
@@ -20681,7 +20681,7 @@ function pplOnesTab(p) {
 pplProfile = function (p) {
   pplNorm2(p); const its = pplItems(p.id), s = pplStats(p), g = pplGroup(p.group), projs = pplProjects(p, its), tasks = its.filter(it => it.kind === 'task'), notes = its.filter(it => it.kind === 'note'), o = pplOneInfo(p), skills = pplTracksSkills(p);
   const marked = its.filter(it => it.mark && new Date(it.at || 0).getFullYear() === new Date().getFullYear()).length;
-  const tabs = [['timeline', 'Timeline', its.length], ['wins', 'Wins & Opportunities', marked], ['goals', 'Goals', p.goals.filter(x => x.status !== 'done').length], skills ? ['skills', 'Skills', ''] : null, ['projects', 'Projects', projs.length], ['tasks', 'Tasks', tasks.length], ['ones', '1:1s', o.L.length], ['notes', 'Notes', notes.length]].filter(Boolean);
+  const tabs = [['timeline', 'Timeline', its.length], ['wins', 'Wins & Opportunities', marked], ['goals', 'Goals', p.goals.filter(x => x.status !== 'done').length], skills ? ['skills', 'Skills', ''] : null, fvOf(p.id).length ? ['frames', 'Frame scores', ''] : null, ['projects', 'Projects', projs.length], ['tasks', 'Tasks', tasks.length], ['ones', '1:1s', o.L.length], ['notes', 'Notes', notes.length]].filter(Boolean);
   if (!tabs.some(t => t[0] === PPL.tab)) PPL.tab = 'timeline';
   const back = h('button', { class: 'ppl-back', onclick: () => { PPL.cur = null; hbRender(); } }, '← People');
   const meta = [p.role, pplTenure(p), p.email, p.phone].filter(Boolean);
@@ -20697,6 +20697,7 @@ pplProfile = function (p) {
   if (PPL.tab === 'wins') main = pplWinsTab(p, its);
   else if (PPL.tab === 'goals') main = pplGoalsTab(p);
   else if (PPL.tab === 'skills') main = pplSkillsTab(p);
+  else if (PPL.tab === 'frames') main = fvPplTab(p);
   else if (PPL.tab === 'ones') main = pplOnesTab(p);
   else if (PPL.tab === 'projects') {
     main = h('section', { class: 'ppl-panel' }, h('div', { class: 'ppl-sh' }, h('b', null, 'Projects and areas'), h('span', null, 'Roles come from “People on this project” on each Overview')),
@@ -21700,7 +21701,7 @@ function prdNew(kind, key, from) {
 }
 function prdStart(kind, key, from, more) {
   if (kind === 'playbook' && prdPlaybook(key)) return prdOpen(prdPlaybook(key).id);
-  checkpoint(); const o = prdNew(kind, key, from); if (more) Object.assign(o, more); save(); pplDirty(); if (kind === 'setreport') PRD.focus = '.prd-title'; prdOpen(o.id); return o;
+  checkpoint(); const o = prdNew(kind, key, from); if (more) Object.assign(o, more); save(); pplDirty(); if (kind !== 'playbook') PRD.focus = '.prd-title'; prdOpen(o.id); return o;
 }
 function prdPickProj(btn, title, fn, ok) {
   const L = nvItems('projects').filter(k => refExists(k) && (!ok || ok(k)));
@@ -21711,14 +21712,14 @@ function prdMenu(btn, items) { showMenuAt(btn, items); const m = $$('.menu').at(
 function prdTemplate(btn, pb) { prdPickProj(btn, 'Start a playbook in', k => { prdStart('playbook', k, pb); toast('Playbook started from “' + prdTitle(pb) + '”. Dates and approvals are cleared.'); }, k => !prdPlaybook(k)); }
 function prdDelete(o) {
   const key = prdProj(o);
-  prdCommit(null, () => { ST.prods = prods().filter(x => x !== o); for (const p of prods()) for (const d of p.dates || []) if (d.ref === o.id) d.ref = null; if (key) paraSet(key).prod = true; if (PRD.id === o.id) PRD.id = null; });
+  prdCommit(null, () => { ST.prods = prods().filter(x => x !== o); for (const p of prods()) { for (const d of p.dates || []) if (d.ref === o.id) d.ref = null; if (p.set === o.id) p.set = null; } if (key) paraSet(key).prod = true; if (PRD.id === o.id) PRD.id = null; });
   if (hbOpen() === 'prodv') key ? wsOpen(key, null, 'production') : prdOpenLib(); toast(PRD_KIND[o.kind] + ' deleted. ' + prdUndoTip());
 }
 function prdFile(pb) {
   const open = pb.stake.filter(s => s.st !== 'ok').length;
   confirmBox('File this playbook?', (open ? open + ' approval' + (open === 1 ? ' is' : 's are') + ' still open. ' : '') + 'It becomes read-only and goes to Resources → Productions, where you can use it as a template. You can reopen it any time.', 'File it', () => { prdCommit(pb, () => { pb.status = 'filed'; pb.filedAt = now(); }); toast('Filed in Resources → Productions'); });
 }
-const prdTitle = o => o.kind === 'playbook' ? (prdProj(o) ? refInfo(o.proj).title : o.title || 'Playbook') : o.title || 'Set report';
+let prdTitle = o => o.kind === 'playbook' ? (prdProj(o) ? refInfo(o.proj).title : o.title || 'Playbook') : o.title || 'Set report';
 function prdSetStatus(o, s) {
   if (o.status === s) return; if (o.kind === 'playbook' && s === 'filed') return prdFile(o);
   prdCommit(o, () => { o.status = s; if (o.kind === 'playbook') o.filedAt = null; });
@@ -21760,19 +21761,20 @@ function prdWhoBtn(o, m, L, lock) {
 /* ---- page shell ---- */
 HB_KINDS.push('prodv'); NV_NAME.prodv = 'Production';
 { const _co = curOverlay; curOverlay = function () { if (hbOpen() === 'prodv' && PRD.id && !$('.pv-wrap')) return 'd:prod:' + PRD.id; return _co.apply(this, arguments); }; }
-{ const _tl = tabLabel; tabLabel = function (t) { if (t.o && t.o.startsWith('d:prod:')) { const o = prdById(t.o.slice(7)); return [o ? (o.kind === 'playbook' ? 'Playbook · ' : '') + prdTitle(o) : 'Production', null, `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PRD_SV[o && o.kind === 'setreport' ? 'cam' : 'book']}</svg>`]; } return _tl.apply(this, arguments); }; }
+{ const _tl = tabLabel; tabLabel = function (t) { if (t.o && t.o.startsWith('d:prod:')) { const o = prdById(t.o.slice(7)); return [o ? (o.kind === 'playbook' ? 'Playbook · ' : '') + prdTitle(o) : 'Production', null, `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PRD_SV[o && o.kind === 'setreport' ? 'cam' : o && o.kind === 'framereview' ? 'img' : 'book']}</svg>`]; } return _tl.apply(this, arguments); }; }
 { const _ta = tabApply; tabApply = function (t) { const o = t.o; _ta.apply(this, arguments); if (o && o.startsWith('d:prod:') && prdById(o.slice(7))) prdOpen(o.slice(7)); }; }
 { const _wb = wsBarsOff; wsBarsOff = function () { if (!document.body.classList.contains('nobar') && $('.dashview') && hbOpen() === 'prodv' && !$('.pv-wrap,.tasksview,.dbfull')) return true; return _wb.apply(this, arguments); }; }
 { const _sr = sbReorder; sbReorder = function () { const r = _sr.apply(this, arguments); if (hbOpen() === 'prodv') { const o = prdById(PRD.id); $$(`#sbDyn .nv-row[data-nv="${o && prdProj(o) ? 'projects' : 'resources'}"]`).forEach(b => b.classList.add('on')); } return r; }; }
 { const _hr = hbRender; hbRender = function () {
   const k = hbOpen(); if (k !== 'prodv') { const r = _hr.apply(this, arguments); if (k === 'ws' || k === 'resources') prdFocus(); return r; }
   const ov = $('.dashview.hubview'), y = ov.querySelector('.hb-scroll')?.scrollTop || 0; prdRender(ov);
-  const n = ov.querySelector('.hb-scroll'); if (n) n.scrollTop = ov.dataset.prd === PRD.id ? y : 0; ov.dataset.prd = PRD.id; prdFocus(); try { wsBarsSoon(); } catch (_) { }
+  const n = ov.querySelector('.hb-scroll'); if (n) n.scrollTop = ov.dataset.prd === PRD.id && !PRD.top ? y : 0; PRD.top = false; ov.dataset.prd = PRD.id; prdFocus(); try { wsBarsSoon(); } catch (_) { }
 }; }
 function prdFocus() { const f = PRD.focus; if (!f) return; PRD.focus = null; const el = $$('.dashview ' + f).at(-1); if (el) { el.focus(); if (el.select && el.type !== 'date') el.select(); } }
 function prdRender(ov) {
   const o = prdById(PRD.id);
   if (!o) { ov.replaceChildren(h('div', { class: 'hb-page hb-scroll' }, hbEmpty('This was deleted', 'It is no longer in your productions.', hbBtn('Open Productions', () => prdOpenLib())))); return; }
+  if (o.kind === 'framereview') return void fvPage(ov, o);
   ov.replaceChildren(h('div', { class: 'hb-page hb-scroll prd-page' }, prdTop(o), o.kind === 'playbook' ? prdBookBody(o) : prdSetBody(o),
     h('datalist', { id: 'prdRoles' }, ...PRD_ROLES.map(r => h('option', { value: r })))));
 }
@@ -21880,7 +21882,7 @@ WS_TABS_P.push(['production', 'Production']);
   const _tb = wsTabBar; wsTabBar = function (key) { return cut(_tb.apply(this, arguments), key); };
   const _st = wsStrip; wsStrip = function (key) { return cut(_st.apply(this, arguments), key); }; }
 { const _tg = wsTabGet; wsTabGet = function (key) { const t = _tg.apply(this, arguments); return t === 'production' && !prdOn(key) ? 'overview' : t; }; }
-function prdToggle(key, on) { checkpoint(); paraSet(key).prod = on; save(); if (on) wsOpen(key, null, 'production'); else hbRender(); toast(on ? 'Production tab added' : 'Production tab hidden. Its playbook and reports stay in Resources → Productions.'); }
+function prdToggle(key, on) { checkpoint(); paraSet(key).prod = on; save(); if (on) wsOpen(key, null, 'production'); else hbRender(); toast(on ? 'Production tab added' : 'Production tab hidden. Everything in it stays in Resources → Productions.'); }
 { const _mm = wsMoreMenu; wsMoreMenu = function (btn, key) {
   if (wsKind(key) !== 'projects') return _mm.apply(this, arguments); const _sm = showMenuAt, on = prdOn(key);
   showMenuAt = (b, items) => _sm(b, [...items.slice(0, -2), { label: on ? 'Hide the Production tab' : 'Mark as a production', fn: () => prdToggle(key, !on) }, ...items.slice(-2)]);
@@ -21891,7 +21893,7 @@ function prdToggle(key, on) { checkpoint(); paraSet(key).prod = on; save(); if (
   try { return _nm.apply(this, arguments); } finally { showMenuAt = _sm; } }; }
 { const _we = wsEdit; wsEdit = function (key) {
   _we.apply(this, arguments); if (wsKind(key) !== 'projects') return; const m = $$('.pn-modal').at(-1), body = m && m.querySelector('.pn-body'); if (!body) return;
-  const el = h('label', { class: 'we-tg prd-tg' }, prdIco('slate', 16), h('div', null, h('b', null, 'This is a production'), h('span', null, 'Adds a Production tab with a playbook and set reports.')), h('input', { type: 'checkbox', role: 'switch', class: 'we-sw', checked: prdOn(key) ? '' : null, 'aria-label': 'This is a production', onchange: e => { checkpoint(); paraSet(key).prod = e.target.checked; save(); hbRender(); } }));
+  const el = h('label', { class: 'we-tg prd-tg' }, prdIco('slate', 16), h('div', null, h('b', null, 'This is a production'), h('span', null, 'Adds a Production tab with a playbook, set reports and frame reviews.')), h('input', { type: 'checkbox', role: 'switch', class: 'we-sw', checked: prdOn(key) ? '' : null, 'aria-label': 'This is a production', onchange: e => { checkpoint(); paraSet(key).prod = e.target.checked; save(); hbRender(); } }));
   const ins = body.querySelector('.we-ins'); ins ? ins.before(el) : body.append(el); }; }
 function prdSetRow(o) {
   const url = (o.looks.find(l => l.blobId) || {}).blobId, src = url && Blobs.url(url);
@@ -21918,11 +21920,12 @@ function prdTab(key) {
 
 /* ---- library: Resources → Productions ---- */
 const prdKept = o => !fltOn() || !prdProj(o) || (ctxKeepC(ctxOf(o.proj)) && tagKeepKey(o.proj));
-const prdTeam = o => o.kind === 'setreport' ? o.crew : o.stake;
+const prdTeam = o => o.kind === 'playbook' ? o.stake : o.crew;
 function prdMatch(o) {
+  const isDone = o.kind === 'framereview' ? o.frames.length > 0 && o.frames.every(f => fvScore(o, f) != null) : ['filed', 'wrap'].includes(o.status);
   const q = rlUI.q.trim().toLowerCase(); if (!prdKept(o)) return false;
   if (rlUI.proj !== 'any' && o.proj !== rlUI.proj && pjArea(o.proj) !== rlUI.proj) return false;
-  if (prdLib.status === 'open' ? ['filed', 'wrap'].includes(o.status) : prdLib.status === 'done' ? !['filed', 'wrap'].includes(o.status) : false) return false;
+  if (prdLib.status === 'open' ? isDone : prdLib.status === 'done' ? !isDone : false) return false;
   if (prdLib.who !== 'any' && !prdTeam(o).some(m => m.pid === prdLib.who)) return false;
   return !q || (prdTitle(o) + ' ' + prdText(o)).toLowerCase().includes(q);
 }
@@ -21931,7 +21934,7 @@ function prdText(o) {
   return (o.kind === 'playbook' ? [o.goal, o.audience, ...o.deliver, ...o.msgs, ...o.dates.map(d => d.text), o.places, o.vendors, ppl] : [o.place, o.deliver, ...o.looks.map(l => l.name + ' ' + l.note), ...o.shots.map(s => s.text), ...o.gear.map(g => g.name + ' ' + g.note), o.notes, ppl]).filter(Boolean).join(' ');
 }
 function prdNewBtn() {
-  const b = hbBtn('+ New', e => { e.stopPropagation(); const F = prods().filter(x => x.kind === 'playbook' && x.status === 'filed'); prdMenu(b, [{ info: 'New · pick a project' }, { label: 'Playbook', fn: () => setTimeout(() => prdPickProj(b, 'Playbook for', k => prdStart('playbook', k), k => !prdPlaybook(k)), 0) }, { label: 'Set report', fn: () => setTimeout(() => prdPickProj(b, 'Set report for', k => prdStart('setreport', k)), 0) },
+  const b = hbBtn('+ New', e => { e.stopPropagation(); const F = prods().filter(x => x.kind === 'playbook' && x.status === 'filed'); prdMenu(b, [{ info: 'New · pick a project' }, { label: 'Playbook', fn: () => setTimeout(() => prdPickProj(b, 'Playbook for', k => prdStart('playbook', k), k => !prdPlaybook(k)), 0) }, { label: 'Set report', fn: () => setTimeout(() => prdPickProj(b, 'Set report for', k => prdStart('setreport', k)), 0) }, { label: 'Frame review', fn: () => setTimeout(() => prdPickProj(b, 'Frame review for', k => prdStart('framereview', k)), 0) },
     F.length ? { info: 'From a filed playbook' } : null, ...F.map(x => ({ label: prdTitle(x), fn: () => setTimeout(() => prdTemplate(b, x), 0) }))]); }, 'hb-solid'); return b;
 }
 function prdChip() { const on = rlUI.type === 'prod'; return h('button', { type: 'button', class: 'rl-chip prd-lchip' + (on ? ' on' : ''), 'aria-pressed': String(on), onclick: () => { rlUI.type = on ? 'all' : 'prod'; hbRender(); } }, prdIco('slate', 12), 'Productions', h('b', null, String(prods().length))); }
@@ -21939,8 +21942,8 @@ function prdTools(search, projSel) {
   const all = prods().filter(prdKept), n = k => all.filter(o => k === 'all' || o.kind === k).length, who = new Map(); for (const o of all) for (const m of prdTeam(o)) { const p = prdPerson(m); if (p) who.set(p.id, p.name); }
   if (!who.has(prdLib.who)) prdLib.who = 'any';
   const sel = (label, opts, cur, fn) => { const s = h('select', { class: 'hb-sel', 'aria-label': label }, ...opts.map(([a, b]) => h('option', { value: a }, b))); s.value = cur; s.onchange = () => { fn(s.value); hbRender(); }; return s; };
-  return h('div', { class: 'hb-tools' }, hbTabs([['all', 'All', n('all')], ['playbook', 'Playbooks', n('playbook')], ['setreport', 'Set reports', n('setreport')]], prdLib.kind, v => { prdLib.kind = v; hbRender(); }), search, h('span', { class: 'hb-gap' }),
-    sel('Status', [['any', 'Any status'], ['open', 'In progress'], ['done', 'Filed or wrapped']], prdLib.status, v => { prdLib.status = v; }), projSel, sel('Person', [['any', 'Anyone'], ...[...who].sort((a, b) => a[1].localeCompare(b[1]))], prdLib.who, v => { prdLib.who = v; }));
+  return h('div', { class: 'hb-tools' }, hbTabs([['all', 'All', n('all')], ['playbook', 'Playbooks', n('playbook')], ['setreport', 'Set reports', n('setreport')], ['framereview', 'Frame reviews', n('framereview')]], prdLib.kind, v => { prdLib.kind = v; hbRender(); }), search, h('span', { class: 'hb-gap' }),
+    sel('Status', [['any', 'Any status'], ['open', 'In progress'], ['done', 'Filed, wrapped or scored']], prdLib.status, v => { prdLib.status = v; }), projSel, sel('Person', [['any', 'Anyone'], ...[...who].sort((a, b) => a[1].localeCompare(b[1]))], prdLib.who, v => { prdLib.who = v; }));
 }
 function prdCard(o) {
   const url = o.kind === 'setreport' && (o.looks.find(l => l.blobId) || {}).blobId, src = url && Blobs.url(url), key = prdProj(o);
@@ -21949,8 +21952,8 @@ function prdCard(o) {
     h('div', { class: 'prd-lb' }, h('b', null, prdTitle(o)), h('span', null, o.kind === 'setreport' ? [prdDay(o.date) || 'No date', o.call ? o.call + ' call' : '', o.place].filter(Boolean).join(' · ') : 'Playbook · edited ' + wsWhen(o.updatedAt)), h('div', { class: 'prd-lr' }, h('span', { class: 'prd-chip' }, key ? refInfo(key).title : 'Project removed'), h('span', { class: 'hb-gap' }), prdAvs(prdTeam(o))), h('span', null, cnt.filter(Boolean).join(' · '))));
 }
 function prdLibrary() {
-  if (!prods().length) return [hbEmpty('No productions yet', 'Open a project, press + New, and choose Playbook or Set report. Everything you make there is listed here.', prdNewBtn())];
-  const L = prods().filter(prdMatch).sort((a, b) => b.updatedAt - a.updatedAt), filed = L.filter(o => o.status === 'filed' && prdLib.kind !== 'setreport'), live = L.filter(o => o.status !== 'filed' && (prdLib.kind === 'all' || o.kind === prdLib.kind));
+  if (!prods().length) return [hbEmpty('No productions yet', 'Open a project, press + New, and choose Playbook, Set report or Frame review. Everything you make there is listed here.', prdNewBtn())];
+  const L = prods().filter(prdMatch).sort((a, b) => b.updatedAt - a.updatedAt), filed = L.filter(o => o.status === 'filed' && ['all', 'playbook'].includes(prdLib.kind)), live = L.filter(o => o.status !== 'filed' && (prdLib.kind === 'all' || o.kind === prdLib.kind));
   if (!live.length && !filed.length) return [hbEmpty('No matches', 'Try another status, project, person or search.')];
   return [live.length ? h('div', { class: 'prd-grid' }, ...live.map(prdCard)) : null,
     filed.length ? wsCard('prd-card', prdHead('Filed playbooks', 'Read-only reference for the next production'), ...filed.map(o => { const key = o.proj, used = prods().filter(x => x.from === o.id).length; const b = prdAdd('Use as template', e => { e.stopPropagation(); prdTemplate(b, o); });
@@ -21962,7 +21965,221 @@ PPL_KIND_IC.setrep = PRD_SV.cam; PPL_FILT.splice(4, 0, ['setreps', 'Set reports'
 function prdIndex(add) { for (const o of prods()) if (o.kind === 'setreport') for (const m of o.crew) if (m.pid) add(m.pid, { key: 'sr:' + o.id, kind: 'setrep', at: o.date ? parseYmd(o.date).getTime() + 12 * 3600e3 : o.updatedAt, title: prdTitle(o), where: ['Set report', m.role, prdProj(o) ? refInfo(o.proj).title : ''].filter(Boolean).join(' · '), open: () => prdOpen(o.id) }); }
 { const _rw = pplRewireRefs; pplRewireRefs = function (from, to) { const r = _rw.apply(this, arguments), P = personById(from);
   for (const o of prods()) { const L = prdTeam(o); for (const m of [...L]) if (m.pid === from) { if (!to) { m.name = P ? P.name : m.name; m.pid = null; } else if (L.some(x => x.pid === to)) L.splice(L.indexOf(m), 1); else m.pid = to; } } return r; }; }
-function prdSearch(q, push) { for (const o of prods()) { const t = prdTitle(o), body = prdText(o); push('resources', fxScore(q, (o.kind === 'playbook' ? 'Playbook ' : '') + t, body), { title: o.kind === 'playbook' ? 'Playbook · ' + t : t, meta: PRD_KIND[o.kind] + (o.kind === 'setreport' && prdProj(o) ? ' · ' + refInfo(o.proj).title : '') + (body.toLowerCase().includes(q) && !t.toLowerCase().includes(q) ? ' · ' + fxSnip(body, q) : ''), icon: 'resources', ctx: prdProj(o) ? ctxOf(o.proj) : null, at: o.updatedAt, open: () => { closePageView(); prdOpen(o.id); } }); } }
-const prdBlobs = () => (ST.prods || []).flatMap(o => (o.looks || []).map(l => l.blobId).filter(Boolean));
+function prdSearch(q, push) { for (const o of prods()) { const t = prdTitle(o), body = prdText(o); push('resources', fxScore(q, (o.kind === 'playbook' ? 'Playbook ' : '') + t, body), { title: o.kind === 'playbook' ? 'Playbook · ' + t : t, meta: PRD_KIND[o.kind] + (o.kind !== 'playbook' && prdProj(o) ? ' · ' + refInfo(o.proj).title : '') + (body.toLowerCase().includes(q) && !t.toLowerCase().includes(q) ? ' · ' + fxSnip(body, q) : ''), icon: 'resources', ctx: prdProj(o) ? ctxOf(o.proj) : null, at: o.updatedAt, open: () => { closePageView(); prdOpen(o.id); } }); } }
+let prdBlobs = () => (ST.prods || []).flatMap(o => (o.looks || []).map(l => l.blobId).filter(Boolean));
+
+/* ===== Release 44: Frame reviews — a scored set of frames in a production ===== */
+const FV = { frame: null, cam: 'all', run: null, err: '' };
+PRD_KIND.framereview = 'Frame review'; PRD_ST.framereview = [['open', 'Open']];
+PPL_KIND_IC.framerev = PRD_SV.img; PPL_KIND_IC.frame = PRD_SV.img; PPL_FILT.splice(5, 0, ['framerevs', 'Frame reviews', it => it.kind === 'framerev' || it.kind === 'frame']);
+const FV_GROUPS = ['Story', 'Frame', 'Light', 'Image quality'];
+{ const _pn = prdNew; prdNew = function (kind, key, from) {
+  if (kind !== 'framereview') return _pn.apply(this, arguments);
+  const t = now(), prev = prods().filter(x => x.kind === 'framereview').sort((a, b) => b.createdAt - a.createdAt)[0];
+  const o = { id: uid(), kind, proj: key, createdAt: t, updatedAt: t, title: 'New frame review', status: 'open', date: todayStr(), set: null, crew: [], frames: [], rubric: JSON.parse(JSON.stringify(prev ? prev.rubric : frDefaultRubric())) };
+  prods().push(o); if (paraGet(key).prod !== true) paraSet(key).prod = true; return o;
+}; }
+{ const _pt = prdTitle; prdTitle = o => o.kind === 'framereview' ? o.title || 'Frame review' : _pt(o); }
+
+/* ---- scores: yours when you set one, Claude's otherwise ---- */
+const fvRound = v => v == null ? null : Math.round(v);
+const fvMean = L => { const v = L.filter(x => x != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+const fvAi = (f, id) => { const s = f.ai && f.ai.scores && f.ai.scores[id]; return s ? s.s : null; };
+const fvVal = (f, id) => f.adj && f.adj[id] != null ? f.adj[id] : fvAi(f, id);
+const fvScore = (r, f) => fvMean(r.rubric.map(c => fvVal(f, c.id)));
+const fvAdj = (r, f) => r.rubric.filter(c => f.adj && f.adj[c.id] != null && f.adj[c.id] !== fvAi(f, c.id)).length;
+const fvOverall = (r, L) => fvMean((L || r.frames).map(f => fvScore(r, f)));
+const fvGNames = r => { const n = [...FV_GROUPS]; for (const c of r.rubric) { const g = c.group || 'Other'; if (!n.includes(g)) n.push(g); } return n.filter(g => r.rubric.some(c => (c.group || 'Other') === g)); };
+const fvGroup = (r, f, g) => fvMean(r.rubric.filter(c => (c.group || 'Other') === g).map(c => fvVal(f, c.id)));
+const fvGroups = (r, L) => fvGNames(r).map(g => ({ g, v: fvMean((L || r.frames).map(f => fvGroup(r, f, g))) }));
+const fvWho = (r, f) => r.crew.find(m => m.id === f.op) || (f.cam ? r.crew.find(m => m.cam === f.cam) : null) || null;
+const fvSet = r => { const s = r.set && prdById(r.set); return s && s.kind === 'setreport' ? s : null; };
+const fvShot = (r, f) => { const s = fvSet(r); return s && f.shot ? s.shots.find(x => x.id === f.shot) || null : null; };
+function fvName(r, f) { const s = fvShot(r, f), t = s ? 'Shot ' + (fvSet(r).shots.indexOf(s) + 1) + (s.text ? ' · ' + s.text : '') : (f.text || '').trim(); return t || 'Frame ' + (r.frames.indexOf(f) + 1); }
+function fvChip(v, cls) { const n = fvRound(v); return h('span', { class: 'frv-chip ' + (cls || ''), style: n == null ? null : { '--fc': frBand(n) } }, n == null ? '—' : String(n)); }
+const fvBar = v => h('span', { class: 'frv-bar' }, h('i', { style: { width: (v || 0) + '%', background: v == null ? 'transparent' : frBand(fvRound(v)) } }));
+const fvUrl = (f, big) => Blobs.url(!big && f.thumbId ? f.thumbId : f.blobId) || Blobs.url(f.blobId);
+
+/* ---- adding frames ---- */
+async function fvAdd(id, files, extra) {
+  const imgs = files.filter(f => /^image\//.test(f.type)); if (!imgs.length) return toast('Those aren’t images. Use “Grab from a video” for video files.');
+  const made = []; let bad = 0;
+  for (const f of imgs) { try { const blob = await resizeImage(f, 2000); const bm = await createImageBitmap(blob); if (bm.close) bm.close(); made.push(Object.assign({ id: uid(), blobId: await Blobs.put(blob), thumbId: await makeThumbFor(blob).catch(() => null) }, extra || {})); } catch (_) { bad++; } }
+  const r = prdById(id); if (r && made.length) prdCommit(r, () => { const cam = FV.cam !== 'all' ? FV.cam : (r.frames.at(-1) || {}).cam || 'A'; for (const m of made) r.frames.push(Object.assign({ cam, op: null, shot: null, text: '', tc: '', ai: null, adj: {}, note: '' }, m)); });
+  if (bad) toast(pplPl(bad, 'image', 'images') + ' could not be read. Save as JPG or PNG and try again.');
+}
+function fvAddMenu(btn, r) {
+  showMenuAt(btn, [{ info: 'Add frames' }, { label: 'Upload stills', fn: () => pickFiles('image/*', f => fvAdd(r.id, f)) }, { label: 'Grab from a video', fn: () => {
+    const pick = async (bl, at) => { await fvAdd(r.id, [bl], { tc: at ? fmtTime(at) : '' }); toast('Frame added. Pick another or press Done.'); }; pick.many = true; frVideoModal({}, () => { }, () => { }, pick); } }]);
+}
+
+/* ---- scoring with Claude: one call per frame, only when asked ---- */
+const fvIsWork = r => !!(r.proj && prdProj(r) && insIsWork(r.proj));
+function fvAsk(r, L, one) {
+  if (FV.run) return; if (!L.length) return toast('Every frame is scored. Use ⋯ to score them again.');
+  if (!aiGet(AI_KEY)) return confirmBox('Add your API key first', 'Scoring uses your own Anthropic key. You can also score frames by hand by dragging the bars.', 'Open Settings', () => { ST.settings.setTab = 'AI'; openSettings(); });
+  const n = pplPl(L.length, 'frame', 'frames'), what = 'Each image goes to Claude with its shot description and camera details. Names of tagged people are not included. One call per frame on your API key.';
+  if (fvIsWork(r) && !ST.settings.frWork) return confirmBox('Send ' + n + ' from a Work project?', what + ' Check that your company allows sending these images to Claude. Allowing it applies to every Work project; you can turn it off in ⋯.', 'Allow and score', () => { ST.settings.frWork = true; save(); fvRun(r.id, L.map(f => f.id)); });
+  if (one) return fvRun(r.id, L.map(f => f.id));
+  confirmBox('Score ' + n + ' with Claude?', what, 'Score ' + n, () => fvRun(r.id, L.map(f => f.id)));
+}
+async function fvOne(r, f, key) {
+  const blob = Blobs.get(f.blobId); if (!blob) throw new Error('This frame’s image is missing. Add it again.');
+  const s = fvShot(r, f), set = fvSet(r), look = s && set.looks.find(l => l.id === s.look), rub = r.rubric.map(c => Object.assign({}, c));
+  const info = [['Shot', s ? s.text : f.text], ['Camera', f.cam], ['Lens', s && s.lens], ['Lighting', look && look.note]].filter(x => (x[1] || '').trim()).map(x => x[0] + ': ' + x[1].trim()).join('\n');
+  const txt = `Context from the user:\n${info || '(none given)'}\n\nDetails the user supplied:\n(none)\n\nCriteria to score (id | name | group):\n${rub.map(c => `${c.id} | ${c.name} | ${c.group || 'Other'}`).join('\n')}`;
+  const j = await aiCall({ model: aiModel(), max_tokens: 3000, system: FR_SYS, messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: await frPrep(blob, 1600) } }, { type: 'text', text: txt }] }] }, key);
+  const x = frParse((j.content || []).filter(b => b.type === 'text').map(b => b.text).join(''), rub);
+  return { at: x.at, model: x.model, scores: x.scores, verdict: x.verdict, strongest: x.strongest, weakest: x.weakest, fastest: x.fastest, notes: x.notes };
+}
+async function fvRun(id, ids) {
+  const key = aiGet(AI_KEY), run = FV.run = { id, ids, n: 0, cur: null, stop: false }; FV.err = ''; checkpoint(); const paint = () => { if (hbOpen() === 'prodv' && PRD.id === id) fvPaint(); };
+  for (const fid of ids) {
+    if (run.stop) break; const r = prdById(id), f = r && r.frames.find(x => x.id === fid); if (!f) continue; run.cur = fid; paint();
+    try { const ai = await fvOne(r, f, key), r2 = prdById(id), f2 = r2 && r2.frames.find(x => x.id === fid); if (f2) { f2.ai = ai; f2.adj = {}; r2.updatedAt = now(); save(); pplDirty(); } run.n++; }
+    catch (e) { FV.err = (run.n ? pplPl(run.n, 'frame', 'frames') + ' scored, then it stopped. ' : '') + (e && e.message ? e.message : 'Scoring failed.'); break; }
+  }
+  FV.run = null; paint(); if (!FV.err && run.n) toast(pplPl(run.n, 'frame', 'frames') + ' scored. Drag any bar to adjust.');
+}
+/* repaint without interrupting typing or a drag */
+function fvPaint() { const a = document.activeElement; if (a && a.closest && a.closest('.frv-page') && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) { a.addEventListener('blur', () => setTimeout(() => { if (hbOpen() === 'prodv') hbRender(); }, 0), { once: true }); return; } hbRender(); }
+
+/* ---- the review page ---- */
+function fvPage(ov, r) {
+  if (FV.frame) { const f = r.frames.find(x => x.id === FV.frame); if (f) return void ov.replaceChildren(fvFramePage(r, f)); FV.frame = null; }
+  const key = prdProj(r), set = fvSet(r), scored = r.frames.filter(f => fvScore(r, f) != null), adj = r.frames.filter(f => fvAdj(r, f)).length, todo = r.frames.filter(f => !f.ai), run = FV.run && FV.run.id === r.id ? FV.run : null;
+  const cams = [...new Set(r.frames.map(f => f.cam).filter(Boolean))].sort(); if (FV.cam !== 'all' && !cams.includes(FV.cam)) FV.cam = 'all';
+  const L = r.frames.filter(f => FV.cam === 'all' || f.cam === FV.cam);
+  const addB = hbBtn('+ Add frames', e => { e.stopPropagation(); fvAddMenu(addB, r); }, r.frames.length ? '' : 'hb-solid');
+  const more = h('button', { class: 'prd-ib', 'aria-label': 'More options', onclick: e => { e.stopPropagation(); showMenuAt(more, [
+    r.frames.length ? { label: 'Score every frame again…', disabled: !!FV.run, fn: () => fvAsk(r, r.frames) } : null, { label: 'Edit the scoring criteria', fn: () => { checkpoint(); frRubricModal(r, () => { r.updatedAt = now(); save(); }, () => { delete r.result; delete r.view; pplDirty(); hbRender(); }); } },
+    { label: 'Allow scoring on Work projects', check: !!ST.settings.frWork, fn: () => { ST.settings.frWork = !ST.settings.frWork; save(); toast(ST.settings.frWork ? 'Scoring allowed on Work projects' : 'Off. Work frames are not sent to Claude without asking.'); } }, { label: 'All productions', fn: () => prdOpenLib() }, '-', { label: 'Delete frame review', danger: true, fn: () => prdDelete(r) }]); } }, '⋯');
+  const sets = key ? prdFor(key, 'setreport') : [], ssel = h('select', { class: 'prd-sel frv-set', 'aria-label': 'Set report' }, h('option', { value: '' }, sets.length ? 'No set report' : 'No set reports yet'), ...sets.map(s => h('option', { value: s.id }, 'Set report: ' + prdTitle(s)))); ssel.value = set ? set.id : '';
+  ssel.addEventListener('change', () => prdCommit(r, () => fvLink(r, ssel.value)));
+  const addP = prdAdd('Person', e => { e.stopPropagation(); prdPick(addP, r, r.crew, m => prdCommit(r, () => { const used = new Set(r.crew.map(x => x.cam)); r.crew.push(Object.assign({ id: uid(), role: '', cam: cams.find(c => !used.has(c)) || '' }, m)); })); });
+  const tag = m => { const b = h('button', { class: 'frv-tag', onclick: e => { e.stopPropagation(); showMenuAt(b, [{ info: 'Which camera did they run?' }, ...['A', 'B', 'C', 'D'].map(c => ({ label: 'Camera ' + c, check: m.cam === c, fn: () => prdCommit(r, () => { for (const x of r.crew) if (x.cam === c) x.cam = ''; m.cam = c; }) })), { label: 'No camera', check: !m.cam, fn: () => prdCommit(r, () => { m.cam = ''; }) }, '-', prdPerson(m) ? { label: 'Open profile', fn: () => pplOpen(m.pid) } : { label: 'Add to People', fn: () => prdCommit(r, () => { const q = pplCreate({ name: m.name }); if (q) m.pid = q.id; }) }, { label: 'Remove', danger: true, fn: () => prdCommit(r, () => { r.crew.splice(r.crew.indexOf(m), 1); for (const f of r.frames) if (f.op === m.id) f.op = null; }) }]); } }, prdAv(m, 20), prdName(m), m.cam ? h('em', null, 'Cam ' + m.cam) : null); return b; };
+  const top = h('header', { class: 'prd-top' }, h('div', { class: 'prd-tl' }, fvCrumb(r, key), prdIn(r, () => r.title, v => { r.title = v; }, { cls: 'prd-title', label: 'Review name', ph: 'Name this frame review' }),
+    h('div', { class: 'frv-sub' }, h('span', null, pplPl(r.frames.length, 'frame', 'frames')), prdIn(r, () => r.date, v => { r.date = v; }, { type: 'date', label: 'Date', after: true }), ssel, ...r.crew.map(tag), addP)),
+    h('div', { class: 'prd-tr' }, r.frames.length ? h('span', { class: 'prd-st' }, scored.length + ' scored' + (adj ? ' · ' + adj + ' adjusted' : '')) : null, addB, r.frames.length ? (run ? hbBtn('Stop · ' + (run.n + 1) + ' of ' + run.ids.length, () => { run.stop = true; toast('Stopping after this frame'); }) : todo.length ? hbBtn('Score with Claude', () => fvAsk(r, todo), 'hb-solid') : null) : null, more));
+  const card = f => { const v = fvScore(r, f), busy = run && run.cur === f.id; return h('button', { class: 'frv-f' + (busy ? ' busy' : ''), 'data-frame': f.id, 'aria-label': fvName(r, f) + (v == null ? ', not scored' : ', score ' + fvRound(v)), onclick: () => { FV.frame = f.id; PRD.top = true; hbRender(); } }, h('img', { src: fvUrl(f), alt: '', loading: 'lazy' }), f.cam ? h('span', { class: 'frv-cam cam-' + f.cam }, f.cam) : null, busy ? h('span', { class: 'frv-chip' }, 'Scoring…') : fvChip(v), h('span', { class: 'frv-cap' }, fvName(r, f) + (fvAdj(r, f) ? ' · adjusted' : ''))); };
+  const drop = wsCard('prd-card frv-drop', h('header', { class: 'prd-h' }, h('b', null, 'Frames'), cams.length > 1 ? h('div', { class: 'prd-tabs' }, ...[['all', 'All'], ...cams.map(c => [c, 'Cam ' + c])].map(([c, l]) => h('button', { class: FV.cam === c ? 'on' : '', 'aria-pressed': String(FV.cam === c), onclick: () => { FV.cam = c; hbRender(); } }, l))) : null),
+    FV.err ? h('div', { class: 'frv-err', role: 'alert' }, h('span', null, FV.err), prdX('Dismiss', () => { FV.err = ''; hbRender(); })) : null,
+    r.frames.length ? h('div', { class: 'frv-grid' }, ...L.map(card)) : h('button', { class: 'prd-plot empty', onclick: () => pickFiles('image/*', f => fvAdd(r.id, f)) }, prdIco('img', 26), h('b', null, 'Drop stills here, or click to upload'), h('span', null, 'JPG or PNG. To pull frames from a clip, use Add frames → Grab from a video.')));
+  drop.addEventListener('dragover', e => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); drop.classList.add('over'); } }); drop.addEventListener('dragleave', e => { if (!drop.contains(e.relatedTarget)) drop.classList.remove('over'); });
+  drop.addEventListener('drop', e => { drop.classList.remove('over'); if (!e.dataTransfer.files.length) return; e.preventDefault(); e.stopPropagation(); fvAdd(r.id, [...e.dataTransfer.files]); });
+  ov.replaceChildren(h('div', { class: 'hb-page hb-scroll prd-page frv-page' }, top, h('div', { class: 'frv-lay' }, h('div', { class: 'prd-col' }, drop), h('div', { class: 'prd-col' }, ...fvSide(r, scored)))));
+}
+function fvLink(r, id) {
+  r.set = id || null; const s = fvSet(r); if (!s) return; if (s.date) r.date = s.date;
+  for (const m of s.crew) { const cm = /cam(?:era)?\.?\s*([A-D])\b/i.exec(m.role || ''), cam = cm ? cm[1].toUpperCase() : /^\s*dp\b|director of photography/i.test(m.role || '') && !s.crew.some(x => /cam(?:era)?\.?\s*A\b/i.test(x.role || '')) ? 'A' : ''; if (!cam) continue;
+    const ex = r.crew.find(x => m.pid ? x.pid === m.pid : x.name === m.name), taken = r.crew.some(x => x.cam === cam && x !== ex); if (ex) { if (!ex.cam && !taken) ex.cam = cam; } else r.crew.push({ id: uid(), pid: m.pid || null, name: prdName(m), role: '', cam: taken ? '' : cam }); }
+}
+function fvCrumb(r, key) { return h('nav', { class: 'prd-crumb', 'aria-label': 'Breadcrumb' }, wsIco('back', 13), key ? h('button', { onclick: () => openHub('projects') }, 'Projects') : null, key ? h('i', null, '›') : null, key ? h('button', { onclick: () => wsOpen(key, null, 'overview') }, refInfo(key).title) : null, key ? h('i', null, '›') : null, h('button', { onclick: () => key ? wsOpen(key, null, 'production') : prdOpenLib() }, key ? 'Production' : 'Productions')); }
+function fvSide(r, scored) {
+  if (!scored.length) return [wsCard('prd-card', prdHead('How scoring works'), h('p', { class: 'wsp-none' }, `Each frame is scored from 0 to 100 on your ${r.rubric.length} criteria. Claude gives a starting score when you press the button; open a frame to adjust any of them, or score it yourself without Claude.`), h('p', { class: 'wsp-none' }, 'Tag each person with their camera so the right frames count toward their profile.'))];
+  const G = fvGroups(r, scored).filter(g => g.v != null), hi = [...G].sort((a, b) => b.v - a.v), all = fvOverall(r), sorted = [...scored].sort((a, b) => fvScore(r, b) - fvScore(r, a));
+  const line = hi.length > 1 && fvRound(hi[0].v) !== fvRound(hi.at(-1).v) ? [h('b', null, 'Strongest in ' + hi[0].g.toLowerCase() + '. '), 'Lowest in ' + hi.at(-1).g.toLowerCase() + '.'] : [h('b', null, 'Even across every group.')];
+  const who = r.crew.map(m => ({ m, L: scored.filter(f => fvWho(r, f) === m) })), none = scored.filter(f => !fvWho(r, f)).length;
+  const best = sorted[0], worst = sorted.length > 1 ? sorted.at(-1) : null, fast = [...sorted].reverse().find(f => f !== worst && f.ai && f.ai.fastest) || [...sorted].reverse().find(f => f.ai && f.ai.fastest);
+  const hl = (lab, f, t) => f ? h('button', { class: 'frv-hl', onclick: () => { FV.frame = f.id; PRD.top = true; hbRender(); } }, h('img', { src: fvUrl(f), alt: '' }), h('div', null, h('em', null, lab), h('b', null, fvName(r, f)), t ? h('span', null, t) : null), fvChip(fvScore(r, f))) : null;
+  return [wsCard('prd-card', h('div', { class: 'frv-ov' }, h('div', null, h('em', null, 'Overall'), h('strong', { style: { '--fc': frBand(fvRound(all)) } }, String(fvRound(all)))), h('p', null, ...line, h('span', null, scored.length < r.frames.length ? ` ${r.frames.length - scored.length} not scored yet.` : ''))), h('div', { class: 'frv-gs' }, ...G.map(({ g, v }) => h('div', null, h('span', null, g, h('b', null, String(fvRound(v)))), fvBar(v))))),
+    wsCard('prd-card', prdHead('By person', 'Shows on their profiles'), ...who.map(({ m, L }) => h('div', { class: 'frv-by' }, prdAv(m, 28), h('div', null, h('b', null, prdName(m)), h('span', null, [m.cam ? 'Cam ' + m.cam : 'No camera', pplPl(L.length, 'frame', 'frames'), prdPerson(m) ? '' : 'no profile'].filter(Boolean).join(' · '))), fvBar(fvOverall(r, L)), fvChip(fvOverall(r, L)))),
+      r.crew.length ? null : h('p', { class: 'wsp-none' }, 'Nobody tagged yet. Add the people who shot these at the top.'), r.crew.length && none ? h('p', { class: 'prd-note' }, pplPl(none, 'scored frame has', 'scored frames have') + ' no operator, so ' + (none === 1 ? 'it doesn’t' : 'they don’t') + ' count toward anyone.') : null),
+    wsCard('prd-card', prdHead('Highlights'), hl('Strongest', best, best.ai && best.ai.strongest), hl('Weakest', worst, worst && worst.ai && worst.ai.weakest), hl('Fastest improvement', fast, fast && fast.ai.fastest))];
+}
+
+/* ---- one frame ---- */
+const fvKey = (r, f) => 'fr:' + r.id + ':' + f.id;
+function fvStep(r, d) { const L = r.frames.filter(f => FV.cam === 'all' || f.cam === FV.cam), i = L.findIndex(f => f.id === FV.frame), n = L[i + d]; if (!n) return false; FV.frame = n.id; hbRender(); return true; }
+function fvFramePage(r, f) {
+  const L = r.frames.filter(x => FV.cam === 'all' || x.cam === FV.cam || x === f), i = L.indexOf(f), set = fvSet(r), who = fvWho(r, f), p = who && prdPerson(who), run = FV.run && FV.run.cur === f.id;
+  const head = h('strong', { class: 'frv-big' }), info = h('p', null), gl = new Map();
+  const paint = () => { const v = fvScore(r, f), a = fvMean(r.rubric.map(c => fvAi(f, c.id))), n = fvAdj(r, f); head.textContent = v == null ? '—' : String(fvRound(v)); head.style.setProperty('--fc', v == null ? 'var(--muted)' : frBand(fvRound(v)));
+    info.textContent = a != null ? 'Claude ' + fvRound(a) + (n ? ' · you adjusted ' + n + (n === 1 ? ' criterion' : ' criteria') : '. Drag a bar to adjust; the tick marks Claude’s score.') : n ? 'Scored by you, ' + n + ' of ' + r.rubric.length + ' criteria.' : 'Not scored. Drag the bars yourself, or use Claude.';
+    for (const [g, el] of gl) { const x = fvGroup(r, f, g); el.textContent = g + (x == null ? '' : ' · ' + fvRound(x)); } };
+  const crit = c => { const s = f.ai && f.ai.scores && f.ai.scores[c.id], a = fvAi(f, c.id), num = h('b', null), was = h('button', { class: 'frv-was', title: 'Go back to Claude’s score', onclick: () => prdCommit(r, () => { delete f.adj[c.id]; }) });
+    const i2 = h('input', { type: 'range', min: 0, max: 100, step: 1, 'aria-label': c.name, 'data-f': 'cr' + c.id }), wrap = h('span', { class: 'frv-rng' }, i2, a != null ? h('u', { style: { left: `calc(7px + (100% - 14px) * ${a / 100})` } }) : null);
+    const show = () => { const v = fvVal(f, c.id); i2.value = v == null ? 50 : v; wrap.classList.toggle('none', v == null); wrap.style.setProperty('--v', (v == null ? 0 : v) + '%'); wrap.style.setProperty('--fc', v == null ? 'transparent' : frBand(v)); num.textContent = v == null ? '—' : String(v); was.textContent = a != null && v !== a ? 'was ' + a : ''; was.hidden = !was.textContent; };
+    let armed = true; i2.addEventListener('change', () => { armed = true; });
+    i2.addEventListener('input', () => { if (armed) { checkpoint(); armed = false; } f.adj = f.adj || {}; f.adj[c.id] = +i2.value; if (f.adj[c.id] === a) delete f.adj[c.id]; r.updatedAt = now(); save(); pplDirty(); show(); paint(); });
+    i2.addEventListener('keydown', e => { if (e.key.startsWith('Arrow')) e.stopPropagation(); }); show();
+    return h('div', { class: 'frv-cr', title: s && s.why ? s.why : null }, h('span', null, c.name), wrap, num, was); };
+  const mark = (m, l) => { const on = p && pplNorm(p).marks[fvKey(r, f)] === m; return h('button', { class: 'ppl-mk ' + m + (on ? ' on' : ''), 'aria-pressed': String(!!on), disabled: p ? null : '', title: p ? '' : 'Tag an operator who has a People profile first', onclick: () => { pplSetMark(p, fvKey(r, f), m); hbRender(); toast(on ? 'Mark removed' : l + ' added to ' + pplFirst(p) + '’s profile'); } }, (on ? '' : 'Mark ') + l + (m === 'win' && p ? ' · ' + p.name : '')); };
+  const prev = h('button', { class: 'prd-ib', 'aria-label': 'Previous frame', disabled: i > 0 ? null : '', onclick: () => fvStep(r, -1) }, '‹'), next = h('button', { class: 'prd-ib', 'aria-label': 'Next frame', disabled: i < L.length - 1 ? null : '', onclick: () => fvStep(r, 1) }, '›');
+  const sel = (label, opts, val, fn) => { const s = h('select', { class: 'prd-sel', 'aria-label': label }, ...opts.map(([v, l]) => h('option', { value: v }, l))); s.value = val; s.addEventListener('change', () => prdCommit(r, () => fn(s.value))); return s; };
+  const more = h('button', { class: 'prd-ib', 'aria-label': 'Frame options', onclick: e => { e.stopPropagation(); showMenuAt(more, [{ label: f.ai ? 'Score again with Claude' : 'Score with Claude', disabled: !!FV.run, fn: () => fvAsk(r, [f], true) }, { label: 'Delete frame', danger: true, fn: () => { const n = L[i + 1] || L[i - 1]; prdCommit(r, () => { r.frames.splice(r.frames.indexOf(f), 1); FV.frame = n ? n.id : null; }); toast('Frame deleted. ' + prdUndoTip()); } }]); } }, '⋯');
+  const bar = h('header', { class: 'prd-top frv-top' }, hbBtn('‹ ' + prdTitle(r), () => { FV.frame = null; hbRender(); }), h('b', null, `Frame ${i + 1} of ${L.length}`), prev, next, h('span', { class: 'hb-gap' }), mark('win', 'Win'), mark('opp', 'Opportunity'), more);
+  const shots = set ? set.shots.map((s, n) => [s.id, (n + 1) + ' · ' + (s.text || 'Untitled shot')]) : [];
+  const det = wsCard('prd-card', shots.length ? prdRow('Shot', sel('Shot', [['', 'Not on the shot list'], ...shots], fvShot(r, f) ? f.shot : '', v => { f.shot = v || null; const s = set.shots.find(x => x.id === v); if (s) f.cam = s.cam; })) : null, fvShot(r, f) ? null : prdRow(shots.length ? 'Describe it' : 'Shot', prdIn(r, () => f.text, v => { f.text = v; }, { ph: 'e.g. MCU, key from camera left', label: 'Shot description' })),
+    prdRow('Camera', sel('Camera', [['', 'None'], ...['A', 'B', 'C', 'D'].map(c => [c, 'Camera ' + c])], f.cam || '', v => { f.cam = v; })), prdRow('Operator', sel('Operator', [['', who && !r.crew.some(m => m.id === f.op) ? prdName(who) + ' (from the camera)' : 'From the camera'], ...r.crew.map(m => [m.id, prdName(m)])], r.crew.some(m => m.id === f.op) ? f.op : '', v => { f.op = v || null; })), prdRow('Timecode', prdIn(r, () => f.tc, v => { f.tc = v; }, { ph: '00:14:32:10' })),
+    set ? prdRow('Set report', h('button', { class: 'wsp-link', onclick: () => prdOpen(set.id) }, prdTitle(set))) : null);
+  const notes = wsCard('prd-card', f.ai ? prdHead('Claude’s note') : null, f.ai ? h('p', { class: 'frv-note' }, [f.ai.verdict, f.ai.notes].filter(Boolean).join(' ')) : null, h('div', { class: 'prd-lab' }, 'Your note'), prdIn(r, () => f.note, v => { f.note = v; }, { area: true, cls: 'prd-notes', ph: 'What you’d tell them about this frame' }));
+  const score = wsCard('prd-card frv-score', h('div', { class: 'frv-ov' }, h('div', null, h('em', null, 'Frame score'), head), info), FV.err ? h('div', { class: 'frv-err', role: 'alert' }, FV.err) : null, run ? h('p', { class: 'prd-note' }, 'Claude is scoring this frame…') : !f.ai && !Object.keys(f.adj || {}).length ? hbBtn('Score this frame with Claude', () => fvAsk(r, [f], true), 'hb-solid') : null,
+    ...fvGNames(r).flatMap(g => { const lab = h('div', { class: 'prd-lab' }); gl.set(g, lab); return [lab, ...r.rubric.filter(c => (c.group || 'Other') === g).map(crit)]; }),
+    h('div', { class: 'hb-row frv-ft' }, f.ai && fvAdj(r, f) ? hbBtn('Reset to Claude', () => prdCommit(r, () => { f.adj = {}; })) : null, hbBtn(i < L.length - 1 ? 'Next frame' : 'Back to all frames', () => { if (!fvStep(r, 1)) { FV.frame = null; hbRender(); } }, 'hb-solid')));
+  paint();
+  return h('div', { class: 'hb-page hb-scroll prd-page frv-page' }, bar, h('div', { class: 'frv-one' }, h('div', { class: 'prd-col' }, wsCard('frv-img', h('img', { src: fvUrl(f, true), alt: fvName(r, f) })), det, notes), score));
+}
+document.addEventListener('keydown', e => { if (hbOpen() !== 'prodv' || !FV.frame || e.metaKey || e.ctrlKey || e.altKey || !/^(ArrowLeft|ArrowRight|Escape)$/.test(e.key)) return; if ($('.modal-bg,.menu,.pop,.gs-panel') || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return;
+  const r = prdById(PRD.id); if (!r || r.kind !== 'framereview') return; e.preventDefault(); e.stopPropagation(); if (e.key === 'Escape') { FV.frame = null; hbRender(); } else fvStep(r, e.key === 'ArrowLeft' ? -1 : 1); }, true);
+{ const _po = prdOpen; prdOpen = function (id, frame) { FV.frame = frame || null; if (PRD.id !== id) { FV.cam = 'all'; if (!FV.run) FV.err = ''; } return _po.apply(this, arguments); }; }
+
+/* ---- Production tab, playbook, library, search ---- */
+function fvRow(r) {
+  const v = fvOverall(r); return h('button', { class: 'prd-sr frv-sr', onclick: () => prdOpen(r.id) }, h('span', { class: 'frv-strip' }, ...(r.frames.length ? r.frames.slice(0, 4).map(f => h('img', { src: fvUrl(f), alt: '' })) : [h('span', { class: 'prd-th' }, prdIco('img', 20))])),
+    h('div', null, h('b', null, prdTitle(r)), h('span', null, [prdDay(r.date), pplPl(r.frames.length, 'frame', 'frames')].filter(Boolean).join(' · '))), prdAvs(r.crew), fvChip(v));
+}
+{ const _tb = prdTab; prdTab = function (key) {
+  const el = _tb.apply(this, arguments), L = prdFor(key, 'framereview'), F = L.flatMap(r => r.frames.map(f => fvScore(r, f))).filter(v => v != null);
+  el.lastElementChild.append(wsCard('prd-card', prdHead('Frame reviews', 'Scored by Claude, adjusted by you', prdAdd('Frame review', () => prdStart('framereview', key))), ...L.map(fvRow), L.length ? null : h('p', { class: 'wsp-none' }, 'A set of stills from the shoot, scored on your criteria.')));
+  if (F.length) el.querySelector('.prd-tiles')?.append(h('div', { class: 'prd-tile' }, h('b', null, String(F.length)), h('span', null, F.length === 1 ? 'Frame scored' : 'Frames scored')), h('div', { class: 'prd-tile' }, h('b', null, String(fvRound(fvMean(F)))), h('span', null, 'Avg frame score')));
+  return el; }; }
+{ const _bb = prdBookBody; prdBookBody = function (o) { const el = _bb.apply(this, arguments), key = prdProj(o); if (key) { const n = prdFor(key, 'framereview').length, at = [...el.querySelectorAll('.prd-nav button')].find(b => /set report/.test(b.textContent)); if (at) at.after(h('button', { onclick: () => wsOpen(key, null, 'production') }, prdIco('img', 15), pplPl(n, 'frame review', 'frame reviews'))); } return el; }; }
+{ const _sb = prdSetBody; prdSetBody = function (o) { const el = _sb.apply(this, arguments), key = prdProj(o); if (!key) return el;
+  const L = prdFor(key, 'framereview').filter(r => r.set === o.id); el.lastElementChild.append(...L.map(r => h('button', { class: 'prd-pb', onclick: () => prdOpen(r.id) }, prdIco('img', 15), prdTitle(r), h('span', { class: 'hb-gap' }), fvChip(fvOverall(r)))),
+    h('button', { class: 'prd-pb', onclick: () => { checkpoint(); const r = prdNew('framereview', key); r.title = prdTitle(o) + ' · selects'; fvLink(r, o.id); save(); pplDirty(); prdOpen(r.id); } }, wsIco('plus', 14), 'Review frames from this shoot')); return el; }; }
+{ const _nm = wsNewMenu; wsNewMenu = function (btn, key) { if (wsKind(key) !== 'projects') return _nm.apply(this, arguments); const _sm = showMenuAt; showMenuAt = (b, items) => _sm(b, [...items, { label: 'Frame review', fn: () => prdStart('framereview', key) }]); try { return _nm.apply(this, arguments); } finally { showMenuAt = _sm; } }; }
+{ const _tx = prdText; prdText = function (o) { return o.kind === 'framereview' ? [...o.frames.map(f => fvName(o, f) + ' ' + (f.note || '')), ...o.crew.map(prdName)].join(' ') : _tx.apply(this, arguments); }; }
+{ const _pc = prdCard; prdCard = function (o) { if (o.kind !== 'framereview') return _pc.apply(this, arguments); const key = prdProj(o), f = o.frames[0], n = o.frames.filter(x => fvScore(o, x) != null).length;
+  return h('article', { class: 'prd-lc', tabindex: '0', 'data-prod': o.id, onclick: () => prdOpen(o.id), onkeydown: e => { if (e.key === 'Enter') prdOpen(o.id); } }, h('div', { class: 'prd-lt' }, f ? h('img', { src: fvUrl(f), alt: '' }) : prdIco('img', 28), fvChip(fvOverall(o), 'on')),
+    h('div', { class: 'prd-lb' }, h('b', null, prdTitle(o)), h('span', null, ['Frame review', prdDay(o.date)].filter(Boolean).join(' · ')), h('div', { class: 'prd-lr' }, h('span', { class: 'prd-chip' }, key ? refInfo(key).title : 'Project removed'), h('span', { class: 'hb-gap' }), prdAvs(o.crew)), h('span', null, pplPl(o.frames.length, 'frame', 'frames') + ' · ' + n + ' scored'))); }; }
+{ const _rw = pplRewireRefs; pplRewireRefs = function (from, to) { const old = prods().filter(o => o.kind === 'framereview').map(o => [o, o.crew.find(m => m.pid === from), to && o.crew.find(m => m.pid === to)]); const x = _rw.apply(this, arguments);
+  for (const [o, a, b] of old) if (a && b) { for (const f of o.frames) if (f.op === a.id || (!f.op && a.cam && f.cam === a.cam)) f.op = b.id; if (!b.cam) b.cam = a.cam; } return x; }; }
+{ const _bl = prdBlobs; prdBlobs = () => [..._bl(), ...(ST.prods || []).flatMap(o => (o.frames || []).flatMap(f => [f.blobId, f.thumbId].filter(Boolean)))]; }
+
+/* ---- People: timeline items, header score, Frame scores tab ---- */
+{ const _ix = prdIndex; prdIndex = function (add) { _ix(add);
+  for (const r of prods()) if (r.kind === 'framereview') { const at = r.date ? parseYmd(r.date).getTime() + 12 * 3600e3 : r.updatedAt, pj = prdProj(r) ? refInfo(r.proj).title : '';
+    for (const m of r.crew) if (m.pid) { const F = r.frames.filter(f => fvWho(r, f) === m), v = fvOverall(r, F); if (v != null) add(m.pid, { key: 'fv:' + r.id, kind: 'framerev', at, title: prdTitle(r), where: ['Frame review', pplPl(F.length, 'frame', 'frames'), m.cam ? 'cam ' + m.cam : '', pj].filter(Boolean).join(' · '), score: v, open: () => prdOpen(r.id) }); }
+    for (const f of r.frames) { const k = fvKey(r, f); for (const p of peopleList()) { const mk = p.marks && p.marks[k]; if (mk) add(p.id, { key: k, kind: 'frame', at, title: fvName(r, f), where: 'Frame · ' + prdTitle(r), html: h('i', null, f.note || (f.ai && (mk === 'win' ? f.ai.strongest : f.ai.weakest)) || '').innerHTML, score: fvScore(r, f), img: f, open: () => prdOpen(r.id, f.id) }); } } } }; }
+{ const _ie = pplItemEl; pplItemEl = function (p, it) { const el = _ie.apply(this, arguments); if (it.score != null) (el.querySelector('.ppl-mks') || el).prepend(fvChip(it.score, 'ppl-sens')); if (it.img) { const ic = el.querySelector('.ppl-iic'); if (ic) ic.replaceWith(h('img', { class: 'frv-mini', src: fvUrl(it.img), alt: '' })); } return el; }; }
+function fvOf(pid) { const out = []; for (const r of prods()) if (r.kind === 'framereview') { const m = r.crew.find(x => x.pid === pid); if (!m) continue; const F = r.frames.filter(f => fvWho(r, f) === m && fvScore(r, f) != null); if (F.length) out.push({ r, F, d: r.date || ymd(new Date(r.createdAt)) }); } return out.sort((a, b) => b.d.localeCompare(a.d)); }
+function fvMonths(L, n) { const out = [], t = new Date(); for (let i = n - 1; i >= 0; i--) { const d = new Date(t.getFullYear(), t.getMonth() - i, 1), k = ymd(d).slice(0, 7), F = L.filter(x => x.d.slice(0, 7) === k); out.push({ l: d.toLocaleDateString(undefined, { month: 'short' }), n: F.reduce((a, x) => a + x.F.length, 0), v: fvMean(F.flatMap(x => x.F.map(f => fvScore(x.r, f)))) }); } return out; }
+const fvSince = m => { const d = new Date(); return ymd(new Date(d.getFullYear(), d.getMonth() - m, d.getDate())); };
+const fvAvgOf = L => fvMean(L.flatMap(x => x.F.map(f => fvScore(x.r, f))));
+function fvChart(L) {
+  const M = fvMonths(L, 6), pts = M.map((m, i) => Object.assign({ i }, m)).filter(m => m.v != null), W = 520, H = 170, x = i => 40 + i * (W - 70) / 5, lo = Math.max(0, Math.min(60, Math.floor((Math.min(...pts.map(p => p.v), 100) - 5) / 10) * 10)), y = v => 14 + (100 - v) / (100 - lo) * (H - 44), st = (100 - lo) > 50 ? 20 : 10;
+  let s = ''; for (let v = 100; v >= lo; v -= st) s += `<line x1="40" x2="${W - 30}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="32" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
+  M.forEach((m, i) => { s += `<text x="${x(i)}" y="${H - 8}" text-anchor="middle">${m.l}</text>`; });
+  if (pts.length > 1) s += `<polyline fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" points="${pts.map(p => x(p.i) + ',' + y(p.v)).join(' ')}"/>`;
+  pts.forEach((p, i) => { s += `<g><title>${p.l}: ${fvRound(p.v)} average, ${pplPl(p.n, 'frame', 'frames')}</title><circle cx="${x(p.i)}" cy="${y(p.v)}" r="13" fill="transparent"/><circle cx="${x(p.i)}" cy="${y(p.v)}" r="4" fill="currentColor" stroke="var(--card)" stroke-width="2"/>${i === pts.length - 1 ? `<text class="v" x="${x(p.i)}" y="${y(p.v) - 11}" text-anchor="middle">${fvRound(p.v)}</text>` : ''}</g>`; });
+  return h('div', { class: 'frv-chart ppl-sens', html: `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Average frame score by month: ${pts.length ? pts.map(p => p.l + ' ' + fvRound(p.v)).join(', ') : 'none in the last six months'}">${s}</svg>` });
+}
+function fvByGroup(L) {
+  const G = new Map(); for (const x of L) for (const f of x.F) for (const g of fvGNames(x.r)) { const v = fvGroup(x.r, f, g); if (v != null) (G.get(g) || G.set(g, []).get(g)).push(v); }
+  return [...G].map(([g, v]) => ({ g, v: fvMean(v) })).sort((a, b) => b.v - a.v);
+}
+function fvGroupPanel(L) {
+  const R = L.filter(x => x.d >= fvSince(3)), G = fvByGroup(R.length ? R : L), low = G.at(-1);
+  return h('section', { class: 'ppl-panel' }, h('div', { class: 'ppl-eh' }, 'By group · ' + (R.length ? 'last 3 months' : 'all time')), h('div', { class: 'frv-gs one ppl-sens' }, ...G.map(({ g, v }) => h('div', null, h('span', null, g, h('b', null, String(fvRound(v)))), fvBar(v)))), G.length > 1 ? h('p', { class: 'ppl-muted ppl-sens' }, 'Lowest: ' + low.g + '. Skill ratings stay yours to set each quarter.') : null);
+}
+function fvPplTab(p) {
+  const L = fvOf(p.id); return h('div', { class: 'ppl-main' }, h('div', { class: 'frv-two' }, h('section', { class: 'ppl-panel' }, h('div', { class: 'ppl-sh' }, h('b', null, 'Frame score over time'), h('span', null, 'Monthly average of ' + pplFirst(p) + '’s frames')), fvChart(L)), fvGroupPanel(L)),
+    h('section', { class: 'ppl-panel' }, h('div', { class: 'ppl-sh' }, h('b', null, 'Frame reviews')), ...L.map(({ r, F, d }) => h('button', { class: 'prd-sr frv-sr', onclick: () => prdOpen(r.id) }, h('span', { class: 'frv-strip' }, ...F.slice(0, 4).map(f => h('img', { src: fvUrl(f), alt: '' }))), h('div', null, h('b', null, prdTitle(r)), h('span', null, prdDay(d) + ' · ' + pplPl(F.length, 'frame', 'frames'))), fvChip(fvAvgOf([{ r, F }]), 'ppl-sens')))));
+}
+{ const _pp = pplProfile; pplProfile = function (p) { const el = _pp.apply(this, arguments), L = fvOf(p.id); if (!L.length) return el;
+  const cur = L.filter(x => x.d >= fvSince(6)), old = L.filter(x => x.d < fvSince(6) && x.d >= fvSince(12)), v = fvAvgOf(cur), o = fvAvgOf(old), dl = v != null && o != null ? fvRound(v) - fvRound(o) : 0;
+  if (v != null) el.querySelector('.ppl-pha')?.append(h('div', { class: 'frv-ph' }, h('em', null, 'Avg frame score · 6 months'), h('span', { class: 'ppl-sens' }, h('strong', { style: { '--fc': frBand(fvRound(v)) } }, String(fvRound(v))), dl ? h('i', { title: 'Compared with the six months before' }, (dl > 0 ? '▲ ' : '▼ ') + Math.abs(dl)) : null)));
+  return el; }; }
 
 init().then(() => { try { tagUpgrade41(); } catch (_) { } const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });
