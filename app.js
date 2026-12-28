@@ -14062,7 +14062,7 @@ function tdFlow(t) {
   return h('section', { class: 'td2-card td2-flow', 'aria-label': 'Workflow' },
     h('div', { class: 'td2-dial' }, h('span', { html: svg }), h('div', { class: 'td2-dc' }, h('span', null, nx ? 'Next step' : 'All clear'), h('b', null, nx ? nx[0] : '✓'), h('span', null, `${clear} of 5 clear`))),
     h('div', { class: 'td2-flr' }, h('header', null, h('h2', null, 'Workflow'), h('span', { class: 'hb-gap' }), nx && nx[4] ? h('button', { class: 'td2-go sm', onclick: nx[3] }, nx[4] + ' →') : null),
-      h('div', { class: 'td2-steps' }, ...S5.map(([l, p, note, go], i) => h('button', { class: 'td2-step' + (i === nextI ? ' next' : '') + (p >= 1 ? ' clear' : ''), onclick: go }, h('span', null, h('i'), `${i + 1} · ${l}`), h('em', null, note))))));
+      h('div', { class: 'td2-steps' }, ...S5.map(([l, p, note, go], i) => h('button', { class: 'td2-step' + (i === nextI ? ' next' : '') + (p >= 1 ? ' clear' : ''), onclick: go }, h('span', null, h('i'), `${i + 1} · ${l}`), h('em', { title: note }, ({ Sort: unsorted ? unsorted + ' to file' : 'All filed', Plan: toPlace ? toPlace + ' to place' : placed ? pplPl(placed, 'block', 'blocks') : 'Clear', Do: dueNow.length ? dueNow.length + ' due' : doneToday + ' done' }[l]) || note))))));
 }
 
 /* ---- habits + journal ---- */
@@ -17192,8 +17192,8 @@ function tpSort(list) {
 /* scheduling */
 const tpLen = it => (it && it.block && it.block.mins) || (it && it.est) || 60;
 function tpSlot(t, it) {
-  let len = tpLen(it), m = plFree(t, len, 1)[0];
-  if (m == null && len > 30) { len = 30; m = plFree(t, 30, 1)[0]; }
+  let len = tpLen(it), m = td5Free(t, len, 1)[0];
+  if (m == null && len > 30) { len = 30; m = td5Free(t, 30, 1)[0]; }
   return m == null ? null : { m, len };
 }
 function tpPlace(x, t, m, len) {
@@ -17222,7 +17222,7 @@ function tpRange(t) {
   return [H0, H1];
 }
 function tpHead(t) {
-  const [H0, H1] = tpRange(t), booked = plBlocks(t).reduce((s, b) => s + b.it.block.mins, 0), free = tpFree(t, H0, H1).reduce((s, [a, b]) => s + b - a, 0);
+  const [H0, H1] = tpRange(t), booked = td5Booked(t), free = tpFree(t, H0, H1).reduce((s, [a, b]) => s + b - a, 0);
   return h('div', { class: 'tp-head' }, h('span', { class: 'tp-lbl' }, 'Today'),
     h('span', { class: 'tp-pill' }, booked ? tpDur(booked) + ' booked' : 'Nothing booked'), h('span', { class: 'tp-pill' }, tpDur(free) + ' free'),
     h('span', { class: 'hb-gap' }), h('button', { class: 'tp-ib', title: 'Open Plan', 'aria-label': 'Open Plan', onclick: () => openHub('plan') }, tpI('cal')));
@@ -17304,9 +17304,11 @@ function tpTop3(t, rows) {
     if (it && !done) tpDraggable(c, x);
     cards.push(c);
   });
+  const sug = td5Suggest(t, rows).slice(0, 3 - cards.length);
   while (cards.length < 3) {
-    const pickFrom = rows.filter(x => !x.top).slice(0, 8);
-    cards.push(h('button', { class: 'tp-slot', onclick: ev => showMenuAt(ev.currentTarget, pickFrom.length ? pickFrom.map(x => ({ label: x.e.text.length > 44 ? x.e.text.slice(0, 43) + '…' : x.e.text, fn: () => tpTopAdd(t, x.e.key) })) : [{ label: 'No open tasks', fn: () => { } }]) }, tpI('plus'), 'Add a priority'));
+    const pickFrom = tpSort(rows.filter(x => !x.top)).slice(0, 8), sx = sug.shift();
+    const pick = ev => showMenuAt(ev.currentTarget, pickFrom.length ? pickFrom.map(x => ({ label: x.e.text.length > 44 ? x.e.text.slice(0, 43) + '…' : x.e.text, fn: () => tpTopAdd(t, x.e.key) })) : [{ label: 'No open tasks', fn: () => { } }]);
+    cards.push(sx ? td5SugCard(sx, t, pick) : h('button', { class: 'tp-slot', onclick: pick }, tpI('plus'), 'Add a priority'));
   }
   const box = h('div', { class: 'tp-tops' }, ...cards);
   box.addEventListener('dragover', ev => { if (!S.tpKey || keys.includes(S.tpKey)) return; ev.preventDefault(); box.classList.add('over'); });
@@ -17317,7 +17319,7 @@ function tpTop3(t, rows) {
 
 /* ---- Up next ---- */
 function tpRowMenu(btn, x, t) {
-  const top = tpTop(t), len = tpLen(x.it), times = x.it ? plFree(t, len, 5) : [];
+  const top = tpTop(t), len = tpLen(x.it), times = x.it ? td5Free(t, len, 5) : [];
   showMenuAt(btn, [
     { label: 'Complete', fn: () => { entryMove(x.e.key, 'done'); hbRender(); } },
     top.includes(x.e.key) ? { label: 'Remove from Top 3', fn: () => tpTopSet(t, top.filter(k => k !== x.e.key)) } : { label: 'Add to Top 3', fn: () => tpTopAdd(t, x.e.key) },
@@ -17328,10 +17330,10 @@ function tpRowMenu(btn, x, t) {
 function tpRow(x, t) {
   const late = x.urg === 'overdue', s = x.it ? tpSlot(t, x.it) : null;
   const el = h('div', { class: 'tp-row' },
-    h('i', { class: 'tp-dot', style: { background: tdCatColor(x.cat) || '#8A8F98' }, title: x.cat || 'No category' }),
+    h('button', { class: 'tp-chk', style: tdCatColor(x.cat) ? { '--cc': tdCatColor(x.cat) } : {}, title: 'Complete' + (x.cat ? ' · ' + x.cat : ''), 'aria-label': 'Complete: ' + x.e.text, onclick: ev => td5Done(x, ev.currentTarget) }),
     h('button', { class: 'tp-tt', onmouseenter: ev => { const b = ev.currentTarget; b.title = b.scrollWidth > b.clientWidth + 1 ? x.e.text : ''; }, onclick: () => entryOpen(x.e) }, x.e.text),
     x.e.due ? h('span', { class: 'tp-due' + (late ? ' late' : '') }, dueLabel(x.e.due, t)) : null,
-    x.it ? h('button', { class: 'tp-add', disabled: s ? null : '', title: s ? `Schedule ${tpClk(s.m)}–${tpClk(s.m + s.len)}` : 'No free time left today', 'aria-label': s ? `Schedule ${x.e.text} at ${tpClk(s.m)}` : 'No free time left today', onclick: () => tpPlace(x, t) }, tpI('plus'), s ? tpClk(s.m) : 'Full') : null,
+    x.it ? h('button', { class: 'tp-add', disabled: s ? null : '', title: s ? `Schedule ${tpClk(s.m)}–${tpClk(s.m + s.len)}` : 'No free time left today', 'aria-label': s ? `Schedule ${x.e.text} at ${tpClk(s.m)}` : 'No free time left today', onclick: () => tpPlace(x, t) }, tpI('plus')) : null,
     h('button', { class: 'tp-more', 'aria-label': 'More for ' + x.e.text, onclick: ev => tpRowMenu(ev.currentTarget, x, t) }, '⋯'));
   if (x.it) tpDraggable(el, x);
   return el;
@@ -18440,7 +18442,6 @@ function fxCustomPop(anchor) {
 /* ---------- 4 · Today: Journal button ---------- */
 { const _tj = td3Journal; td3Journal = function (t) {
   const el = _tj.apply(this, arguments), open = el.querySelector && el.querySelector('.td3-nbopen');
-  if (open) open.after(h('button', { class: 'td3-nbopen td3-nbjn', title: 'Open the Journal section', onclick: () => openHub('journal') }, 'Journal'));
   return el;
 }; }
 
@@ -20764,7 +20765,7 @@ function pplPrep(p) {
 /* ---- Today: People card ---- */
 function pplToday() {
   if (!peopleList().length) return null;
-  const att = pplAttention(); if (!att.length) return null;
+  const att = pplAttention().filter(a => !(a.prep && (pplOneInfo(a.p).next || '9') <= todayStr())); if (!att.length) return null;
   return h('section', { class: 'td2-card ppl-td' }, h('header', null, h('h2', null, 'People'), h('span', { class: 'td2-sub' }, pplPl(att.length, 'thing', 'things') + ' to look at'), h('span', { class: 'hb-gap' }), hbBtn('Open People', () => { PPL.cur = null; PPL.prep = null; openHub('people'); })),
     h('div', { class: 'ppl-tdl' }, ...att.map(a => h('button', { class: 'ppl-nudge', onclick: () => { if (a.prep) { PPL.cur = a.p.id; PPL.prep = a.p.id; openHub('people'); } else pplOpen(a.p.id); } }, pplAv(a.p, 28), h('div', null, h('b', null, a.t), h('span', null, a.s))))));
 }
@@ -22751,6 +22752,124 @@ function wrpExport(id) {
   const run = async () => { const name = wrpFile(o); if (x.fmt === 'png') { const L = o.looks.filter(l => x.looks.includes(l.id) && pltHas(l)); if (!L.length) return toast('Pick a look that has a plot'); for (const l of L) { download(await pltPngBlob(wrpP(o, l, x), false), (prdTitle(o) + ' - ' + (l.name || 'Look')).replace(/[\\/:*?"<>|]+/g, ' ').trim() + '.png'); await new Promise(r => setTimeout(r, 350)); } return; }
     try { if (x.fmt === 'docx') { const B = await wrpWord(o, x); bg.closeOverlay(); await exportDocx(B, name); } else { bg.closeOverlay(); await wrpPrint(o, x); } o.rev = (o.rev || 0) + 1; save(); } catch (e) { toast('The export failed: ' + (e && e.message || e)); } };
   draw(); bg = modal([side, view]); bg.classList.add('xp-bg'); bg.querySelector('.modal').classList.add('xp-modal'); bg.closeOverlay = () => { removeEventListener('resize', soon); bg.remove(); }; addEventListener('resize', soon); paint();
+}
+
+/* ===== Release 47 · Today: what's on today, Workflow beside the planner, one-tap tasks ===== */
+
+/* ---- set report times are typed by hand: "7", "7:30", "5pm", "17:00" ---- */
+function td5Time(v, after) {
+  const m = String(v || '').trim().toLowerCase().match(/^(\d{1,2})(?:[:.](\d{2}))?\s*([ap])?\.?(?:m\.?)?(?![\d:])/); if (!m) return null;
+  let H = +m[1]; const M = +(m[2] || 0); if (H > 23 || M > 59) return null;
+  if (m[3]) { if (H > 12) return null; H = H % 12 + (m[3] === 'p' ? 12 : 0); }
+  else if (after != null) { if (H < 12 && H * 60 + M <= after) H += 12; }
+  else if (H >= 1 && H <= 3) H += 12;
+  return H * 60 + M;
+}
+/* today's shoots with a call time: [{ o, a, b, open }] in minutes; open = no wrap time to go by */
+function td5Shoots(t) {
+  const out = [];
+  for (const o of prods()) {
+    if (o.kind !== 'setreport' || o.date !== t || o.status === 'wrap' || !prdKept(o)) continue;
+    const a = td5Time(o.call); if (a == null) continue; let b = td5Time(o.wrap, a); const open = b == null || b <= a; if (open) b = a + 60;
+    out.push({ o, a, b: Math.min(b, 24 * 60), open });
+  }
+  return out.sort((x, y) => x.a - y.a);
+}
+
+/* ---- the "On today" list ---- */
+const TD5_OK = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>';
+function td5Items(t) {
+  const L = [], ago = d => Math.round((parseYmd(t) - parseYmd(d)) / 864e5), when = d => d === t ? 'due today' : pplPl(ago(d), 'day', 'days') + ' late';
+  const proj = o => prdProj(o) ? refInfo(o.proj).title : '';
+  for (const o of prods()) {
+    if (!prdKept(o)) continue;
+    if (o.kind === 'setreport') {
+      if (o.date === t && o.status !== 'wrap') L.push({ ic: 'cam', rank: 0, at: td5Time(o.call) ?? 1440, b: prdTitle(o), s: ['Shoot', o.call ? 'call ' + o.call : '', o.place].filter(Boolean).join(' · '), btn: 'Open', go: () => prdOpen(o.id) });
+      continue;
+    }
+    if (o.status === 'filed') continue;
+    const open = () => prdOpen(o.id);
+    for (const d of o.dates || []) {
+      if (!d.date || d.done || d.date > t) continue; const T = PRD_DT[d.type] || PRD_DT.prep;
+      if (d.type === 'shoot') { if (d.date === t && !(d.ref && prdById(d.ref)) && !prods().some(x => x.kind === 'setreport' && x.proj === o.proj && x.date === t)) L.push({ ic: 'cam', rank: 0, at: 1440, b: d.text || proj(o) || 'Shoot day', s: 'Shoot day · no set report yet', btn: 'Open', go: open }); continue; }
+      L.push({ ic: 'clock', rank: d.date < t ? 1 : 2, at: -ago(d.date), bad: d.date < t, b: d.text || T[0], s: T[0] + ' ' + when(d.date) + (proj(o) ? ' · ' + proj(o) : ''), btn: 'Open', go: open });
+    }
+    for (const s of o.stake || []) if (s.st === 'sent' && s.date && s.date <= t) L.push({ ic: 'ok', rank: s.date < t ? 1 : 2, at: -ago(s.date), bad: s.date < t, b: prdName(s) + (s.what ? ': ' + s.what : ''), s: 'Approval ' + when(s.date) + (proj(o) ? ' · ' + proj(o) : ''), btn: 'Open', go: open });
+  }
+  for (const p of pplActive()) { pplNorm2(p); const o = pplOneInfo(p); if (o.next && o.next <= t) L.push({ ic: 'user', rank: o.late ? 1 : 3, at: -o.late, bad: !!o.late, b: p.name, s: o.late ? '1:1 ' + pplPl(o.late, 'day', 'days') + ' overdue' : '1:1 due today', btn: 'Prep', go: () => { PPL.cur = p.id; PPL.prep = p.id; openHub('people'); } }); }
+  return L.sort((a, b) => a.rank - b.rank || a.at - b.at);
+}
+function td5List(t) {
+  const L = td5Items(t), max = 5, all = !!S.td5All, show = all || L.length <= max + 1 ? L : L.slice(0, max);
+  const row = i => h('li', { class: 'td5-li' + (i.bad ? ' bad' : '') }, i.ic === 'ok' ? h('span', { class: 'wsp-i', html: TD5_OK }) : prdIco(i.ic, 18), h('div', { title: i.b + ' · ' + i.s }, h('b', null, i.b), h('span', null, i.s)), h('button', { class: 'hb-btn', 'aria-label': i.btn + ': ' + i.b, onclick: i.go }, i.btn));
+  return h('section', { class: 'td2-card td5-on', 'aria-label': 'On today' }, h('h2', null, 'On today'),
+    L.length ? h('ul', null, ...show.map(row)) : h('p', { class: 'td5-none' }, 'No shoots, approvals or 1:1s today.'),
+    show.length < L.length || all && L.length > max + 1 ? h('button', { class: 'td5-more', 'aria-expanded': String(all), onclick: () => { S.td5All = !all; hbRender(); } }, all ? 'Show fewer' : `Show ${L.length - show.length} more`) : null);
+}
+
+/* ---- Workflow: a tall card beside the planner, a short one on narrow screens ---- */
+{ const _tf = tdFlow; tdFlow = function (t) {
+  const el = _tf.apply(this, arguments), dial = el.querySelector('.td2-dial'), steps = el.querySelector('.td2-steps'), go = el.querySelector('.td2-go'); if (!dial || !steps) return el;
+  const next = dial.querySelector('.td2-dc b')?.textContent || '';
+  el.classList.add('td5-flow'); el.replaceChildren(...[h('h2', null, 'Workflow'), dial, h('div', { class: 'td5-nx', 'aria-hidden': 'true' }, h('span', null, next === '✓' ? 'Workflow' : 'Next step'), h('b', null, next === '✓' ? 'All clear' : next)), steps, go].filter(Boolean));
+  for (const s of steps.children) { const l = s.querySelector('span')?.lastChild; if (l && l.nodeType === 3) { const m = l.textContent.match(/^(\d · )(.*)$/); if (m) l.replaceWith(h('u', null, m[1]), m[2]); } }
+  return el;
+}; }
+
+/* ---- shoots on the timeline ---- */
+{ const _r = tpRange; tpRange = function (t) { let [a, b] = _r.apply(this, arguments); for (const s of td5Shoots(t)) { a = Math.min(a, Math.floor(s.a / 60)); b = Math.max(b, Math.min(24, Math.ceil(s.b / 60))); } return [a, b]; }; }
+{ const _f = tpFree; tpFree = function (t) {
+  let gaps = _f.apply(this, arguments);
+  for (const s of td5Shoots(t)) gaps = gaps.flatMap(([a, b]) => s.b <= a || s.a >= b ? [[a, b]] : [[a, s.a], [s.b, b]]);
+  return gaps.filter(([a, b]) => b - a >= 15);
+}; }
+/* open start times for a task, skipping other blocks and shoots */
+function td5Free(t, len, n) {
+  const busy = [...plBlocks(t).map(({ it }) => [plMin(it.block.start), plMin(it.block.start) + it.block.mins]), ...td5Shoots(t).map(s => [s.a, s.b])], out = [];
+  let m = Math.max(PLAN.from, t === todayStr() ? Math.ceil(tpNowM() / 15) * 15 : 9 * 60);
+  for (; m + len <= PLAN.to && out.length < n; m += 15) if (!busy.some(([a, b]) => m < b && m + len > a)) { out.push(m); m += len - 15; }
+  return out;
+}
+{ const _r = tpRibbon; tpRibbon = function (t) {
+  const w = _r.apply(this, arguments), rib = w.querySelector('.tp-rib'), [H0, H1] = tpRange(t), span = (H1 - H0) * 60, pct = m => ((m - H0 * 60) / span * 100).toFixed(3) + '%', first = rib.querySelector('.tp-blk');
+  const shoots = td5Shoots(t);
+  /* a block that runs into a shoot gets a solid fill, so both stay readable; the shortest gaps show only the plus */
+  if (shoots.length) { const els = rib.querySelectorAll('.tp-blk'); plBlocks(t).forEach(({ it }, i) => { const a = plMin(it.block.start), b = a + it.block.mins; if (els[i] && shoots.some(s => s.a < b && s.b > a)) els[i].classList.add('td5-ov'); }); }
+  tpFree(t, H0, H1).forEach(([a, b], i) => { if (b - a < 30) rib.querySelectorAll('.tp-gap')[i]?.querySelector('span:not(.tp-i)')?.remove(); });
+  for (const s of shoots) {
+    const lab = `${prdTitle(s.o)}, shoot, call ${s.o.call}${s.open ? '' : ', wrap ' + s.o.wrap}`;
+    const el = h('button', { class: 'td5-shoot' + (s.open ? ' open' : ''), title: lab, 'aria-label': lab, style: { left: pct(s.a), width: `calc(${pct(s.b)} - ${pct(s.a)} - 2px)` }, onclick: () => prdOpen(s.o.id) }, h('b', null, prdTitle(s.o)), h('span', null, ['Call ' + s.o.call, s.open ? '' : 'wrap ' + s.o.wrap, s.o.place].filter(Boolean).join(' · ')));
+    if (first) first.before(el); else rib.append(el);
+  }
+  return w;
+}; }
+
+/* ---- Top 3 suggests what is most urgent; Up next completes in one tap ---- */
+function td5Suggest(t, rows) { return tpSort(rows.filter(x => !x.top && !x.placed && (x.urg === 'overdue' || x.urg === 'today'))); }
+function td5SugCard(x, t, pick) {
+  const late = x.urg === 'overdue', n = late ? Math.round((parseYmd(t) - parseYmd(x.e.due)) / 864e5) : 0;
+  const el = h('div', { class: 'td5-sug' }, h('button', { class: 'td5-sugt', title: 'Choose a different task', 'aria-label': `Suggested: ${x.e.text}. Choose a different task`, onclick: pick }, h('b', null, x.e.text), h('span', null, 'Suggested · ', h('em', { class: late ? 'late' : '' }, late ? pplPl(n, 'day', 'days') + ' late' : 'due today'))),
+    h('button', { class: 'td5-add', 'aria-label': 'Add to Top 3: ' + x.e.text, onclick: () => tpTopAdd(t, x.e.key) }, 'Add'));
+  tpDraggable(el, x); return el;
+}
+function td5Done(x, btn) {
+  btn.classList.add('on'); btn.replaceChildren(tpI('chk')); btn.disabled = true;
+  setTimeout(() => { entryMove(x.e.key, 'done'); hbRender(); toast('Completed', 5000, { action: { label: 'Undo', fn: () => { undo(); if (hbOpen() === 'today') hbRender(); } } }); }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 220);
+}
+
+/* ---- page: On today + Workflow beside the planner ---- */
+{ const _th = tdHome; tdHome = function (ov) {
+  const r = _th.apply(this, arguments);
+  try {
+    const main = ov.querySelector('.td2-main'), pl = main && main.querySelector(':scope > .td2-planner'), fl = main && main.querySelector(':scope > .td2-flow');
+    if (pl && fl) { const g = h('div', { class: 'td5-g' }); pl.before(g); g.append(pl, h('div', { class: 'td5-rail' }, td5List(todayStr()), fl)); }
+  } catch (e) { console.warn('today layout', e); }
+  return r;
+}; }
+
+function td5Booked(t) {
+  const R = [...plBlocks(t).map(({ it }) => [plMin(it.block.start), plMin(it.block.start) + it.block.mins]), ...td5Shoots(t).filter(s => !s.open).map(s => [s.a, s.b])].sort((a, b) => a[0] - b[0]);
+  let sum = 0, end = -1; for (const [a, b] of R) { if (b > end) sum += b - Math.max(a, end); end = Math.max(end, b); } return sum;
 }
 
 init().then(() => { try { tagUpgrade41(); } catch (_) { } const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });
