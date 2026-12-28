@@ -11047,7 +11047,7 @@ for (const fn of ['openBoard', 'openPage', 'openTasksView', 'openNotesView', 'op
 {
   const o = renderToolbar; renderToolbar = function () {
     const r = o.apply(this, arguments); const tb = $('#toolbar');
-    if (tb && mhPhone() && !tb.querySelector('.tb-back') && !tb.querySelector('.mh-dockhome')) {
+    if (tb && mhPhone() && !document.body.classList.contains('nobar') && !tb.querySelector('.tb-back') && !tb.querySelector('.mh-dockhome')) {
       const b = h('button', { class: 'tool mh-dockhome', 'aria-label': 'Home', onclick: () => showHome('home') }, h('span', { class: 'ti' }, mhSvg('home')), h('span', { class: 'tl-lab' }, 'Home'));
       tb.prepend(b, h('div', { class: 'tb-sep' }));
     }
@@ -14130,20 +14130,6 @@ const NOBAR_MQ = matchMedia('(max-width:760px), (max-width:1024px) and (orientat
 function nbIcon(d) { return `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`; }
 function nbApply() {
   const on = NOBAR_MQ.matches; document.body.classList.toggle('nobar', on);
-  let f = $('#nbFloat');
-  if (on && !f) {
-    const more = h('button', { class: 'nb-b', 'aria-label': 'More', title: 'More', html: nbIcon('<circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/>') });
-    more.onclick = e => { e.stopPropagation(); showMenuAt(more, [
-      { label: 'Open tabs…', fn: () => setTimeout(() => tabAll(more), 0) },
-      { label: 'Undo', fn: () => undo() }, { label: 'Redo', fn: () => redo() }, '-',
-      { label: 'Capture' + (nvInboxCount() ? ` (${nvInboxCount()})` : ''), fn: () => openHub('capture') },
-      { label: 'Settings', fn: () => openSettings() }]); };
-    f = h('div', { id: 'nbFloat' },
-      h('button', { class: 'nb-b', 'aria-label': 'Open sidebar', title: 'Menu', html: nbIcon('<path d="M4 7h16M4 12h16M4 17h16"/>'), onclick: () => toggleSidebar(isMobileSb() ? true : undefined) }),
-      h('span', { class: 'nb-gap' }),
-      h('button', { class: 'nb-b', 'aria-label': 'Search', title: 'Search', html: nbIcon('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>'), onclick: () => $('#btnSearch')?.click() }), more);
-    document.body.append(f);
-  } else if (!on && f) f.remove();
   document.documentElement.style.setProperty('--navtop', on ? '0px' : Math.round(($('#topbar')?.getBoundingClientRect().bottom) || 77) + 'px');
 }
 NOBAR_MQ.addEventListener('change', () => { nbApply(); if (typeof hbOpen === 'function' && hbOpen()) hbRender(); });
@@ -22871,5 +22857,197 @@ function td5Booked(t) {
   const R = [...plBlocks(t).map(({ it }) => [plMin(it.block.start), plMin(it.block.start) + it.block.mins]), ...td5Shoots(t).filter(s => !s.open).map(s => [s.a, s.b])].sort((a, b) => a[0] - b[0]);
   let sum = 0, end = -1; for (const [a, b] of R) { if (b > end) sum += b - Math.max(a, end); end = Math.max(end, b); } return sum;
 }
+
+/* ===== Release 48 · phones + iPad portrait: bottom bar, + button, Menu sheet, board tools ===== */
+const BN_ON = () => document.body.classList.contains('nobar');
+const BN_SV = {
+  plus: '<path d="M12 5v14M5 12h14"/>', menu: '<path d="M4 7h16M4 12h16M4 17h16"/>', back: '<path d="M15 5l-7 7 7 7"/>', note: '<path d="M5 4h14v11l-5 5H5z"/><path d="M14 20v-5h5M9 9h6"/>', task: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/>',
+  link: '<path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1"/><path d="M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1"/>', photo: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M4 18l5-4 4 3 3-3 4 4"/>', journal: '<path d="M6 3h12v18H6z"/><path d="M10 3v18M13 8h3"/>',
+  line: '<circle cx="6" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M7.5 16.5l9-9"/>', more: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>', search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>', gear: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
+  undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>', redo: '<path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/>', chev: '<path d="M6 9l6 6 6-6"/>', cal: '<rect x="4" y="5" width="16" height="16" rx="2"/><path d="M8 3v4M16 3v4M4 11h16"/>', tree: '<path d="M5 4v14h6M5 9h6"/><rect x="11" y="6" width="8" height="6" rx="1.5"/><rect x="11" y="15" width="8" height="6" rx="1.5"/>'
+};
+const bnI = k => h('span', { class: 'bn-i', html: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${BN_SV[k]}</svg>` });
+const bnNav = k => h('span', { class: 'bn-i', html: k === 'tasks' ? ICON.todo : k === 'focus' ? ICON.timer : k === 'notes' ? ICON.note : nvIcon(k) });
+const BN = { type: 'task', text: '', due: '', dest: undefined, hid: false, sheet: null };
+
+/* ---- where are we ---- */
+const bnOver = () => $('.dashview,.tasksview,.pv-wrap,.dbfull,.m-home');
+const bnOnBoard = () => !bnOver();
+function bnActive() {
+  const k = hbOpen(); if ($('.pv-wrap,.dbfull')) return '';
+  if (k === 'today') return 'today'; if ($('.tasksview')) return 'tasks'; if (k === 'projects') return 'projects';
+  if (k === 'ws') return wsKind(wsUI.key) === 'projects' ? 'projects' : 'menu'; if (k === 'prodv') { const o = prdById(PRD.id); return o && prdProj(o) ? 'projects' : 'menu'; }
+  return 'menu';
+}
+/* the project or area on screen, if any */
+function bnHere() {
+  if ($('.pv-wrap') && S.pageId) return tpProj({ pid: S.pageId });
+  const k = hbOpen(); if (k === 'ws' && refExists(wsUI.key)) return wsUI.key;
+  if (k === 'prodv') { const o = prdById(PRD.id); return o ? prdProj(o) : null; }
+  if (bnOnBoard()) return wsUI.boardMode && refExists(wsUI.boardMode) ? wsUI.boardMode : tpProj({ boardId: S.boardId });
+  return null;
+}
+function bnGo(k) {
+  bnClose();
+  if (k === bnActive() && ['today', 'tasks', 'projects'].includes(k) && hbOpen() !== 'ws' && hbOpen() !== 'prodv') { const s = [...document.querySelectorAll('.dashview *,.tasksview *')].find(e => e.scrollTop > 0 && e.clientHeight > innerHeight * .4); if (s) s.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+  if (k === 'notes') { closePageView(); openNotesView(); scheduleSidebar(); } else tdGo(k);
+}
+
+/* ---- the bar ---- */
+function bnBar() {
+  const b = (k, l, ic, fn) => h('button', { 'data-bn': k, onclick: fn || (() => bnGo(k)) }, ic, h('span', null, l));
+  return h('nav', { id: 'bnBar', 'aria-label': 'Main' }, h('div', { class: 'bn-five' }, b('today', 'Today', bnNav('today')), b('tasks', 'Tasks', bnNav('tasks')),
+    h('button', { class: 'bn-add', 'aria-label': 'Add', onclick: () => bnAdd() }, bnI('plus')), b('projects', 'Projects', bnNav('projects')), b('menu', 'Menu', bnI('menu'), () => bnMenu())));
+}
+const BN_COVER = '.modal-bg,.lightbox,.docedit,.lplt,.present-exit,#lockscreen,.guide';
+let bnQ = 0, bnMode = null;
+function bnSync() {
+  const on = BN_ON(); let bar = $('#bnBar');
+  if (!on) { bar?.remove(); bnClose(); document.body.classList.remove('bn-on', 'bn-board', 'bn-away'); if (bnMode) { bnMode = null; try { renderToolbar(); } catch (_) { } } return; }
+  if (!bar) { bar = bnBar(); document.body.append(bar); }
+  const board = bnOnBoard(), cover = !!$(BN_COVER), cl = document.body.classList;
+  cl.toggle('bn-on', !board && !cover); cl.toggle('bn-board', board);
+  const a = bnActive(); for (const x of bar.querySelectorAll('[data-bn]')) { const is = x.dataset.bn === a; x.classList.toggle('on', is); is ? x.setAttribute('aria-current', 'page') : x.removeAttribute('aria-current'); }
+  const m = board ? 'b' : 'n'; if (bnMode !== m) { bnMode = m; cl.remove('bn-away'); if (board) try { renderToolbar(); } catch (_) { } }
+}
+function bnSoon() { if (bnQ) return; bnQ = requestAnimationFrame(() => { bnQ = 0; if (ST) bnSync(); }); }
+new MutationObserver(bnSoon).observe(document.body, { childList: true });
+NOBAR_MQ.addEventListener('change', bnSoon);
+{ const _hr = hbRender; hbRender = function () { const r = _hr.apply(this, arguments); bnSoon(); return r; }; }
+/* slides away while scrolling down, returns on the way up and at either end */
+{
+  const last = new WeakMap();
+  document.addEventListener('scroll', e => {
+    const s = e.target; if (!BN_ON() || !s || s.nodeType !== 1 || s.clientHeight < innerHeight * .45 || !s.closest('.dashview,.tasksview,.pv-wrap,.dbfull')) return;
+    const y = s.scrollTop, p = last.get(s); if (p == null) { last.set(s, y); return; }
+    const end = y + s.clientHeight >= s.scrollHeight - 40; if (y < 40 || end) { last.set(s, y); document.body.classList.remove('bn-away'); return; }
+    if (Math.abs(y - p) < 10) return; last.set(s, y); document.body.classList.toggle('bn-away', y > p);
+  }, true);
+}
+/* out of the way while the on-screen keyboard is up */
+if (window.visualViewport) { const f = () => { const v = visualViewport, gap = Math.max(0, innerHeight - v.height - v.offsetTop); document.body.classList.toggle('bn-kb', innerHeight - v.height > 120); document.documentElement.style.setProperty('--bnkb', Math.round(gap) + 'px'); }; visualViewport.addEventListener('resize', f); visualViewport.addEventListener('scroll', f); }
+
+/* ---- sheets ---- */
+function bnClose() { const s = BN.sheet; if (!s) return; BN.sheet = null; document.removeEventListener('keydown', s.key, true); s.el.remove(); s.dim.remove(); if (s.from && s.from.isConnected) s.from.focus({ preventScroll: true }); }
+function bnSheet(label, ...kids) {
+  closeTransient(); bnClose(); const from = document.activeElement;
+  const grab = h('button', { class: 'bn-grab', 'aria-label': 'Close ' + label, onclick: bnClose }), el = h('section', { class: 'bn-sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': label }, grab, ...kids), dim = h('div', { class: 'bn-dim', onclick: bnClose });
+  let y0 = null, d = 0; grab.addEventListener('pointerdown', e => { y0 = e.clientY; d = 0; try { grab.setPointerCapture(e.pointerId); } catch (_) { } });
+  grab.addEventListener('pointermove', e => { if (y0 == null) return; d = Math.max(0, e.clientY - y0); el.style.transform = d ? `translateY(${d}px)` : ''; });
+  const up = () => { if (y0 == null) return; y0 = null; if (d > 70) bnClose(); else el.style.transform = ''; }; grab.addEventListener('pointerup', up); grab.addEventListener('pointercancel', up);
+  const key = e => {
+    if ($('.menu,.pop,.gs-bg,.modal-bg')) return;
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); bnClose(); }
+    if (e.key === 'Tab') { const f = [...el.querySelectorAll('button,input,textarea')].filter(x => !x.disabled && x.offsetParent), i = f.indexOf(document.activeElement); if (e.shiftKey && i <= 0) { e.preventDefault(); f.at(-1).focus(); } else if (!e.shiftKey && (i === f.length - 1 || i < 0)) { e.preventDefault(); f[0].focus(); } }
+  };
+  document.addEventListener('keydown', key, true); document.body.append(dim, el); BN.sheet = { el, dim, key, from }; return el;
+}
+
+/* ---- Menu ---- */
+const BN_GRID = [['today', 'Today'], ['capture', 'Capture'], ['projects', 'Projects'], ['areas', 'Areas'], ['tasks', 'Tasks'], ['plan', 'Plan'], ['focus', 'Focus'], ['habits', 'Habits'], ['journal', 'Journal'], ['notes', 'Notes'], ['people', 'People'], ['resources', 'Resources'], ['review', 'Review'], ['map', 'Map'], ['archives', 'Archives']];
+function bnMenu() {
+  const cur = $('.notesview') ? 'notes' : $('.focusview') ? 'focus' : $('.tasksview') ? 'tasks' : hbOpen(), n = nvInboxCount(), rec = fxRecent().slice(0, 3);
+  const act = fn => () => { bnClose(); fn(); };
+  const ur = (k, l, fn, dis) => h('button', { class: 'bn-chip', disabled: dis ? '' : null, onclick: () => { fn(); bnMenu(); } }, bnI(k), l);
+  const el = bnSheet('Menu',
+    h('button', { class: 'bn-find', onclick: act(() => fxOpen(null)) }, bnI('search'), 'Find or create anything'),
+    ctxBar(),
+    rec.length ? h('div', null, h('h2', { class: 'bn-l' }, 'Jump back in'), ...rec.map(r => h('button', { class: 'bn-r', onclick: act(() => { const k = paraKindOf(r.key); k ? wsOpen(r.key) : r.open ? r.open() : openRef(r.key); }) }, h('b', null, r.title), h('span', null, r.meta)))) : null,
+    h('div', { class: 'bn-grid' }, ...BN_GRID.map(([k, l]) => h('button', { class: k === cur ? 'on' : '', 'aria-current': k === cur ? 'page' : null, onclick: () => bnGo(k) }, bnNav(k), l, k === 'capture' && n ? h('em', { 'aria-label': n + ' waiting' }, String(n)) : null)),
+      h('button', { onclick: act(() => openSettings()) }, bnI('gear'), 'Settings')),
+    h('div', { class: 'bn-row' }, ur('undo', 'Undo', () => undo(), !S.hist.length), ur('redo', 'Redo', () => redo(), !S.fut.length), h('span', { class: 'hb-gap' }), h('button', { class: 'bn-chip', onclick: act(() => toggleSidebar(true)) }, bnI('tree'), 'Boards & pages')));
+  return el;
+}
+/* a new context or tag keeps the Menu open and up to date */
+{ const _cs = ctxSet; ctxSet = function () { const r = _cs.apply(this, arguments); if (BN.sheet && BN.sheet.el.querySelector('.ctx-bar')) bnMenu(); return r; }; }
+
+/* ---- + ---- */
+const BN_TYPES = [['task', 'Task', 'What needs doing?'], ['note', 'Note', 'Write a note'], ['link', 'Link', 'Paste a link'], ['photo', 'Photo', ''], ['journal', 'Journal', 'What’s on your mind?']];
+const bnDestOk = k => !!k && refExists(k) && !!wsBoardId(k);
+function bnAdd() {
+  const here = bnHere(); BN.dest = bnDestOk(here) ? here : null; bnAddDraw(true);
+}
+function bnAddDraw(fresh) {
+  const t = todayStr(), T = BN_TYPES.find(x => x[0] === BN.type) || BN_TYPES[0], tall = BN.type === 'note' || BN.type === 'journal';
+  const inp = BN.type === 'photo' ? null : h(tall ? 'textarea' : 'input', { class: 'bn-in' + (tall ? ' tall' : ''), type: tall ? null : 'text', rows: tall ? '4' : null, inputmode: BN.type === 'link' ? 'url' : null, enterkeyhint: tall ? null : 'done', placeholder: T[2], 'aria-label': T[1] });
+  if (inp) { inp.value = BN.text; inp.addEventListener('input', () => { BN.text = inp.value; err.textContent = ''; }); inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && (!tall || e.metaKey || e.ctrlKey)) { e.preventDefault(); add(); } }); }
+  const err = h('p', { class: 'bn-err', role: 'alert' });
+  const dest = h('button', { class: 'bn-chip bn-dest', 'aria-label': 'Goes to ' + (BN.dest ? refInfo(BN.dest).title : 'Capture') + '. Change', onclick: e => { e.stopPropagation(); const go = k => () => { BN.dest = k; bnAddDraw(); }, L = kind => nvItems(kind).filter(bnDestOk).map(k => ({ label: refInfo(k).title, check: BN.dest === k, fn: go(k) })), p = L('projects'), a = L('areas');
+    showMenuAt(dest, [{ label: 'Capture', check: !BN.dest, fn: go(null) }, ...(p.length ? ['-', { info: 'Projects' }, ...p] : []), ...(a.length ? ['-', { info: 'Areas' }, ...a] : [])]); } }, bnNav(BN.dest ? wsKind(BN.dest) === 'areas' ? 'areas' : 'projects' : 'capture'), h('span', null, BN.dest ? refInfo(BN.dest).title : 'Capture'), bnI('chev'));
+  const due = (l, v) => h('button', { class: 'bn-chip' + (BN.due === v ? ' on' : ''), 'aria-pressed': String(BN.due === v), onclick: () => { BN.due = BN.due === v ? '' : v; bnAddDraw(); } }, l);
+  const other = BN.due && BN.due !== t && BN.due !== addDays(t, 1);
+  const pick = h('button', { class: 'bn-chip' + (other ? ' on' : ''), 'aria-label': 'Pick a due date', onclick: e => { e.stopPropagation(); prdDate(pick, 'Due', BN.due, v => { BN.due = v || ''; bnAddDraw(); }); } }, bnI('cal'), other ? dueLabel(BN.due, t) : 'Date');
+  const add = () => bnSave(err, inp);
+  const el = bnSheet('Add', h('div', { class: 'bn-types', role: 'group', 'aria-label': 'What to add' }, ...BN_TYPES.map(([k, l]) => h('button', { class: 'bn-chip' + (k === BN.type ? ' on' : ''), 'aria-pressed': String(k === BN.type), onclick: () => { BN.type = k; bnAddDraw(true); } }, bnI(k), l))),
+    inp || h('button', { class: 'bn-find bn-pick', onclick: add }, bnI('photo'), 'Take or choose a photo'), err,
+    BN.type === 'journal' ? h('p', { class: 'bn-hint' }, 'Goes to today’s journal') : h('div', { class: 'bn-row' }, dest),
+    inp ? h('div', { class: 'bn-row' }, ...(BN.type === 'task' ? [due('Today', t), due('Tomorrow', addDays(t, 1)), pick] : []), h('button', { class: 'bn-go', onclick: add }, 'Add')) : null);
+  el.classList.add('bn-addsheet'); if (inp) { inp.focus({ preventScroll: true }); try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (_) { } }
+  return el;
+}
+function bnRefresh(cid) { if (cid) refreshTaskViews([cid]); if (hbOpen()) hbRender(); if ($('.notesview')) renderNVBody(); scheduleSidebar(); }
+function bnSave(err, inp) {
+  const v = (BN.text || '').trim(), key = BN.dest && bnDestOk(BN.dest) ? BN.dest : null, bk = key && 'b:' + wsBoardId(key), where = key ? refInfo(key).title : 'Capture', html = esc(v).replace(/\n/g, '<br>');
+  const fail = m => { err.textContent = m; if (inp) inp.focus(); };
+  const done = what => { BN.text = ''; BN.due = ''; bnClose(); toast(`${what} added to ${where}`, 4000, { action: { label: 'Undo', fn: () => { undo(); bnRefresh(); } } }); };
+  if (BN.type === 'photo') return pickFiles('image/*', async files => { bnClose(); if (bk) await wsAddFiles(bk, files); else { await hbFiles(files); hbUI.detail = false; } bnRefresh(); toast(`${files.length === 1 ? 'Photo' : files.length + ' photos'} added to ${where}`); });
+  if (!v) return fail(BN.type === 'task' ? 'Type the task first' : BN.type === 'link' ? 'Paste a link first' : 'Write something first');
+  if (BN.type === 'task') {
+    let it, cid; const due = BN.due;
+    if (key) { it = wsAddTask(key, v); if (!it) return; } else { checkpoint(); const c = ensureInbox(); it = newTask(v); c.data.items.push(it); c.updatedAt = now(); cid = c.id; }
+    if (due) it.due = due; save(); done('Task'); renderBoard(); return bnRefresh(cid || findTask(it.id)?.card.id);
+  }
+  if (BN.type === 'note') { if (bk) wsAddCard(bk, 'note', { html }); else { checkpoint(); hbAdd('note', { html }); } done('Note'); return bnRefresh(); }
+  if (BN.type === 'link') {
+    const u = normUrl(v); if (!u || !isUrl(u)) return fail('That doesn’t look like a link'); let c;
+    if (bk) c = wsAddCard(bk, 'link', { url: u, title: hostOf(u) }); else { checkpoint(); c = hbAdd('link', { url: u, title: hostOf(u) }); } if (c) fetchPreview(c.id); done('Link'); return bnRefresh();
+  }
+  const t = todayStr(), fresh = !jnEntry(t); checkpoint(); const p = jnEnsure(t), lb = p.blocks.at(-1);
+  if (lb && lb.type === 'text' && !strip(lb.html || '').trim()) lb.html = html; else p.blocks.push(nb('text', html)); p.updatedAt = now(); save(); if (fresh) renderBoard();
+  BN.text = ''; bnClose(); toast('Added to today’s journal', 4000, { action: { label: 'Undo', fn: () => { undo(); bnRefresh(); } } }); bnRefresh();
+}
+
+/* ---- boards: the bar turns into the tools ---- */
+function bnBack() {
+  const k = wsUI.boardMode; if (k && refExists(k)) { wsUI.boardMode = null; return wsOpen(k, null, 'overview'); }
+  const b = ST.boards[S.boardId], p = b && b.parentId && ST.boards[b.parentId]; if (!p || p.id === ST.rootId) return tdGo('today');
+  const w = [...nvItems('projects'), ...nvItems('areas')].find(x => wsBoardId(x) === p.id); if (w) return wsEnterBoard(w); openBoard(p.id);
+}
+function bnTools() {
+  const make = (k, l, ic) => { closeTransient(); bnClose(); if (k === 'line' || k === 'draw') return setTool(k); const pt = centerPt(k); createAt(k, pt.x, pt.y); };
+  const T = [...MAIN_TOOLS, ...MORE_TOOLS].filter(t => t.k && !['note', 'todo', 'line', 'image', 'more'].includes(t.k)), act = fn => () => { bnClose(); fn(); };
+  bnSheet('More tools', h('h2', { class: 'bn-l' }, 'Add to this board'), h('div', { class: 'bn-grid' }, ...T.map(t => h('button', { onclick: () => make(t.k) }, h('span', { class: 'bn-i', html: ICON[t.icon] || '' }), t.label))),
+    h('div', { class: 'bn-row' }, h('button', { class: 'bn-chip', disabled: S.hist.length ? null : '', onclick: () => { undo(); bnTools(); } }, bnI('undo'), 'Undo'), h('button', { class: 'bn-chip', disabled: S.fut.length ? null : '', onclick: () => { redo(); bnTools(); } }, bnI('redo'), 'Redo'), h('span', { class: 'hb-gap' }), h('button', { class: 'bn-chip', onclick: act(() => bnMenu()) }, bnI('menu'), 'Menu')));
+}
+{ const _rt = renderToolbar; renderToolbar = function () {
+  const r = _rt.apply(this, arguments), tb = $('#toolbar'); if (!tb) return r; const sel = !!tb.querySelector('.tb-back'); tb.classList.toggle('bn-tb', BN_ON() && !sel); tb.classList.toggle('bn-ctx', BN_ON() && sel);
+  if (!BN_ON() || sel) return r;
+  const tool = (k, l, ic) => { const b = mainToolBtn({ k, label: l, icon: 'note' }); b.replaceChildren(bnI(ic), h('span', { class: 'tl-lab' }, l)); return b; };
+  tb.replaceChildren(h('button', { class: 'tool bn-back', 'aria-label': 'Back', onclick: () => bnBack() }, bnI('back'), h('span', { class: 'tl-lab' }, 'Back')),
+    tool('note', 'Note', 'note'), tool('todo', 'To-do', 'task'), tool('image', 'Photo', 'photo'), tool('line', 'Line', 'line'), h('button', { class: 'tool', onclick: () => bnTools() }, bnI('more'), h('span', { class: 'tl-lab' }, 'More')));
+  return r;
+}; }
+
+/* ---- projects + areas: one row on top, one ⋯ ---- */
+function bnWsMore(btn, key) {
+  const _sm = showMenuAt, onB = bnOnBoard(); const pre = [{ label: 'Edit…', fn: () => wsEdit(key) }, { label: 'Add…', fn: () => setTimeout(() => wsNewMenu(btn, key), 0) }, { label: 'Switch to…', fn: () => setTimeout(() => wsSwitch(btn), 0) }, onB ? { label: 'Full screen', fn: () => { wsUI.full = true; wsStripSync(); dispatchEvent(new Event('resize')); } } : null, '-'].filter(Boolean);
+  showMenuAt = (b, items) => _sm(b, [...pre, ...items.filter(i => !(i && i.label && /^(Search…|Undo|Redo)/.test(i.label))).filter((i, n, L) => !(i === '-' && (n === 0 || L[n - 1] === '-')))]); try { wsMoreMenu(btn, key); } finally { showMenuAt = _sm; }
+}
+const bnMoreBtn = key => { const b = h('button', { class: 'bn-tb1', 'aria-label': 'More options', onclick: e => { e.stopPropagation(); bnWsMore(b, key); } }, bnI('more')); return b; };
+{ const _wh = wsHeader; wsHeader = function (key) {
+  const el = _wh.apply(this, arguments); if (!BN_ON()) return el; const top = el.querySelector('.wsp-top'); if (!top) return el;
+  const area = wsKind(key) === 'areas', par = !area && pjArea(key), hub = area ? 'areas' : 'projects';
+  top.replaceWith(h('div', { class: 'bn-top' }, h('button', { class: 'bn-tb1 bn-up', 'aria-label': 'Back to ' + NV_NAME[hub], onclick: () => openHub(hub) }, bnI('back'), NV_NAME[hub]), h('span', { class: 'hb-gap' }), par ? h('button', { class: 'bn-par', title: 'Open the area', onclick: () => wsOpen(par) }, refInfo(par).title) : null, bnMoreBtn(key)));
+  return el;
+}; }
+{ const _ws = wsStrip; wsStrip = function (key) {
+  const el = _ws.apply(this, arguments); if (!BN_ON()) return el; const row = el.querySelector('.wsp-srow'), tabs = el.querySelector('.wsp-tabs'); if (!row || !tabs) return el;
+  const sw = h('button', { class: 'bn-tb1 bn-sw', 'aria-label': 'Switch area or project. Now ' + refInfo(key).title, onclick: e => { e.stopPropagation(); wsSwitch(sw); } }, h('span', null, refInfo(key).title), bnI('chev'));
+  row.replaceWith(h('div', { class: 'bn-strip' }, h('div', { class: 'bn-top' }, sw, h('span', { class: 'hb-gap' }), bnMoreBtn(key)), tabs)); return el;
+}; }
+{ const _ss = wsStripSync; wsStripSync = function () { const r = _ss.apply(this, arguments); bnSoon(); const on = $('#wsStrip .wsp-tabs .on'); if (BN_ON() && on) on.scrollIntoView({ block: 'nearest', inline: 'center' }); return r; }; }
+
+/* the floating buttons and the orange Home button are gone */
+mhFab = function () { if (mhFabEl) { mhFabEl.remove(); mhFabEl = null; } };
 
 init().then(() => { try { tagUpgrade41(); } catch (_) { } const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });
