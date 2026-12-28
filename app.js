@@ -23050,4 +23050,114 @@ const bnMoreBtn = key => { const b = h('button', { class: 'bn-tb1', 'aria-label'
 /* the floating buttons and the orange Home button are gone */
 mhFab = function () { if (mhFabEl) { mhFabEl.remove(); mhFabEl = null; } };
 
+/* ===================== Release 49: restore that checks itself ===================== */
+const RB = { frozen: false, prev: null, days: 14, ch: null };
+/* every stored file the data mentions, wherever it is mentioned */
+function rbRefs(json) { const out = new Set(); for (const m of json.matchAll(/"(b[\w]+)"/g)) if (Blobs.mem[m[1]]) out.add(m[1]); return out; }
+bkParts = async function () {
+  const st = JSON.parse(JSON.stringify(ST)); if (st.settings && st.settings.autoBackup) { st.settings.autoBackup.lastAt = 0; st.settings.autoBackup.lastHash = 0; }
+  const stJson = JSON.stringify(st), parts = ['{"app":"corkboard","version":1,"exportedAt":' + JSON.stringify(new Date().toISOString()) + ',"state":', stJson, ',"blobs":{'];
+  let skipped = 0, n = 0;
+  for (const id of rbRefs(stJson)) {
+    const b = Blobs.get(id); let d = null;
+    try { d = await blobToDataURL(b); }
+    catch (e) { try { const fresh = await DB.get('blobs', id); if (fresh) d = await blobToDataURL(fresh); } catch (_) { } }
+    if (d == null) { skipped++; continue; }
+    parts.push((n++ ? ',' : '') + JSON.stringify(id) + ':', JSON.stringify(d));
+  }
+  parts.push('}}');
+  return { blob: new Blob(parts, { type: 'application/json' }), hash: abHash(stJson), skipped };
+};
+/* a tab that has been told the data changed must not write its old copy back */
+{ const _dp = DB.put; DB.put = (s, k, v) => RB.frozen && s === 'kv' && k === 'state' ? Promise.resolve() : _dp(s, k, v); }
+try { RB.ch = new BroadcastChannel('corkboard-restore'); RB.ch.onmessage = () => { RB.frozen = true; clearTimeout(saveT); location.reload(); }; } catch (_) { }
+
+/* look at a state without making it the live one */
+function rbWith(st, fn) { const keep = ST, by = CTX.bypass; ST = st; CTX.bypass = true; pplDirty(); try { return fn(); } finally { ST = keep; CTX.bypass = by; pplDirty(); } }
+function rbSum(st, files) {
+  return rbWith(st, () => ({
+    projects: nvItems('projects').map(k => ({ k, t: refInfo(k).title })),
+    boards: Object.values(ST.boards).filter(b => b.id !== ST.rootId && boardIsLive(b.id)).length,
+    pages: Object.keys(ST.pages || {}).filter(id => pageIsLive(id)).length,
+    tasks: taskEntries().filter(e => !e.done).length, files }));
+}
+const rbWhen = t => { const d = new Date(t); return isNaN(d) ? 'an unknown date' : d.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }) + ', ' + d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); };
+class RbErr extends Error { }
+async function rbRead(file) {
+  if (!file.size) throw new RbErr('That file is empty here. If it is in iCloud, open the Files app, touch and hold it, choose Download Now, then try again.');
+  let txt; try { txt = await file.text(); } catch (_) { throw new RbErr('That file could not be read. If it is in iCloud, download it in the Files app first, then try again.'); }
+  let d; try { d = JSON.parse(txt); } catch (_) { throw new RbErr(/^\s*\{\s*"app"\s*:\s*"corkboard"/.test(txt) ? 'That backup is incomplete. It may still be downloading from iCloud. Wait for it to finish, or pick another backup.' : 'That file is not a Corkboard backup.'); }
+  if (!d || !d.state || !d.state.boards || !d.state.cards || !d.state.rootId) throw new RbErr('That file is not a Corkboard backup.');
+  return d;
+}
+/* one all-or-nothing write: the new data, its files, and a copy of what was here */
+function rbCommit(st, blobs, prev) {
+  return new Promise((res, rej) => {
+    let t; try { t = DB.db.transaction(['kv', 'blobs'], 'readwrite'); } catch (e) { return rej(e); }
+    t.oncomplete = () => res(); t.onabort = t.onerror = () => rej(t.error || new Error('Not saved'));
+    try { const kv = t.objectStore('kv'), bl = t.objectStore('blobs'); for (const [id, b] of blobs) bl.put(b, id); kv.put(prev, 'restorePrev'); kv.put(st, 'state'); }
+    catch (e) { try { t.abort(); } catch (_) { } rej(e); }
+  });
+}
+async function rbApply(data, kind) {
+  if (!DB.ok) throw new RbErr('This browser is blocking storage, so the restored data would be lost when you close it. Nothing was changed.');
+  const blobs = []; let bad = 0;
+  for (const [id, d] of Object.entries(data.blobs || {})) { if (Blobs.mem[id]) continue; try { blobs.push([id, await dataURLToBlob(d)]); } catch (_) { bad++; } }
+  const st = data.state; rbWith(st, () => migrate());
+  /* backup folder and timing belong to the device; filters would hide restored items */
+  st.settings.autoBackup = JSON.parse(JSON.stringify(abSet())); st.settings.ctxOn = null; st.settings.tagOn = [];
+  const clean = JSON.parse(JSON.stringify(st)), prev = { at: Date.now(), kind, state: JSON.parse(snapshot()) };
+  RB.frozen = true; clearTimeout(saveT);
+  try {
+    await rbCommit(clean, blobs, prev);
+    const back = await DB.get('kv', 'state');
+    if (!back || Object.keys(back.boards).length !== Object.keys(clean.boards).length || Object.keys(back.cards).length !== Object.keys(clean.cards).length) throw new Error('Check failed');
+  } catch (e) {
+    RB.frozen = false; save(); console.warn('restore', e);
+    throw new RbErr(e && e.name === 'QuotaExceededError' ? 'There is not enough browser storage on this device for this backup. Nothing was changed.' : 'The browser could not save the restored data. Nothing was changed.');
+  }
+  const n = rbSum(clean, 0).projects.length;
+  try { sessionStorage.setItem('cb-restored', JSON.stringify({ kind, n, bad })); } catch (_) { }
+  try { RB.ch && RB.ch.postMessage(1); } catch (_) { }
+  try { history.replaceState(null, '', location.pathname + location.search); } catch (_) { }
+  location.reload();
+}
+function rbDialog(data, kind, when) {
+  const refs = Object.keys(data.blobs || {}).length, a = rbSum(data.state, kind === 'back' ? rbRefs(JSON.stringify(data.state)).size : refs), b = rbSum(ST, rbRefs(snapshot()).size);
+  const inA = new Set(a.projects.map(p => p.k)), gone = b.projects.filter(p => !inA.has(p.k));
+  const row = (l, x, y) => h('tr', null, h('th', { scope: 'row' }, l), h('td', null, String(x)), h('td', null, String(y)));
+  const err = h('p', { class: 'rb-err', role: 'alert' }), go = h('button', { class: 'btn primary' }, kind === 'back' ? 'Go back' : 'Replace with backup'), no = h('button', { class: 'btn', onclick: () => bg.closeOverlay() }, 'Cancel'); let busy = false;
+  const bg = modal([h('h3', null, kind === 'back' ? 'Go back to before the last restore?' : 'Restore this backup?'),
+    h('p', { class: 'rb-p' }, (kind === 'back' ? 'Copy kept ' : 'Backup from ') + rbWhen(when) + '. It replaces everything in Corkboard on this device.'),
+    h('table', { class: 'rb-t' }, h('thead', null, h('tr', null, h('td'), h('th', { scope: 'col' }, kind === 'back' ? 'Kept copy' : 'Backup'), h('th', { scope: 'col' }, 'Here now'))),
+      h('tbody', null, row('Projects', a.projects.length, b.projects.length), row('Boards', a.boards, b.boards), row('Pages', a.pages, b.pages), row('Open tasks', a.tasks, b.tasks), row('Files', a.files, b.files))),
+    gone.length ? h('p', { class: 'rb-warn' }, h('b', null, `${gone.length} project${gone.length === 1 ? '' : 's'} here ${gone.length === 1 ? 'is' : 'are'} not in it: `), gone.slice(0, 4).map(p => p.t).join(', ') + (gone.length > 4 ? ` and ${gone.length - 4} more` : '')) : null,
+    h('p', { class: 'rb-p' }, `What’s here now is kept for ${RB.days} days. You can go back in Settings → Data.`), err, h('div', { class: 'rb-f' }, no, go)]);
+  bg.querySelector('.modal').classList.add('rb-m'); bg.closeOverlay = () => { if (!busy) bg.remove(); };
+  go.onclick = async () => { if (busy) return; busy = true; go.disabled = no.disabled = true; go.textContent = 'Restoring…'; err.textContent = '';
+    try { await rbApply(data, kind); } catch (e) { busy = false; go.disabled = no.disabled = false; go.textContent = 'Try again'; err.textContent = e instanceof RbErr ? e.message : 'The restore did not work. Nothing was changed.'; if (!(e instanceof RbErr)) console.warn(e); } };
+  setTimeout(() => go.focus(), 30);
+}
+importBackup = function () {
+  pickFiles('.json,application/json', async files => {
+    const t = toast('Reading backup…', 120000); let d;
+    try { d = await rbRead(files[0]); rbWith(d.state, () => migrate()); if (t && t.dismiss) t.dismiss(); rbDialog(d, 'file', d.exportedAt); }
+    catch (e) { if (t && t.dismiss) t.dismiss(); if (!(e instanceof RbErr)) console.warn(e); toast(e instanceof RbErr ? e.message : 'That backup could not be opened. Nothing was changed.', 9000, { type: 'err' }); }
+  });
+};
+async function rbGoBack() { const p = await DB.get('kv', 'restorePrev').catch(() => null); if (!p) return toast('There is no earlier copy on this device'); rbDialog({ state: p.state, blobs: {} }, 'back', p.at); }
+{ const _bs = backupSection; backupSection = function () { const r = _bs.apply(this, arguments), box = h('div'); DB.get('kv', 'restorePrev').then(p => { if (p) box.append(h('div', { class: 'set-row nohover' }, h('div', { class: 'set-l' }, h('div', null, 'Before the last restore'), h('div', { class: 'set-sub' }, 'Copy from ' + rbWhen(p.at) + `. Removed after ${RB.days} days.`)), h('button', { class: 'btn', onclick: rbGoBack }, 'Go back…'))); }).catch(() => { }); return [box, ...(Array.isArray(r) ? r : [r])]; }; }
+/* files the kept copy still needs are not cleaned up */
+{ const _gc = gcBlobs; gcBlobs = function () {
+  DB.get('kv', 'restorePrev').then(p => {
+    if (p && Date.now() - p.at > RB.days * 864e5) { DB.del('kv', 'restorePrev'); p = null; }
+    if (!p) return _gc(); S.hist.push(JSON.stringify(p.state)); try { _gc(); } finally { S.hist.pop(); }
+  }).catch(() => { }); }; }
+function rbAfterLoad() {
+  let r; try { r = JSON.parse(sessionStorage.getItem('cb-restored') || 'null'); sessionStorage.removeItem('cb-restored'); } catch (_) { } if (!r) return;
+  toast(`${r.kind === 'back' ? 'Earlier copy is back' : 'Backup restored'} · ${r.n} project${r.n === 1 ? '' : 's'}${r.bad ? ` · ${r.bad} file${r.bad === 1 ? '' : 's'} could not be read` : ''}`, 9000, { action: { label: 'Go back', fn: rbGoBack } });
+}
+setTimeout(function rbWait() { ST && S.boardId ? rbAfterLoad() : setTimeout(rbWait, 300); }, 1200);
+{ const _ra = resetAll; resetAll = async function () { try { await DB.del('kv', 'restorePrev'); } catch (_) { } return _ra.apply(this, arguments); }; }
+
 init().then(() => { try { tagUpgrade41(); } catch (_) { } const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });

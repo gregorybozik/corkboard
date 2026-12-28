@@ -7143,3 +7143,13 @@ body.nobar.nobar .hub-today .td2-main{padding-bottom:calc(var(--bnb) + 24px)}
 @media (min-width:761px) and (max-width:1024px) and (orientation:portrait){.td2-cover.td4 .td4-bot{width:min(470px,58vw)}}
 @container td5 (min-width:640px) and (max-width:1059px){.td2-widgets{grid-template-columns:repeat(4,minmax(0,1fr))}.td2-w{padding:10px 12px}.td2-w .td2-viz,.td2-w .td2-cdd,.td2-w .td2-bars{display:none}}
 .bn-sheet~.ctx-dd,body.nobar .ctx-dd{z-index:31500!important}
+/* Release 49: restore dialog */
+.modal.rb-m{width:min(440px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto}
+.rb-p{margin:8px 0;font-size:14px;line-height:1.5;color:var(--muted)}
+.rb-t{width:100%;border-collapse:collapse;margin:12px 0;font-size:14px;font-variant-numeric:tabular-nums}
+.rb-t th,.rb-t td{padding:8px 4px;text-align:right;border-bottom:1px solid var(--line);font-weight:400}
+.rb-t th[scope=row]{text-align:left}.rb-t thead th{font-size:12px;color:var(--muted)}.rb-t tbody td:nth-child(2){font-weight:600}
+.rb-warn{margin:8px 0;padding:10px 12px;border:1px solid color-mix(in srgb,var(--err) 45%,transparent);border-radius:8px;font-size:14px;line-height:1.45}
+.rb-err{margin:8px 0 0;font-size:14px;line-height:1.45;color:var(--err)}.rb-err:empty{display:none}
+.rb-f{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+@media (max-width:700px){.rb-f .btn{flex:1;min-height:44px;justify-content:center}}
