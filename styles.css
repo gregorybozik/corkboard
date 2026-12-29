@@ -7249,3 +7249,6 @@ body.nobar.nobar .hub-today .td2-main{padding-bottom:calc(var(--bnb) + 24px)}
 .dots-i{display:inline-grid;place-items:center;line-height:0}
 @media (hover:none){.tk-pen{opacity:.7}.tk-bm,.tk-cal,.tk-pen{width:34px;height:34px;margin:-7px 0}}
 @media (max-width:760px){.tk-bar{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}.tk-bar .wk-chip{flex:none}.tk-late.pill{margin-left:0}}
+/* Release 57: delete a project or area */
+.del-b{border:0;background:none;color:#F87171;font:600 13px var(--sans,Inter),system-ui,sans-serif;padding:7px 10px;margin-left:-6px;border-radius:8px;cursor:pointer}.del-b:hover{background:rgba(239,68,68,.14)}.del-b:focus-visible{outline:2px solid var(--accent)}
+.del-m .del-n{font-weight:600;color:var(--text);background:var(--hover);border-radius:10px;padding:10px 12px}.del-l{display:grid;gap:7px;font-size:13px;margin:4px 0 14px}.del-m .btn[disabled]{opacity:.45;cursor:default}

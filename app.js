@@ -23513,11 +23513,11 @@ function syRows(cfg = SY.cfg, B = SY.B) {
 const SY_FIRST = { meta: 0, ctx: 1, shell: 2, para: 3, nv: 4, boards: 5 };
 /* differences between this device and what it last agreed with the cloud */
 function syDiff(R = syRows()) {
-  const out = [], C = syCtxFn(), t0 = Date.now() + SY.off; let del = 0, live = 0;
+  const out = [], C = syCtxFn(), t0 = Date.now() + SY.off; let del = 0, live = 0; const okd = new Set((SY.cfg || {}).okDel || []);
   const add = (k, v) => { if (!SY.T.has(k)) { const o = v && syRaw(k); SY.T.set(k, Math.min(t0, o && o.updatedAt ? o.updatedAt + SY.off : t0)); } out.push({ k, v, t: SY.T.get(k), b: (SY.B.get(k) || {}).s || 0 }); };
   for (const [k, v] of R) { const b = SY.B.get(k); if (b && b.j === v) { SY.T.delete(k); continue; } if (b && k.startsWith('shell:')) continue; add(k, v); }
   for (const [k, b] of SY.B) { if (b.j == null) continue; live++; if (R.has(k) || /^(shell|meta):/.test(k)) continue;
-    if (syRaw(k) !== undefined) { const id = syKey(k); add(k, JSON.stringify(id[0] === 'para' ? { out: 1, ctx: C(id[1]) } : { out: 1 })); } else { del++; add(k, null); } }
+    if (syRaw(k) !== undefined) { const id = syKey(k); add(k, JSON.stringify(id[0] === 'para' ? { out: 1, ctx: C(id[1]) } : { out: 1 })); } else { if (!okd.has(k)) del++; add(k, null); } }
   out.sort((a, b) => (SY_FIRST[syKey(a.k)[0]] ?? 9) - (SY_FIRST[syKey(b.k)[0]] ?? 9));
   return { out, big: del > 25 && del > live * .3 ? del : 0 };
 }
@@ -23621,7 +23621,7 @@ async function syApply(rows) {
   if (lost.length) { SY.cfg.lost = (SY.cfg.lost || 0) + lost.length; await syTx(['lost', 'meta'], (l, m) => { for (const x of lost) l.put(x, x.at + ':' + x.k); m.put(SY.cfg, 'cfg'); }); }
 }
 async function sySync(pushOnly) {
-  if (!SY.on || !SY.lead || RB.frozen) return; if (SY.busy) { SY.again = true; return; } SY.busy = true;
+  if (!SY.on || !SY.lead || RB.frozen) return; if ((SY.delHold || 0) > Date.now()) return; if (SY.busy) { SY.again = true; return; } SY.busy = true;
   try {
     for (let n = 0; n < 5; n++) {
       SY.again = false; SY.held = false;
@@ -23750,7 +23750,7 @@ async function syJoin(cfg, rows, mode, step) {
     try { const d = syDiff(), sent = new Map(d.out.map(x => [x.k, x.v])); cfg.onStep = async (items, _p, i, n) => { for (const x of items) SY.B.set(x.k, x.ok ? { s: x.seq, j: sent.get(x.k) } : { s: 0, j: null }); step && step(i, n); }; await syPush(cfg, d.out); delete cfg.onStep; await syBasePut([...SY.B.keys()]); } catch (e) { delete cfg.onStep; await syForget(); throw e; }
     syStart(); return;
   }
-  const r = syBuild(cfg, rows, mode), clean = JSON.parse(JSON.stringify(r.st)); cfg.root = clean.rootId; cfg.lost = r.lost.length;
+  const r = syBuild(cfg, rows, mode), clean = JSON.parse(JSON.stringify(r.st)); cfg.root = clean.rootId; cfg.lost = r.lost.length; { const g = rows.find(x => x.k === 'meta:gone' && x.v); if (g) { cfg.gone = JSON.parse(g.v); for (const i in cfg.gone) if (cfg.gone[i] > 0 && (clean.boards[i] || clean.pages[i] || clean.dbs[i])) cfg.gone[i] = -Date.now(); } }
   RB.frozen = true; clearTimeout(saveT);
   try { await rbCommit(clean, [], { at: Date.now(), kind: 'sync', state: JSON.parse(snapshot()) }); }
   catch (e) { RB.frozen = false; throw new SyErr(e && e.name === 'QuotaExceededError' ? 'There is not enough browser storage on this device. Nothing was changed.' : 'The browser could not save the synced copy. Nothing was changed.', 'store'); }
@@ -23912,5 +23912,114 @@ const tkPlural = (n, a) => `${n} ${a}${n === 1 ? '' : 's'}`;
   return el;
 }; }
 { const _wh = wsHeader; wsHeader = function (key) { const el = _wh.apply(this, arguments); if (wsKind(key) !== 'areas') { const du = pjDue(key), c = [...el.querySelectorAll('.wsp-chip')].find(x => x.querySelector('span')?.textContent === 'deadline'); if (c && du && du.late) { c.classList.add('tk-chip'); c.tabIndex = 0; c.setAttribute('role', 'button'); c.title = 'Show overdue tasks'; c.onclick = () => tkOpen(key, 'overdue'); c.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tkOpen(key, 'overdue'); } }; } } return el; }; }
+
+/* ===================== Release 57: delete a project or area completely ===================== */
+/* everything that lives only inside this project or area. Other filed projects, areas and resources found inside it are kept and moved to Home. */
+function delPlan(key) {
+  const P = { key, boards: new Set(), cards: new Set(), pages: new Set(), dbs: new Set(), keep: new Set() }, sp = new Set(Object.values(sySpec()).filter(Boolean).map(id => 'b:' + id));
+  const other = k => k !== key && (sp.has(k) || k === 'b:' + ST.rootId || !!(ST.settings.para || {})[k]);
+  const byBoard = new Map(); for (const c of Object.values(ST.cards)) { if (!byBoard.has(c.boardId)) byBoard.set(c.boardId, []); byBoard.get(c.boardId).push(c); }
+  const home = new Map(); for (const c of Object.values(ST.cards)) if (c.type === 'board' && c.data && !c.data.linked) { const h0 = home.get(c.data.boardId); if (!h0 || (h0.trashed && !c.trashed)) home.set(c.data.boardId, c); }
+  const go = k => { if (other(k)) { P.keep.add(k); return; } const id = k.slice(2); k[0] === 'b' ? board(id) : k[0] === 'p' ? page(id) : db(id); };
+  const board = id => {
+    if ((!ST.boards[id] && !byBoard.has(id)) || id === ST.rootId || P.boards.has(id)) return; P.boards.add(id);
+    for (const c of byBoard.get(id) || []) { P.cards.add(c.id); const d = c.data || {}; if (d.linked) continue;
+      if (c.type === 'board') { if ((home.get(d.boardId) || {}).id === c.id) go('b:' + d.boardId); } else if (c.type === 'page' && d.pageId) go('p:' + d.pageId); else if (c.type === 'database' && d.dbId) go('d:' + d.dbId); }
+    for (const b of Object.values(ST.boards)) if (b.parentId === id && !home.has(b.id)) go('b:' + b.id);
+  };
+  const page = id => { const p = ST.pages[id]; if (!p || P.pages.has(id)) return; P.pages.add(id); subPageIds(id).forEach(x => go('p:' + x)); dbBlockIds(p, true).forEach(x => go('d:' + x)); };
+  const db = id => { const d = ST.dbs[id]; if (!d || P.dbs.has(id)) return; P.dbs.add(id); (d.rows || []).forEach(x => page(x)); for (const p of Object.values(ST.pages)) if (p.parent && p.parent.t === 'db' && p.parent.id === id) page(p.id); };
+  const main = wsBoardId(key), id = key.slice(2); key[0] === 'b' ? board(id) : key[0] === 'p' ? page(id) : db(id); if (main && key[0] !== 'b' && !other('b:' + main)) board(main);
+  P.prods = (ST.prods || []).filter(x => x.proj === key).map(x => x.id); return P;
+}
+function delCounts(P) {
+  const cs = [...P.cards].map(i => ST.cards[i]).filter(Boolean), files = new Set(), ps = [...P.pages].map(i => ST.pages[i]); let tasks = 0;
+  for (const c of cs) { for (const b of cardBlobIds(c)) files.add(b); if (c.type === 'todo') tasks += (c.data.items || []).length; }
+  for (const p of ps) { for (const b of blobIdsOfPage(p)) files.add(b); eachBlock(p.blocks || [], b => { if (b.type === 'todo' && strip(b.html || '').trim() && !b.srcCol) tasks++; }); }
+  const thumbs = new Set(cs.map(c => c.data && c.data.thumbId).filter(Boolean)); const f = [...files].filter(x => !thumbs.has(x)).length;
+  return [[P.boards.size, 'board'], [cs.filter(c => c.type === 'note').length, 'note'], [tasks, 'task'], [P.pages.size, 'page'], [P.dbs.size, 'database'], [P.prods.length, 'production'], [f, 'photo or file', 'photos and files']].filter(x => x[0]).map(([n, a, b]) => `${n} ${n === 1 ? a : b || a + 's'}`);
+}
+/* take a kept item out of the tree and put it on Home */
+function delMoveHome(k) {
+  const id = k.slice(2), t = { b: ['board', 'boardId'], p: ['page', 'pageId'], d: ['database', 'dbId'] }[k[0]]; let c = Object.values(ST.cards).find(x => x.type === t[0] && x.data && x.data[t[1]] === id && !x.data.linked);
+  const at = openSpot(ST.rootId); if (!c) { c = { id: uid(), type: t[0], boardId: ST.rootId, x: at.x, y: at.y, w: t[0] === 'database' ? 720 : 220, h: null, z: 1, color: null, locked: false, labels: [], reactions: {}, comments: [], caption: null, createdAt: now(), updatedAt: now(), data: { [t[1]]: id } }; ST.cards[c.id] = c; }
+  const col = c.columnId && ST.cards[c.columnId]; if (col) col.data.childIds = (col.data.childIds || []).filter(x => x !== c.id); c.columnId = null; c.boardId = ST.rootId; c.x = at.x; c.y = at.y; c.updatedAt = now();
+  if (k[0] === 'b') ST.boards[id].parentId = ST.rootId; else (k[0] === 'p' ? ST.pages : ST.dbs)[id].parent = { t: 'card', id: c.id }; BCI.m = null; return c.id;
+}
+function delRun(key, P) {
+  const word = wsKind(key) === 'areas' ? 'Deleted area' : 'Deleted project', dead = new Set([key, ...[...P.boards].map(x => 'b:' + x), ...[...P.pages].map(x => 'p:' + x), ...[...P.dbs].map(x => 'd:' + x)]);
+  trClose(); const tasks = new Set(); for (const i of P.cards) { const c = ST.cards[i]; if (c && c.type === 'todo') for (const t of c.data.items || []) tasks.add(t.id); } for (const i of P.pages) eachBlock(ST.pages[i].blocks || [], b => { if (b.type === 'todo') tasks.add(b.id); });
+  /* tracked hours stay, without the project's name */
+  const T = TT(); for (const e of T.entries) { if (!(e.paraKey === key || P.boards.has(eBoard(e)) || P.pages.has(e.pageId) || tasks.has(e.taskId))) continue; const cl = eClient(e); if (cl) e.clientId = cl.id; Object.assign(e, { label: word, note: '', boardId: null, pageId: null, taskId: null, paraKey: null, key: 'deleted' }); if (T.running === e.id) { T.running = null; e.live = false; } }
+  for (const s of FT().sessions) if (P.boards.has(s.boardId) || tasks.has(s.taskId) || P.cards.has(s.cardId)) Object.assign(s, { boardId: null, taskId: null, cardId: null, task: word });
+  const a = FT().active; if (a && (P.boards.has(a.boardId) || tasks.has(a.taskId))) { a.taskId = null; a.cardId = null; a.boardId = ST.rootId; }
+  for (const k of P.keep) P.cards.delete(delMoveHome(k));
+  /* cards, on any board, that show something being deleted */
+  for (const c of Object.values(ST.cards)) { const d = c.data || {}; if ((c.type === 'board' && P.boards.has(d.boardId)) || (c.type === 'page' && P.pages.has(d.pageId)) || (c.type === 'database' && P.dbs.has(d.dbId))) P.cards.add(c.id); }
+  const gone = JSON.stringify([[...P.cards].map(i => ST.cards[i]), [...P.pages].map(i => ST.pages[i])]);
+  for (const i of P.cards) delete ST.cards[i]; for (const i of P.boards) delete ST.boards[i]; for (const i of P.pages) delete ST.pages[i]; for (const i of P.dbs) delete ST.dbs[i];
+  for (const l of Object.values(ST.lines)) if (P.boards.has(l.boardId) || P.cards.has((l.from || {}).cardId) || P.cards.has((l.to || {}).cardId)) delete ST.lines[l.id];
+  for (const c of Object.values(ST.cards)) if (c.type === 'column' && c.data && Array.isArray(c.data.childIds) && c.data.childIds.some(x => P.cards.has(x))) c.data.childIds = c.data.childIds.filter(x => !P.cards.has(x));
+  const cut = arr => { let n = 0; for (let i = arr.length - 1; i >= 0; i--) { const b = arr[i]; if ((b.type === 'db' && P.dbs.has(b.dbId)) || (b.type === 'subpage' && P.pages.has(b.pageId)) || (b.type === 'board' && P.boards.has(b.boardId))) { arr.splice(i, 1); n++; } else if (b.type === 'cols') b.cols.forEach(c => { n += cut(c.blocks); }); } return n; };
+  for (const p of Object.values(ST.pages)) if (Array.isArray(p.blocks) && cut(p.blocks)) { normalizeBlocks(p); p.updatedAt = now(); }
+  for (const d of Object.values(ST.dbs)) { if ((d.rows || []).some(r => P.pages.has(r))) d.rows = d.rows.filter(r => !P.pages.has(r)); for (const pr of d.schema || []) if (pr.type === 'relation' && P.dbs.has(pr.dbId)) pr.dbId = null; }
+  ST.prods = (ST.prods || []).filter(x => !P.prods.includes(x.id));
+  for (const s of ST.sources || []) for (const f of ['projects', 'areas']) if (Array.isArray(s[f]) && s[f].includes(key)) s[f] = s[f].filter(x => x !== key);
+  for (const x of ST.habits || []) if (x.area === key) x.area = null;
+  const S_ = ST.settings; for (const m of [ST.para, S_.para, S_.stage, S_.locks, S_.paraFrom, S_.wsTab, S_.wsPeople, ST.folderOf, S_.treeOpen]) if (m && typeof m === 'object') for (const k of dead) delete m[k];
+  for (const k in ST.para || {}) { if (ST.para[k].area === key) delete ST.para[k].area; if (P.boards.has(ST.para[k].board)) delete ST.para[k].board; }
+  for (const f of ['favs', 'recentItems']) if (Array.isArray(S_[f])) S_[f] = S_[f].filter(k => !dead.has(k)); ST.recent = (ST.recent || []).filter(x => !P.boards.has(x));
+  for (const i of P.boards) { delete (ST.treeOrder || {})[i]; delete T.boardClient[i]; }
+  if (ST.tcm) { const rest = JSON.stringify([ST.cards, ST.pages]); for (const id of Object.keys(ST.tcm)) if (gone.includes(id) && !rest.includes(id)) delete ST.tcm[id]; }
+  BCI.m = null; CTXM.m = null; pplDirty();
+}
+const DEL = { t: null, key: null, ids: [] };
+/* Deleted projects are remembered by id (time deleted; negative = brought back), so a change waiting on another device can't bring pieces of one back. */
+const syGoneMerge = (a, b) => { const r = { ...a }; for (const k in b || {}) if (Math.abs(b[k]) > Math.abs(r[k] || 0)) r[k] = b[k]; return r; };
+function syGone(ids, t) { if (!SY.cfg) return; const g = SY.cfg.gone = { ...(SY.cfg.gone || {}) }; for (const i of ids || []) if (t > 0 || g[i]) g[i] = t; const ks = Object.keys(g); if (ks.length > 4000) for (const k of ks.sort((a, b) => Math.abs(g[a]) - Math.abs(g[b])).slice(0, ks.length - 4000)) delete g[k]; }
+function syGoneScrub() {
+  const g = SY.cfg && SY.cfg.gone; if (!g || DEL.key || SY.joining) return false; const dead = i => g[i] > 0, ks = new Set();
+  for (const i of Object.keys(g)) if (dead(i)) { if (ST.boards[i]) ks.add('b:' + i); if (ST.pages[i]) ks.add('p:' + i); if (ST.dbs[i]) ks.add('d:' + i); }
+  for (const c of Object.values(ST.cards)) { if (dead(c.boardId)) ks.add('b:' + c.boardId); const d = c.data || {}; if ((c.type === 'board' && dead(d.boardId)) || (c.type === 'page' && dead(d.pageId)) || (c.type === 'database' && dead(d.dbId))) ks.add((c.type === 'board' ? 'b:' + d.boardId : c.type === 'page' ? 'p:' + d.pageId : 'd:' + d.dbId)); }
+  if (!ks.size) return false; const was = [...SY.B].filter(([k, b]) => b.j != null && syRaw(k) !== undefined).map(([k]) => k);
+  for (const k of ks) { const P = delPlan(k); if (k[0] === 'b') P.boards.add(k.slice(2)); delRun(k, P); }
+  SY.cfg.okDel = [...new Set([...(SY.cfg.okDel || []), ...was.filter(k => syRaw(k) === undefined)])]; if (!ST.boards[S.boardId]) S.boardId = ST.rootId; return true;
+}
+{ const _r = syRows; syRows = function (cfg = SY.cfg, B = SY.B) { const R = _r(cfg, B), g = cfg && cfg.gone; if (g && Object.keys(g).length) R.set('meta:gone', JSON.stringify(Object.fromEntries(Object.entries(g).sort((a, b) => a[0] < b[0] ? -1 : 1)))); return R; }; }
+{ const _s = sySet; sySet = function (k, v) { if (k === 'meta:gone') { if (SY.cfg) SY.cfg.gone = syGoneMerge(SY.cfg.gone, v); return; } return _s.apply(this, arguments); }; }
+{ const _i = syIn; syIn = function () { const r = _i.apply(this, arguments); if (syGoneScrub()) r.changed = true; return r; }; }
+/* joining sync with “Keep both” keeps what this device has */
+{ const _b = syBuild; syBuild = function () { SY.joining = true; try { return _b.apply(this, arguments); } finally { SY.joining = false; } }; }
+for (const w of ['undo', 'redo']) { const f = function (_u) { return function () { const r = _u.apply(this, arguments); if (SY.on && syGoneScrub()) { afterRestore(); save(); } return r; }; }; if (w === 'undo') undo = f(undo); else redo = f(redo); }
+function delDo(key, P) {
+  const kind = wsKind(key), title = refInfo(key).title, was = SY.cfg ? [...SY.B].filter(([k, b]) => b.j != null && syRaw(k) !== undefined).map(([k]) => k) : [];
+  delEnd(); checkpoint(); const at = S.hist.length; delRun(key, P);
+  if (SY.cfg) { SY.cfg.okDel = [...(SY.cfg.okDel || []).filter(k => (SY.B.get(k) || {}).j != null), ...was.filter(k => syRaw(k) === undefined)]; SY.delHold = Date.now() + 10500; DEL.ids = [...P.boards, ...P.pages, ...P.dbs]; syGone(DEL.ids, Date.now()); syMetaPut().catch(() => { }); }
+  if (!ST.boards[S.boardId]) S.boardId = ST.rootId; S.sel.clear(); wsUI.boardMode = null; wsUI.key = null; closePageView(); closeDbFull(); wsStripSync();
+  save(); renderAll(); openHub(kind); renderSidebar();
+  DEL.key = key; DEL.t = setTimeout(delEnd, 10000);
+  toast(`Deleted “${title}”`, 10000, { action: { label: 'Undo', fn: () => { if (DEL.key !== key) return; clearTimeout(DEL.t); DEL.t = DEL.key = null; syGone(DEL.ids, -Date.now()); while (S.hist.length >= at && !refExists(key)) undo(); if (SY.cfg) { SY.cfg.okDel = []; SY.delHold = 0; syMetaPut().catch(() => { }); } renderSidebar(); wsOpen(key); toast(`“${title}” is back`); } } });
+}
+/* after the undo window: drop the undo history that still holds it, remove its files, let sync continue */
+function delEnd() {
+  if (!DEL.key) return; const key = DEL.key; clearTimeout(DEL.t); DEL.t = DEL.key = null; SY.delHold = 0; if (refExists(key)) { if (SY.cfg) { SY.cfg.okDel = []; syGone(DEL.ids, -Date.now()); syMetaPut().catch(() => { }); } return; }
+  S.hist = []; S.fut = []; updateUndoUI(); try { gcBlobs(); } catch (e) { console.warn(e); } if (SY.on) { SY.lastKey = 0; sySync(); }
+}
+function delAsk(key) {
+  if (!refExists(key)) return; const P = delPlan(key), one = wsKind(key) === 'areas' ? 'area' : 'project', title = refInfo(key).title || 'Untitled', L = delCounts(P), mine = one === 'area' ? areaProjects(key) : [], kept = [...P.keep].filter(k => !mine.includes(k)).map(k => refInfo(k).title), pj = mine.length;
+  const norm = s => String(s).replace(/[’‘`]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ').trim().toLowerCase();
+  let bg; const close = () => { bg.remove(); document.removeEventListener('keydown', onKey, true); }, i = h('input', { class: 'tm-input', 'aria-label': 'Type the name to confirm', placeholder: title, autocomplete: 'off', autocapitalize: 'off', spellcheck: false }), b = h('button', { class: 'btn danger', disabled: true, onclick: () => { if (norm(i.value) !== norm(title)) return; close(); $$('.modal-bg').forEach(x => x.closeOverlay ? x.closeOverlay() : x.remove()); delDo(key, delPlan(key)); } }, `Delete ${one}`);
+  const onKey = e => { if ($$('.modal-bg').at(-1) !== bg) return; if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
+  i.addEventListener('input', () => { b.disabled = norm(i.value) !== norm(title); }); i.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter' && !b.disabled) b.click(); if (e.key === 'Escape') close(); });
+  bg = h('div', { class: 'modal-bg' }, h('div', { class: 'modal cfm del-m', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Delete ${one}` }, h('h3', null, `Delete “${title}”?`),
+    h('p', null, `This deletes the ${one} and everything in it${L.length ? ':' : '.'}`), L.length ? h('p', { class: 'del-n' }, L.join(' · ')) : null,
+    pj || kept.length ? h('p', null, [pj ? `Its ${pj === 1 ? 'project is' : pj + ' projects are'} kept, without an area.` : '', kept.length ? `${pj ? 'Also kept' : 'Kept'}, and moved to Home: ${kept.slice(0, 4).join(', ')}${kept.length > 4 ? ` and ${kept.length - 4} more` : ''}.` : ''].filter(Boolean).join(' ')) : null,
+    h('p', null, `It doesn’t go to the Trash. You can undo for 10 seconds; after that it’s permanent${SY.cfg ? ' and it’s deleted from your synced devices too' : ''}. Tracked hours are kept as “Deleted ${one}”. Backups you saved earlier still contain it.`),
+    h('label', { class: 'del-l' }, h('span', null, 'Type ', h('b', null, title), ' to confirm'), i), h('div', { class: 'ai-actions' }, b, h('button', { class: 'btn', onclick: close }, 'Cancel'))));
+  bg.closeOverlay = close; bg.addEventListener('pointerdown', e => { if (e.target === bg) close(); }); document.addEventListener('keydown', onKey, true); document.body.append(bg); setTimeout(() => i.focus(), 0);
+}
+{ const _we = wsEdit; wsEdit = function (key) { const r = _we.apply(this, arguments), f = $$('.pn-modal').at(-1)?.querySelector('.src-foot'); if (f && !f.querySelector('.del-b')) f.prepend(h('button', { class: 'del-b', type: 'button', onclick: () => delAsk(key) }, wsKind(key) === 'areas' ? 'Delete area…' : 'Delete project…')); return r; }; }
+{ const _mm = wsMoreMenu; wsMoreMenu = function (btn, key) { const _sm = showMenuAt; showMenuAt = function (a, items, ...x) { showMenuAt = _sm; return _sm.call(this, a, [...items, { label: wsKind(key) === 'areas' ? 'Delete area…' : 'Delete project…', danger: true, fn: () => delAsk(key) }], ...x); }; try { return _mm.apply(this, arguments); } finally { showMenuAt = _sm; } }; }
+window.addEventListener('pagehide', () => { if (DEL.key) delEnd(); });
 
 init().then(() => { try { tagUpgrade41(); } catch (_) { } const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });
