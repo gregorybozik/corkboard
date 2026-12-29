@@ -23285,8 +23285,7 @@ function lbWrap(tab, sel, tiles, full, back) {
 { const _ts = wsTabSet; wsTabSet = function () { lbUI.open.notes = lbUI.open.dbs = null; return _ts.apply(this, arguments); }; }
 wsNotesTab = lbWrap('notes', () => wsUI.note, key => {
   const all = wsNoteCards(key), q = (wsUI.nq || '').trim().toLowerCase(), list = nfApply(key, all.filter(c => !q || (wsNoteTitle(c) + ' ' + wsNoteText(c)).toLowerCase().includes(q)));
-  const s = h('input', { class: 'hb-search', type: 'search', placeholder: 'Search notes', 'aria-label': 'Search notes', value: wsUI.nq || '' }); s.addEventListener('input', () => { wsUI.nq = s.value; const pos = s.selectionStart; hbRender(); const n = $('.lb-notes .hb-search'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } });
-  return h('div', { class: 'wsp-stack lb-notes' }, h('div', { class: 'lb-nh' }, h('button', { type: 'button', class: 'lb-nadd', title: 'New note', 'aria-label': 'New note', onclick: () => wsAddNote(key) }, wsIco('plus', 18)), h('div', { class: 'lb-nt' }, h('h3', null, 'Notes'), h('span', null, 'Quick note cards on this board')), s, lbSwitch('notes'), nfBar(key, list.length, all.length)),
+  return h('div', { class: 'wsp-stack lb-notes' }, nbHead(key, list.length, all.length),
     list.length ? h('div', { class: 'lb-gr' }, ...list.map(c => { const t = wsNoteTitle(c), ls = wsLines(c.data.html); if (!(c.data.title || '').trim()) ls.shift(); return lbTile(h('span', { class: 'lb-pv', style: c.color ? { '--nc': c.color } : null }, ...(ls.length ? lbLines(ls.slice(0, 6).map(l => [l])) : [h('span', { class: 'lb-ln' }, t)])), lbIco('note'), t, c.updatedAt ? 'Edited ' + wsWhen(c.updatedAt) : 'Note', () => { wsUI.note[key] = c.id; lbUI.seen.notes[key] = c.id; lbUI.open.notes = key; hbRender(); }, { 'data-nid': c.id }); }))
       : wsCard('', h('p', { class: 'wsp-none' }, q || all.length ? 'No notes match.' : 'No notes yet. Notes are quick cards on the board; pages are for finished guides.')));
 }, wsNotesTab, 'All notes');
@@ -24099,7 +24098,7 @@ function nfBar(key, shown, total) {
 /* list view gets the same filters, under its search */
 { const _nt = wsNotesTab; wsNotesTab = function (key) {
   /* when the filters change in the list, open a note that matches; editing a note never moves you off it */
-  if (wsBoardId(key) && lbView('notes') === 'list') { const f = nfClean(key), sig = JSON.stringify([f.colors, f.tags]); if (f.sig !== sig) { f.sig = sig; const l = wsNoteFiltered(key), c = wsNoteSel(key); if (f.colors.length + f.tags.length && l.length && !l.includes(c)) wsUI.note[key] = l[0].id; } } else nfOf(key).sig = null;
+  if (wsBoardId(key) && lbView('notes') === 'list') { const f = nfClean(key), sig = JSON.stringify([f.colors, f.tags]); if (f.sig !== sig) { f.sig = sig; const l = wsNoteFiltered(key), c = wsNoteSel(key); if (f.colors.length + f.tags.length && l.length && !l.includes(c)) { wsUI.note[key] = l[0].id; if (typeof NB === 'object') NB.seen[key] = l[0].id; } } } else nfOf(key).sig = null;
   const el = _nt.apply(this, arguments), q = el.querySelector && el.querySelector('.wsp-nq'); if (q) q.after(nfBar(key, wsNoteFiltered(key).length, wsNoteCards(key).length)); return el; }; }
 /* a new note is always visible */
 { const _an = wsAddNote; wsAddNote = function (key) { NF[key] = null; return _an.apply(this, arguments); }; }
@@ -24120,5 +24119,45 @@ addEventListener('scroll', e => { const t = e.target; if (t && t.matches && t.ma
 /* ---- no backup reminders on a device that syncs ---- */
 const abQuiet = () => !!(SY.cfg && !SY.cfg.hold) || performance.now() < 9000;
 { const _su = syUi; syUi = function () { const r = _su.apply(this, arguments); if ($('#abBanner') && abQuiet()) abUi(); return r; }; }
+
+/* ===================== Release 60: one Notes header for tiles and list ===================== */
+const NB = { open: {}, seen: {}, sc: {}, next: false };
+function nbHead(key, shown, total) {
+  const s = h('input', { class: 'hb-search', type: 'search', placeholder: 'Search notes', 'aria-label': 'Search notes', value: wsUI.nq || '' });
+  s.addEventListener('input', () => { wsUI.nq = s.value; if ($('.nb')) return wsNoteListRefresh(key); const pos = s.selectionStart; hbRender(); const n = $('.lb-notes .hb-search'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } });
+  return h('div', { class: 'lb-nh' }, h('button', { type: 'button', class: 'lb-nadd', title: 'New note', 'aria-label': 'New note', onclick: () => wsAddNote(key) }, wsIco('plus', 18)), h('div', { class: 'lb-nt' }, h('h3', null, 'Notes'), h('span', null, 'Quick note cards on this board')), s, lbSwitch('notes'), nfBar(key, shown, total));
+}
+/* a row opens its note; the box on the left picks notes to combine */
+wsNoteRows = function (key, list, selId) {
+  const pick = wsUI.nsel, tog = c => { const p = wsUI.nsel || (wsUI.nsel = new Set()); p.has(c.id) ? p.delete(c.id) : p.add(c.id); if (!p.size) wsUI.nsel = null; hbRender(); };
+  const box = h('div', { class: 'wsp-nl nb-l' + (pick ? ' picking' : '') }, ...(list.length ? list.map(c => {
+    const on = c.id === selId, pk = !!(pick && pick.has(c.id)), t = wsNoteTitle(c), used = c.data.combinedInto && ST.pages[c.data.combinedInto] && pageIsLive(c.data.combinedInto), ls = wsLines(c.data.html); if (!(c.data.title || '').trim()) ls.shift();
+    return h('div', { class: 'nb-r' + (on ? ' on' : '') + (pk ? ' pk' : ''), 'data-nid': c.id, style: c.color ? { '--nc': c.color } : null },
+      h('button', { type: 'button', class: 'nb-ck', role: 'checkbox', 'aria-checked': String(pk), 'aria-label': 'Select ' + t, title: 'Select', onclick: () => tog(c) }, pk ? '✓' : ''),
+      h('button', { type: 'button', class: 'wsp-nli' + (on ? ' on' : ''), 'aria-current': on ? 'true' : null, onclick: () => { if (wsUI.nsel) return tog(c); wsUI.note[key] = NB.open[key] = c.id; hbRender(); } },
+        h('b', null, t), h('time', null, c.updatedAt ? wsWhen(c.updatedAt) : ''), h('span', null, (used ? 'In: ' + (ST.pages[c.data.combinedInto].title || 'Untitled') + ' · ' : '') + (ls.join(' ').slice(0, 120) || (c.data.title ? 'No text yet' : 'Note')))));
+  }) : [h('p', { class: 'wsp-none' }, wsNoteCards(key).length ? 'No notes match.' : 'No notes yet.')]));
+  box.addEventListener('scroll', () => { NB.sc[key] = box.scrollTop; }, { passive: true }); return box;
+};
+wsNoteListRefresh = function (key) {
+  const box = $('.nb .wsp-nl'); if (!box || wsUI.key !== key) return; const sel = wsNoteSel(key), l = wsNoteFiltered(key), nw = wsNoteRows(key, l, sel && sel.id), y = box.scrollTop; box.replaceWith(nw); nw.scrollTop = y;
+  const n = $('.lb-nh .nfl-n'); if (n) n.textContent = `${l.length} of ${wsNoteCards(key).length}`;
+};
+{ const _nt = wsNotesTab; wsNotesTab = function (key) {
+  const el = _nt.apply(this, arguments), side = el.querySelector && el.querySelector('.wsp-nside'); if (!side || el.querySelector('.lb-nh')) return el;
+  const all = wsNoteCards(key), cur = (wsNoteSel(key) || {}).id, tiles = lbView('notes') === 'tiles', pick = wsUI.nsel;
+  if (NB.next || (wsUI.note[key] && NB.seen[key] !== wsUI.note[key])) NB.open[key] = cur; NB.next = false; NB.seen[key] = wsUI.note[key];
+  const hide = side.querySelector('.wsp-nhide'), comb = side.querySelector('.wsp-comb'), rows = side.querySelector('.wsp-nl'), out = () => { document.activeElement?.blur?.(); NB.open[key] = null; if (tiles) lbUI.open.notes = null; hbRender(); };
+  const back = c => h('button', { type: 'button', class: 'lb-bk ' + c, onclick: out }, lbIco(tiles ? 'tiles' : 'list', 14), 'All notes');
+  side.replaceChildren(...[tiles ? back('nb-bk1') : null, hide, rows, pick ? h('div', { class: 'nb-f' }, comb, h('button', { type: 'button', class: 'hb-btn', onclick: () => { wsUI.nsel = null; hbRender(); } }, 'Cancel')) : all.length > 1 ? h('div', { class: 'nb-f nb-fs' }, h('button', { type: 'button', class: 'hb-btn', onclick: () => { wsUI.nsel = new Set(); hbRender(); } }, 'Select')) : null].filter(Boolean));
+  const ed = el.querySelector('.wsp-ned'); if (ed) ed.prepend(back('nb-bk2'));
+  el.classList.add('nb'); el.classList.toggle('nb-note', !!all.length && !pick && (tiles || NB.open[key] === cur));
+  return h('div', { class: 'wsp-stack lb-notes' }, nbHead(key, wsNoteFiltered(key).length, all.length), el);
+}; }
+{ const _hr = hbRender; hbRender = function () { const r = _hr.apply(this, arguments), l = $('.nb .wsp-nl'); if (l && NB.sc[wsUI.key]) l.scrollTop = NB.sc[wsUI.key]; return r; }; }
+{ const _ts = wsTabSet; wsTabSet = function (key) { NB.open[key] = null; NB.seen[key] = wsUI.note[key]; return _ts.apply(this, arguments); }; }
+{ const _an = wsAddNote; wsAddNote = function (key) { NB.next = true; wsUI.nq = ''; wsUI.nsel = null; NB.sc[key] = 0; try { return _an.apply(this, arguments); } finally { NB.next = false; } }; }
+/* the row follows what you type */
+{ let t = 0; const _sv = wsNoteSave; wsNoteSave = function () { const r = _sv.apply(this, arguments); clearTimeout(t); t = setTimeout(() => { if ($('.nb') && hbOpen() === 'ws') wsNoteListRefresh(wsUI.key); }, 250); return r; }; }
 
 init().then(() => { try { tagUpgrade41(); } catch (_) { } const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });
