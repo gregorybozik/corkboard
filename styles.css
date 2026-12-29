@@ -7215,3 +7215,20 @@ body.nobar.nobar .hub-today .td2-main{padding-bottom:calc(var(--bnb) + 24px)}
 :is(.sb-mobile.sb-open,.sb-auto.sb-peek):has(>:is(.dashview,.tasksview,.pv-wrap,.dbfull)) #app{z-index:27000;background:none;pointer-events:none}
 :is(.sb-mobile.sb-open,.sb-auto.sb-peek):has(>:is(.dashview,.tasksview,.pv-wrap,.dbfull)) #app>:not(#sidebar):not(#sbScrim){visibility:hidden}
 :is(.sb-mobile.sb-open,.sb-auto.sb-peek):has(>:is(.dashview,.tasksview,.pv-wrap,.dbfull)) :is(#sidebar,#sbScrim){pointer-events:auto}
+/* Release 50a: sync settings */
+.sy-box{font-size:14px;line-height:1.5}
+.sy-test{margin:0 0 12px;padding:10px 12px;border:1px solid var(--line);border-radius:8px}
+.sy-how{margin:12px 0;padding:10px 12px;border:1px solid var(--line);border-radius:8px}.sy-how summary{cursor:pointer;font-weight:600}
+.sy-how ol{margin:10px 0 2px;padding-left:20px;display:grid;gap:10px}.sy-how a{color:inherit;text-decoration:underline}
+.sy-form{display:grid;gap:12px}.sy-l{display:grid;gap:6px;margin:0}.sy-l>span:first-child{font-weight:600}
+.sy-in{width:100%;min-height:40px;padding:8px 10px;border:1px solid color-mix(in srgb,currentColor 28%,transparent);border-radius:8px;background:transparent;color:inherit;font:inherit;font-size:16px}
+.sy-cks{display:flex;flex-wrap:wrap;gap:6px 18px}.sy-ck{display:flex;align-items:center;gap:8px;min-height:36px;cursor:pointer}.sy-ck input{width:18px;height:18px;margin:0}
+.sy-box .set-btns{flex-wrap:wrap;gap:8px;margin-top:8px}
+@media (max-width:480px){.sy-f{flex-wrap:wrap}}
+#syMark{position:fixed;left:50%;top:max(4px,env(safe-area-inset-top));transform:translateX(-50%);z-index:33000;padding:3px 10px;border-radius:999px;background:#F97316;color:#1b1206;font:700 11px/1.3 var(--sans);letter-spacing:.04em;pointer-events:none}
+/* Today: the Capture box keeps a usable width in narrower windows */
+.td2-cover.td4{container-type:inline-size}
+@media (min-width:761px){
+  .td2-cover.td4 .td4-bot{position:relative;z-index:2;width:min(620px,calc(100cqw - 350px))}
+  @container (max-width:700px){.td2-cover.td4 .td2-ctop{flex-direction:column;align-items:flex-end}.td2-cover.td4 .td4-bot{width:calc(100cqw - 245px)}}
+}
