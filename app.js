@@ -17598,14 +17598,14 @@ const CD_BG = [
 const cdUI = { f: 'all', sort: 'soon' };
 function cdList(f, sort) {
   const m = todayStr().slice(0, 7);
-  let a = cds().map(c => ({ c, n: cdDays(c.date) }));
+  let a = cds().filter(c => cdDone(c) === (f === 'done')).map(c => ({ c, n: cdDays(c.date) }));
   if (f === 'up') a = a.filter(x => x.n >= 0); else if (f === 'since') a = a.filter(x => x.n < 0); else if (f === 'month') a = a.filter(x => x.c.date.slice(0, 7) === m);
   a.sort(sort === 'name' ? (x, y) => x.c.name.localeCompare(y.c.name) : sort === 'late' ? (x, y) => y.n - x.n : (x, y) => { const ux = x.n >= 0, uy = y.n >= 0; return ux !== uy ? (ux ? -1 : 1) : ux ? x.n - y.n : y.n - x.n; });
   return a;
 }
 const cdPlural = n => n + ' day' + (n === 1 ? '' : 's');
-function cdDialog(c) {
-  const d = c ? { name: c.name, date: c.date, cover: c.cover ? { ...c.cover } : null } : { name: '', date: todayStr(), cover: null };
+function cdDialog(c, again) {
+  const d = c ? { name: c.name, date: again || c.date, cover: c.cover ? { ...c.cover } : null } : { name: '', date: todayStr(), cover: null };
   const name = h('input', { type: 'text', class: 'hb-search', placeholder: 'Event name', 'aria-label': 'Event name', value: d.name });
   const date = h('input', { type: 'date', class: 'hb-search', 'aria-label': 'Date', value: d.date });
   const prev = h('div', { class: 'cd-prev' }); const paint = () => { prev.style.backgroundImage = d.cover && d.cover.blobId ? `url("${Blobs.url(d.cover.blobId)}")` : ''; prev.textContent = d.cover ? '' : 'No cover photo'; cdPosPaint(prev, d.cover); };
@@ -17616,13 +17616,13 @@ function cdDialog(c) {
   const ok = () => {
     const n = name.value.trim(); if (!n) return name.focus(); if (!date.value) return date.focus();
     checkpoint();
-    if (c) { c.name = n; c.date = date.value; c.cover = d.cover; } else cds().push({ id: uid(), name: n, date: date.value, cover: d.cover, created: todayStr() });
+    if (c) { if (c.date !== date.value) { const past = cdDays(date.value) < 0; if (past) c.since = true; else { delete c.since; if (cdDays(c.date) < 0) c.created = todayStr(); } } c.name = n; c.date = date.value; c.cover = d.cover; if (again) cdUI.f = 'all'; } else cds().push({ id: uid(), name: n, date: date.value, cover: d.cover, created: todayStr() });
     save(); close(); renderFocusView();
   };
   const del = c ? hbBtn('Delete', () => { checkpoint(); ST.countdowns = cds().filter(x => x.id !== c.id); save(); close(); renderFocusView(); toast('Countdown deleted. Undo with ' + (navigator.platform.includes('Mac') ? '⌘Z' : 'Ctrl+Z')); }) : null;
   name.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') ok(); if (e.key === 'Escape') close(); });
   date.addEventListener('keydown', e => e.stopPropagation());
-  bg = h('div', { class: 'modal-bg' }, h('div', { class: 'modal hab-modal' }, h('h3', null, c ? 'Edit countdown' : 'New countdown'), name, h('label', { class: 'src-f' }, h('span', null, 'Date'), date), prev, h('div', { class: 'hb-row' }, pick, cdCenterBtn(prev, () => d.cover), rm), h('div', { class: 'hb-row' }, del, hbBtn('Cancel', close), hbBtn('Save', ok, 'hb-solid'))));
+  bg = h('div', { class: 'modal-bg' }, h('div', { class: 'modal hab-modal cd-dlg' }, h('h3', null, again ? 'Use again' : c ? 'Edit countdown' : 'New countdown'), c ? null : cdSuggest(name, date), name, h('label', { class: 'src-f' }, h('span', null, 'Date'), date), prev, h('div', { class: 'hb-row' }, pick, cdCenterBtn(prev, () => d.cover), rm), h('div', { class: 'hb-row' }, del, hbBtn('Cancel', close), hbBtn('Save', ok, 'hb-solid'))));
   bg.addEventListener('pointerdown', e => { if (e.target === bg) close(); });
   document.body.append(bg); setTimeout(() => name.focus(), 0);
 }
@@ -17634,17 +17634,17 @@ function cdCard({ c, n }) {
   return b;
 }
 function cdSection() {
-  const all = cds().map(c => cdDays(c.date)), m = todayStr().slice(0, 7);
-  const cnt = { all: all.length, up: all.filter(n => n >= 0).length, month: cds().filter(c => c.date.slice(0, 7) === m).length, since: all.filter(n => n < 0).length };
-  const chips = h('div', { class: 'cd-chips', role: 'group', 'aria-label': 'Filter countdowns' }, ...[['all', 'All'], ['up', 'Upcoming'], ['month', 'This month'], ['since', 'Since']].map(([k, l]) => h('button', { class: 'cd-chip' + (cdUI.f === k ? ' on' : ''), 'aria-pressed': String(cdUI.f === k), onclick: () => { cdUI.f = k; renderFocusView(); } }, `${l} ${cnt[k]}`)));
+  const live = cds().filter(c => !cdDone(c)), fin = cds().filter(cdDone), all = live.map(c => cdDays(c.date)), m = todayStr().slice(0, 7); if (cdUI.f === 'done' && !fin.length) cdUI.f = 'all';
+  const cnt = { all: all.length, up: all.filter(n => n >= 0).length, month: live.filter(c => c.date.slice(0, 7) === m).length, since: all.filter(n => n < 0).length, done: fin.length };
+  const chips = h('div', { class: 'cd-chips', role: 'group', 'aria-label': 'Filter countdowns' }, ...[['all', 'All'], ['up', 'Upcoming'], ['month', 'This month'], ['since', 'Since'], ...(fin.length ? [['done', 'Completed']] : [])].map(([k, l]) => h('button', { class: 'cd-chip' + (cdUI.f === k ? ' on' : ''), 'aria-pressed': String(cdUI.f === k), onclick: () => { cdUI.f = k; renderFocusView(); } }, `${l} ${cnt[k]}`)));
   const sort = h('select', { class: 'hb-sel', 'aria-label': 'Sort countdowns' }, h('option', { value: 'soon' }, 'Soonest'), h('option', { value: 'late' }, 'Furthest'), h('option', { value: 'name' }, 'A to Z')); sort.value = cdUI.sort; sort.onchange = () => { cdUI.sort = sort.value; renderFocusView(); };
   const list = cdList(cdUI.f, cdUI.sort);
-  const grid = h('div', { class: 'cd-grid' }, ...list.map(cdCard));
+  const grid = h('div', { class: 'cd-grid' + (cdUI.f === 'done' ? ' cd-dng' : '') }, ...list.map(cdUI.f === 'done' ? cdDoneCard : cdCard));
   const addBar = h('button', { class: 'cd-add', onclick: () => cdDialog(null) }, '+ New countdown');
   return h('section', { class: 'cd-sec', 'aria-label': 'Countdowns' },
     h('div', { class: 'cd-head' }, h('div', { class: 'cd-title' }, 'Countdowns'), chips, h('div', { class: 'cd-tools' }, sort, hbBtn('+ Add', () => cdDialog(null)))),
-    list.length ? grid : hbEmpty(cds().length ? 'Nothing here' : 'No countdowns yet', cds().length ? 'Try another filter.' : 'Add a date to count down to, with an optional cover photo.'),
-    cds().length ? addBar : null);
+    list.length ? grid : hbEmpty(live.length ? 'Nothing here' : fin.length ? 'No countdowns on the board' : 'No countdowns yet', live.length ? 'Try another filter.' : fin.length ? 'Finished ones are under Completed.' : 'Add a date to count down to, with an optional cover photo.'),
+    cdUI.f === 'done' ? (fin.length > 1 ? hbBtn('Delete all completed', () => confirmBox('Delete all completed countdowns?', `This deletes ${fin.length} finished countdowns and their photos.`, 'Delete all', () => cdDel(fin.map(c => c.id)))) : null) : cds().length ? addBar : null);
 }
 function cdDots() {
   const now = new Date(), y = now.getFullYear(), leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0, total = leap ? 366 : 365;
@@ -23286,7 +23286,7 @@ function lbWrap(tab, sel, tiles, full, back) {
 wsNotesTab = lbWrap('notes', () => wsUI.note, key => {
   const all = wsNoteCards(key), q = (wsUI.nq || '').trim().toLowerCase(), list = all.filter(c => !q || (wsNoteTitle(c) + ' ' + wsNoteText(c)).toLowerCase().includes(q));
   const s = h('input', { class: 'hb-search', type: 'search', placeholder: 'Search notes', 'aria-label': 'Search notes', value: wsUI.nq || '' }); s.addEventListener('input', () => { wsUI.nq = s.value; const pos = s.selectionStart; hbRender(); const n = $('.lb-notes .hb-search'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } });
-  return h('div', { class: 'wsp-stack lb-notes' }, wsHead('Notes', 'Quick note cards on this board', h('div', { class: 'hb-row' }, s, lbSwitch('notes'), hbBtn('+ New note', () => wsAddNote(key), 'hb-solid'))),
+  return h('div', { class: 'wsp-stack lb-notes' }, h('div', { class: 'lb-nh' }, h('button', { type: 'button', class: 'lb-nadd', title: 'New note', 'aria-label': 'New note', onclick: () => wsAddNote(key) }, wsIco('plus', 18)), h('div', { class: 'lb-nt' }, h('h3', null, 'Notes'), h('span', null, 'Quick note cards on this board')), s, lbSwitch('notes'), h('div', { class: 'lb-nf' })),
     list.length ? h('div', { class: 'lb-gr' }, ...list.map(c => { const t = wsNoteTitle(c), ls = wsLines(c.data.html); if (!(c.data.title || '').trim()) ls.shift(); return lbTile(h('span', { class: 'lb-pv', style: c.color ? { '--nc': c.color } : null }, ...(ls.length ? lbLines(ls.slice(0, 6).map(l => [l])) : [h('span', { class: 'lb-ln' }, t)])), lbIco('note'), t, c.updatedAt ? 'Edited ' + wsWhen(c.updatedAt) : 'Note', () => { wsUI.note[key] = c.id; lbUI.seen.notes[key] = c.id; lbUI.open.notes = key; hbRender(); }, { 'data-nid': c.id }); }))
       : wsCard('', h('p', { class: 'wsp-none' }, q ? 'No notes match.' : 'No notes yet. Notes are quick cards on the board; pages are for finished guides.')));
 }, wsNotesTab, 'All notes');
@@ -24021,5 +24021,47 @@ function delAsk(key) {
 { const _we = wsEdit; wsEdit = function (key) { const r = _we.apply(this, arguments), f = $$('.pn-modal').at(-1)?.querySelector('.src-foot'); if (f && !f.querySelector('.del-b')) f.prepend(h('button', { class: 'del-b', type: 'button', onclick: () => delAsk(key) }, wsKind(key) === 'areas' ? 'Delete area…' : 'Delete project…')); return r; }; }
 { const _mm = wsMoreMenu; wsMoreMenu = function (btn, key) { const _sm = showMenuAt; showMenuAt = function (a, items, ...x) { showMenuAt = _sm; return _sm.call(this, a, [...items, { label: wsKind(key) === 'areas' ? 'Delete area…' : 'Delete project…', danger: true, fn: () => delAsk(key) }], ...x); }; try { return _mm.apply(this, arguments); } finally { showMenuAt = _sm; } }; }
 window.addEventListener('pagehide', () => { if (DEL.key) delEnd(); });
+
+/* ===================== Release 58: finished countdowns and holiday suggestions ===================== */
+/* a past date entered on purpose (a "since" countdown) stays; one whose day has gone by is completed */
+const cdSince = c => cdDays(c.date) < 0 && (c.since === true || !!(c.created && c.date < c.created));
+const cdDone = c => cdDays(c.date) < 0 && !cdSince(c);
+const cdPad = n => String(n).padStart(2, '0'), cdYmd = (y, m, d) => `${y}-${cdPad(m)}-${cdPad(d)}`;
+/* nth weekday of a month (w: 0 = Sunday); n = -1 is the last one */
+const cdNth = (y, m, w, n) => { if (n > 0) return cdYmd(y, m, 1 + (w - new Date(y, m - 1, 1).getDay() + 7) % 7 + (n - 1) * 7); const l = new Date(y, m, 0); return cdYmd(y, m, l.getDate() - (l.getDay() - w + 7) % 7); };
+function cdEaster(y) { const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), p = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - p - k) % 7, m = Math.floor((a + 11 * p + 22 * l) / 451), n = p + l - 7 * m + 114; return cdYmd(y, Math.floor(n / 31), n % 31 + 1); }
+/* [name, month, day] or [name, month, weekday, nth] or [name, fn] */
+const CD_MAJOR = [['New Year’s Day', 1, 1], ['Martin Luther King Jr. Day', 1, 1, 3], ['Valentine’s Day', 2, 14], ['Presidents’ Day', 2, 1, 3], ['St. Patrick’s Day', 3, 17], ['Easter', cdEaster], ['Mother’s Day', 5, 0, 2], ['Memorial Day', 5, 1, -1], ['Juneteenth', 6, 19], ['Father’s Day', 6, 0, 3], ['Independence Day', 7, 4], ['Labor Day', 9, 1, 1], ['Columbus Day', 10, 1, 2], ['Halloween', 10, 31], ['Veterans Day', 11, 11], ['Thanksgiving', 11, 4, 4], ['Christmas Eve', 12, 24], ['Christmas', 12, 25], ['New Year’s Eve', 12, 31]];
+const CD_FUN = [['National Trivia Day', 1, 4], ['Rubber Ducky Day', 1, 13], ['Dress Up Your Pet Day', 1, 14], ['National Hat Day', 1, 15], ['Thesaurus Day', 1, 18], ['National Popcorn Day', 1, 19], ['Penguin Awareness Day', 1, 20], ['National Hugging Day', 1, 21], ['National Pie Day', 1, 23], ['Opposite Day', 1, 25], ['National Puzzle Day', 1, 29], ['National Croissant Day', 1, 30],
+  ['Groundhog Day', 2, 2], ['World Nutella Day', 2, 5], ['National Pizza Day', 2, 9], ['Random Acts of Kindness Day', 2, 17], ['Love Your Pet Day', 2, 20], ['International Polar Bear Day', 2, 27],
+  ['National Pig Day', 3, 1], ['National Grammar Day', 3, 4], ['Pi Day', 3, 14], ['National Panda Day', 3, 16], ['International Day of Happiness', 3, 20], ['National Puppy Day', 3, 23],
+  ['April Fools’ Day', 4, 1], ['National Pet Day', 4, 11], ['Grilled Cheese Day', 4, 12], ['Earth Day', 4, 22], ['International Jazz Day', 4, 30],
+  ['Star Wars Day', 5, 4], ['Cinco de Mayo', 5, 5], ['Dance Like a Chicken Day', 5, 14], ['World Bee Day', 5, 20], ['Towel Day', 5, 25],
+  ['National Donut Day', 6, 5, 1], ['World Oceans Day', 6, 8], ['Go Skateboarding Day', 6, 21],
+  ['World UFO Day', 7, 2], ['World Chocolate Day', 7, 7], ['World Emoji Day', 7, 17], ['National Ice Cream Day', 7, 0, 3], ['National Moon Day', 7, 20],
+  ['International Cat Day', 8, 8], ['National S’mores Day', 8, 10], ['Left Handers Day', 8, 13], ['World Photography Day', 8, 19], ['National Dog Day', 8, 26],
+  ['National Video Games Day', 9, 12], ['Talk Like a Pirate Day', 9, 19], ['Hobbit Day', 9, 22], ['National Coffee Day', 9, 29],
+  ['World Animal Day', 10, 4], ['Back to the Future Day', 10, 21], ['National Cat Day', 10, 29],
+  ['National Sandwich Day', 11, 3], ['World Kindness Day', 11, 13], ['National Pickle Day', 11, 14], ['World Television Day', 11, 21],
+  ['National Cookie Day', 12, 4], ['Gingerbread House Day', 12, 12], ['Ugly Christmas Sweater Day', 12, 5, 3], ['Festivus', 12, 23]];
+const cdOn = (r, y) => typeof r[1] === 'function' ? r[1](y) : r.length === 4 ? cdNth(y, r[1], r[2], r[3]) : cdYmd(y, r[1], r[2]);
+const cdNext = r => { const y = parseYmd(todayStr()).getFullYear(), a = cdOn(r, y); return cdDays(a) > 0 ? a : cdOn(r, y + 1); };
+const cdKey = s => String(s || '').toLowerCase().replace(/[’'‘`.]/g, '').replace(/\b(national|international|world|day|the)\b/g, '').replace(/[^a-z0-9]/g, '');
+function cdHints(list, days) { const have = cds().filter(c => !cdDone(c)).map(c => [cdKey(c.name), c.date]); return list.map(r => ({ name: r[0], date: cdNext(r) })).filter(x => { const k = cdKey(x.name); return !have.some(([a, d]) => a === k || (d === x.date && a.includes(k))); }).map(x => ({ ...x, n: cdDays(x.date) })).filter(x => x.n <= days).sort((a, b) => a.n - b.n); }
+function cdSuggest(name, date) {
+  const chip = x => h('button', { type: 'button', class: 'cd-sg', 'aria-pressed': String(name.value === x.name && date.value === x.date), 'aria-label': `${x.name}, ${cdFmt(x.date)}, in ${cdPlural(x.n)}`, onclick: () => { name.value = x.name; date.value = x.date; mark(); } }, h('b', null, x.name), h('span', null, `${parseYmd(x.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} · ${cdPlural(x.n)}`));
+  const big = cdHints(CD_MAJOR, 366).slice(0, 7), fun = cdHints(CD_FUN, 92), box = h('div', { class: 'cd-sgs' }), row = h('div', { class: 'cd-sgr' }); let shown = [];
+  const mark = () => box.querySelectorAll('.cd-sg').forEach(b => { const on = b.querySelector('b').textContent === name.value; b.setAttribute('aria-pressed', String(on)); });
+  const deal = () => { const rest = fun.filter(x => !shown.includes(x)), pool = (rest.length >= 5 ? rest : [...rest, ...shown.sort(() => Math.random() - .5).slice(0, 5 - rest.length)]).slice(); for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; } shown = pool.slice(0, 5).sort((a, b) => a.n - b.n); row.replaceChildren(...shown.map(chip)); mark(); };
+  name.addEventListener('input', mark); if (big.length) box.append(h('div', { class: 'cd-sgh' }, h('span', null, 'Coming up')), h('div', { class: 'cd-sgr' }, ...big.map(chip)));
+  if (fun.length) { deal(); box.append(h('div', { class: 'cd-sgh' }, h('span', null, 'Just for fun'), fun.length > 5 ? h('button', { type: 'button', class: 'cd-shuf', onclick: deal }, 'Shuffle') : null), row); }
+  return box;
+}
+/* the next time this one comes round: the right date for a known holiday, otherwise the same day in the next year still ahead */
+function cdAgain(c) { const r = [...CD_MAJOR, ...CD_FUN].find(r => cdKey(r[0]) === cdKey(c.name)); if (r) return cdNext(r); const [, m, d] = c.date.split('-').map(Number); for (let y = parseYmd(todayStr()).getFullYear(); ; y++) { const s = cdYmd(y, m, Math.min(d, new Date(y, m, 0).getDate())); if (cdDays(s) > 0) return s; } }
+function cdDel(ids) { checkpoint(); ST.countdowns = cds().filter(x => !ids.includes(x.id)); save(); renderFocusView(); toast(ids.length === 1 ? 'Countdown deleted' : `Deleted ${ids.length} countdowns`, 6000, { action: { label: 'Undo', fn: () => { undo(); renderFocusView(); } } }); }
+const cdDoneCard = x => h('div', { class: 'cd-dn' }, cdCard(x), h('div', { class: 'cd-dna' }, hbBtn('Use again', () => cdDialog(x.c, cdAgain(x.c))), h('button', { class: 'hb-btn cd-rm', 'aria-label': 'Delete ' + x.c.name, onclick: () => cdDel([x.c.id]) }, 'Delete')));
+/* take finished ones off the board when the day changes while the page is open */
+{ let day = todayStr(); setInterval(() => { if (!ST) return; const t = todayStr(); if (t === day || $('.modal-bg') || /^(INPUT|TEXTAREA)$/.test((document.activeElement || {}).tagName)) return; day = t; if ($('.focusview')) renderFocusView(); else if (hbOpen() === 'today') hbRender(); }, 20000); }
 
 init().then(() => { try { tagUpgrade41(); } catch (_) { } const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });
