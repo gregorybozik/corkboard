@@ -7232,3 +7232,20 @@ body.nobar.nobar .hub-today .td2-main{padding-bottom:calc(var(--bnb) + 24px)}
   .td2-cover.td4 .td4-bot{position:relative;z-index:2;width:min(620px,calc(100cqw - 350px))}
   @container (max-width:700px){.td2-cover.td4 .td2-ctop{flex-direction:column;align-items:flex-end}.td2-cover.td4 .td4-bot{width:calc(100cqw - 245px)}}
 }
+/* Release 56: project tasks */
+.tk-bar{flex:none}
+.tk-bm,.tk-cal,.tk-pen{border:0;background:none;color:var(--muted);display:grid;place-items:center;flex:none;width:26px;height:26px;margin:-3px 0;border-radius:7px;padding:0;cursor:pointer}
+.tk-bm{order:9;margin-right:-4px}.tk-bm svg{fill:none;opacity:.55}.tk-bm.on{color:#F97316}.tk-bm.on svg{fill:currentColor;opacity:1}
+.tk-cal{opacity:.5}.tk-bm:hover,.tk-cal:hover,.tk-pen:hover{background:var(--line)}.tk-bm:hover svg,.tk-cal:hover{opacity:1}
+.tk-bm:focus-visible,.tk-cal:focus-visible,.tk-pen:focus-visible,.tk-late:focus-visible{outline:2px solid var(--accent);outline-offset:1px;opacity:1}
+.wsp-kcol header b{cursor:text}.tk-pen{margin-left:auto;opacity:0}.wsp-kcol:hover .tk-pen,.tk-pen:focus-visible{opacity:1}
+.tk-rn{flex:1;min-width:0;height:26px;border:1px solid var(--accent);border-radius:7px;background:var(--canvas,transparent);color:var(--text);padding:0 7px;font:600 13px var(--sans,Inter),system-ui,sans-serif;outline:none}
+.wsp-kcol header:has(.tk-rn) .tk-pen{display:none}
+.tk-late{border:0;background:none;color:#F87171;font:inherit;font-size:13px;padding:3px 6px;margin:-3px -6px;border-radius:7px;cursor:pointer}.tk-late:hover{text-decoration:underline}
+.tk-late.pill{margin:0 0 0 auto;padding:4px 11px;border-radius:999px;background:rgba(239,68,68,.15);font-weight:600;white-space:nowrap}.wk-top .tk-late.pill{margin-left:0}
+.tk-note{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 14px;border:1px solid var(--line);border-radius:12px;font-size:13px}.tk-note>span{flex:1;min-width:200px}.tk-note.bad{border-color:#EF444466}
+.wsp-chip.tk-chip{cursor:pointer}.wsp-chip.tk-chip:hover b{text-decoration:underline}
+.tk-dp{padding:12px;display:grid;gap:9px;width:250px}.tk-dq{display:flex;gap:6px;flex-wrap:wrap}.tk-dq .btn{flex:1;white-space:nowrap}
+.dots-i{display:inline-grid;place-items:center;line-height:0}
+@media (hover:none){.tk-pen{opacity:.7}.tk-bm,.tk-cal,.tk-pen{width:34px;height:34px;margin:-7px 0}}
+@media (max-width:760px){.tk-bar{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}.tk-bar .wk-chip{flex:none}.tk-late.pill{margin-left:0}}

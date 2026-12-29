@@ -12381,7 +12381,7 @@ function hbEditor() {
   const move = c && hbBtn('Move to…', e => { e.stopPropagation(); sortMenu(move, (bid, label) => { moveCardTo(c, bid); done(); toast('Moved to ' + label); }); });
   const more = c && h('button', { class: 'hb-more', title: 'More', 'aria-label': 'More actions', onclick: e => { e.stopPropagation(); showMenuAt(more, [
     { label: 'Open on board', fn: () => { const id = c.id, bid = c.boardId; closeDashes(); openBoard(bid); requestAnimationFrame(() => { S.sel = new Set([ST.cards[id]?.columnId || id]); updateSelUI(); centerOn(id); }); scheduleSidebar(); } },
-    { label: 'Delete', fn: () => { trashCards([c.id]); save(); done(); scheduleSidebar(); } }]); } }, '⋯');
+    { label: 'Delete', fn: () => { trashCards([c.id]); save(); done(); scheduleSidebar(); } }]); } }, dotsIco());
   return h('div', { class: 'hb-edhead' }, hbBtn('‹ List', () => { hbUI.detail = false; hbRender(); }, 'hb-backlist'), h('span', null, c ? 'Capture' : 'New capture'), h('span', { class: 'hb-gap' }),
     c && ['note', 'doc', 'link'].includes(c.type) ? hbBtn('Make task', () => { const t = captureToTask(c); hbUI.sel = 't:' + t.id; hbRender(); toast('Now a task'); }, 'hb-solid') : null,
     c && c.type === 'link' && c.data.url ? hbBtn('Send to Distill', () => { captureToDistill(c); done(); }) : null,
@@ -12463,7 +12463,7 @@ function hbExisting(btn, kind) {
 }
 function hbCard(key, kind) {
   const inf = refInfo(key), s = hbStats(key), col = hbColor(key, inf), from = (ST.settings.paraFrom || {})[key];
-  const more = h('button', { class: 'hb-more', title: 'Options', 'aria-label': 'Options for ' + inf.title, onclick: e => { e.stopPropagation(); hbMenu(more, key, kind); } }, '⋯');
+  const more = h('button', { class: 'hb-more', title: 'Options', 'aria-label': 'Options for ' + inf.title, onclick: e => { e.stopPropagation(); hbMenu(more, key, kind); } }, dotsIco());
   const chip = (n, one) => h('span', { class: 'hb-chip' }, `${n} ${one}${n === 1 ? '' : 's'}`);
   const chips = h('div', { class: 'hb-chips' }, ...(inf.kind === 'd' ? [chip(s.rows, 'row')] : [chip(s.tasks, 'task'), chip(s.notes, 'note'), chip(s.res, 'resource')]));
   const progress = kind === 'projects' ? pjProgEl(key, col) : null;
@@ -12693,7 +12693,7 @@ function habCell(hb, d, withNum) {
 }
 function habRow(hb, range) {
   const st = habStreaks(hb);
-  const more = h('button', { class: 'hb-more', title: 'Options', 'aria-label': 'Options for ' + hb.name, onclick: e => { e.stopPropagation(); showMenuAt(more, [{ label: 'Edit', fn: () => habDialog(hb) }, { label: hb.paused ? 'Resume' : 'Pause', fn: () => { checkpoint(); hb.paused = !hb.paused; save(); hbRender(); } }, '-', { label: 'Delete', fn: () => { checkpoint(); ST.habits = habits().filter(x => x.id !== hb.id); save(); hbRender(); toast('Habit deleted. Undo with ' + (navigator.platform.includes('Mac') ? '⌘Z' : 'Ctrl+Z')); } }]); } }, '⋯');
+  const more = h('button', { class: 'hb-more', title: 'Options', 'aria-label': 'Options for ' + hb.name, onclick: e => { e.stopPropagation(); showMenuAt(more, [{ label: 'Edit', fn: () => habDialog(hb) }, { label: hb.paused ? 'Resume' : 'Pause', fn: () => { checkpoint(); hb.paused = !hb.paused; save(); hbRender(); } }, '-', { label: 'Delete', fn: () => { checkpoint(); ST.habits = habits().filter(x => x.id !== hb.id); save(); hbRender(); toast('Habit deleted. Undo with ' + (navigator.platform.includes('Mac') ? '⌘Z' : 'Ctrl+Z')); } }]); } }, dotsIco());
   const cells = x3.view === 'all' ? h('div', { class: 'hab-all' }, ...[[st.total, 'check-ins'], [st.cur, 'current streak'], [st.best, 'best streak']].map(([n, l]) => h('div', null, h('b', null, String(n)), h('span', null, l))))
     : x3.view === 'week' ? h('div', { class: 'hab-week' }, ...range.days.map(d => h('div', null, h('span', null, DOW[parseYmd(d).getDay()]), habCell(hb, d, false))))
       : h('div', { class: x3.view === 'year' ? 'hab-year' : 'hab-month' }, ...[...Array(parseYmd(range.days[0]).getDay())].map(() => h('i')), ...range.days.map(d => habCell(hb, d, x3.view === 'month')));
@@ -12762,7 +12762,7 @@ function kbBody() {
     const el = h('section', { class: 'kb-col ' + col }, h('div', { class: 'kb-h' }, h('b', null, label), h('span', null, String(total))), add,
       ...items.map(e => {
         const it = e.it;
-        const more = h('button', { class: 'hb-more', title: 'Move', 'aria-label': 'Move ' + e.text, onclick: ev => { ev.stopPropagation(); showMenuAt(more, [...KB_COLS.filter(k => k[0] !== col).map(([k, l]) => ({ label: 'Move to ' + l, fn: () => entryMove(e.key, k) })), '-', { label: 'Open', fn: () => entryOpen(e) }]); } }, '⋯');
+        const more = h('button', { class: 'hb-more', title: 'Move', 'aria-label': 'Move ' + e.text, onclick: ev => { ev.stopPropagation(); showMenuAt(more, [...KB_COLS.filter(k => k[0] !== col).map(([k, l]) => ({ label: 'Move to ' + l, fn: () => entryMove(e.key, k) })), '-', { label: 'Open', fn: () => entryOpen(e) }]); } }, dotsIco());
         const when = e.due ? parseYmd(e.due).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + (e.time ? ' ' + clockHM(e.time) : '') : '';
         const card = h('div', { class: 'kb-card kind-' + e.kind, draggable: 'true', 'data-tid': e.key, tabindex: '0', onclick: ev => { if (!ev.target.closest('button')) entryOpen(e); }, onkeydown: ev => { if (ev.key === 'Enter' && ev.target === card) entryOpen(e); } },
           h('div', { class: 'kb-t' }, h('span', null, e.text), more),
@@ -12771,7 +12771,7 @@ function kbBody() {
             plChip(e),
             it && it.repeat ? h('span', { class: 'hb-chip', title: (REPEATS.find(r => r[0] === it.repeat.k) || [])[1] }, '↻') : null,
             it && it.remind && !it.done ? h('span', { class: 'hb-chip', title: 'Reminder set' }, '⏰') : null,
-            it && it.urgent ? h('span', { class: 'hb-chip late' }, 'Urgent') : null, it && it.important ? h('span', { class: 'hb-chip' }, 'Important') : null));
+            it && it.urgent ? h('span', { class: 'hb-chip late' }, 'Urgent') : null, tkImp(e) ? h('span', { class: 'hb-chip' }, 'Important') : null));
         card.addEventListener('dragstart', ev => { ev.dataTransfer.setData('text/kb', e.key); ev.dataTransfer.effectAllowed = 'move'; });
         return card;
       }));
@@ -13051,7 +13051,7 @@ function taskEntries() {
     const root = pageRoot(p.id); if (root && root.parent && root.parent.t === 'card') continue;
     eachBlock(p.blocks, b => {
       if (b.type !== 'todo' || (b.srcCol && ST.cards[b.srcCol] && !ST.cards[b.srcCol].trashed)) return; const text = strip(b.html || '').trim(); if (!text) return;
-      out.push({ key: 'pg:' + p.id + ':' + b.id, kind: 'page', loose: true, text, col: b.checked ? 'done' : b.col === 'backlog' || b.col === 'doing' ? b.col : 'todo', pid: p.id, bid: b.id, b, boardId: null, label: 'Page · ' + (p.title || 'Untitled'), at: p.updatedAt || 0 });
+      out.push({ key: 'pg:' + p.id + ':' + b.id, kind: 'page', loose: true, text, col: b.checked ? 'done' : b.col === 'backlog' || b.col === 'doing' ? b.col : 'todo', due: b.due || null, pid: p.id, bid: b.id, b, boardId: null, label: 'Page · ' + (p.title || 'Untitled'), at: p.updatedAt || 0 });
     });
   }
   for (const db of liveDbs()) {
@@ -13307,7 +13307,7 @@ function plRender() {
   for (const b of blocks) { const s = plMin(b.it.block.start); if (s >= end) { flush(); end = -1; } cluster.push(b); end = Math.max(end, s + b.it.block.mins); } flush();
   for (const b of blocks) {
     const it = b.it, bl = it.block, s = plMin(bl.start), [li, ln] = lanes.get(b);
-    const more = h('button', { class: 'hb-more', title: 'Block options', 'aria-label': 'Options for ' + (it.text || 'block'), onclick: ev => { ev.stopPropagation(); plBlockMenu(more, it); } }, '⋯');
+    const more = h('button', { class: 'hb-more', title: 'Block options', 'aria-label': 'Options for ' + (it.text || 'block'), onclick: ev => { ev.stopPropagation(); plBlockMenu(more, it); } }, dotsIco());
     const el = h('div', { class: 'pl-blk' + (it.done ? ' done' : '') + (day === t && plStartMs(bl) + bl.mins * 6e4 < Date.now() && !it.done ? ' past' : ''), 'data-tid': it.id, tabindex: '0', title: 'Drag to move, drag the bottom edge to resize',
       style: { top: (s - PLAN.from) * PLAN.ppm + 'px', height: Math.max(18, bl.mins * PLAN.ppm - 2) + 'px', left: `calc(var(--pl-l) + (100% - var(--pl-l) - var(--pl-r)) * ${li / ln})`, width: `calc((100% - var(--pl-l) - var(--pl-r)) / ${ln} - 4px)` } },
       h('div', { class: 'pl-bt' }, h('b', null, it.text || 'Untitled task'), h('span', null, plRange(bl) + (bl.remind ? ' · ⏰' : ''))),
@@ -14557,7 +14557,7 @@ function wsHeader(key, tab) {
   const line = h('button', { class: 'wsp-std' + (lineTxt ? '' : ' empty'), onclick: () => wsEdit(key, 'line'), title: 'Edit' }, h('em', null, isA ? 'STANDARD' : 'OUTCOME'), lineTxt || (isA ? 'Add the standard you hold for this area' : 'Describe what done looks like'));
   const swb = h('button', { class: 'wsp-sw', 'aria-label': 'Switch area or project', onclick: e => { e.stopPropagation(); wsSwitch(swb); } }, h('i', { style: { background: col } }), inf.title, wsIco('chev', 14));
   const newb = h('button', { class: 'wsp-btn wsp-solid', 'aria-label': 'New', onclick: e => { e.stopPropagation(); wsNewMenu(newb, key); } }, wsIco('plus', 14), 'New');
-  const more = h('button', { class: 'wsp-btn wsp-ib', 'aria-label': 'More options', onclick: e => { e.stopPropagation(); wsMoreMenu(more, key); } }, '⋯');
+  const more = h('button', { class: 'wsp-btn wsp-ib', 'aria-label': 'More options', onclick: e => { e.stopPropagation(); wsMoreMenu(more, key); } }, dotsIco());
   const parent = !isA && pjArea(key);
   return h('header', { class: 'wsp-hero' + (compact ? ' compact' : '') + (css ? ' img' : ''), style: Object.assign({ '--wc': col }, css || {}) },
     h('div', { class: 'wsp-shade' }),
@@ -14644,7 +14644,7 @@ function wsOverview(key) {
     const cnt = Object.fromEntries(KB_COLS.map(([c]) => [c, ts.filter(e => e.col === c).length]));
     main.push(wsCard('', wsHead('Task breakdown', ts.length ? `${done} of ${ts.length} done` : 'Nothing planned yet', wsLink('Open Tasks', () => { wsTabSet(key, 'tasks'); hbRender(); })),
       h('div', { class: 'wsp-bar big' }, ...KB_COLS.map(([c]) => h('i', { class: 'k-' + c, style: { width: (ts.length ? cnt[c] / ts.length * 100 : 0) + '%' } }))),
-      h('div', { class: 'wsp-kc' }, ...KB_COLS.map(([c, l]) => h('div', null, h('span', null, h('i', { class: 'k-' + c }), l), h('b', null, String(cnt[c])))))));
+      h('div', { class: 'wsp-kc' }, ...KB_COLS.map(([c, l]) => h('div', null, h('span', null, h('i', { class: 'k-' + c }), tkNames(key)[c] || l), h('b', null, String(cnt[c])))))));
     const m = paraGet(key);
     main.push(wsCard('', wsHead('About this project', 'Scope, outcome and dates', hbBtn('Edit', () => wsEdit(key))),
       h('p', { class: m.desc ? 'wsp-about' : 'wsp-none' }, m.desc || 'No outcome yet. Describe what done looks like so it is clear when this project is finished.'),
@@ -14673,7 +14673,7 @@ function wsGoalRow(x, ownerKey) {
   const ti = h('input', { class: 'wsp-gt', value: x.title, 'aria-label': 'Goal' });
   ti.addEventListener('change', () => edit(y => { y.title = ti.value.trim() || y.title; })); ti.addEventListener('keydown', e => { if (e.key === 'Enter') ti.blur(); });
   const di = h('input', { type: 'date', class: 'wsp-gd' + (late ? ' late' : ''), 'aria-label': 'Target date for ' + x.title }); di.value = x.date || ''; di.addEventListener('change', () => edit(y => { y.date = di.value; }));
-  const more = h('button', { class: 'hb-more', 'aria-label': 'Options for ' + x.title, onclick: e => { e.stopPropagation(); showMenuAt(more, [{ label: x.cancelled ? 'Restore goal' : 'Cancel goal', fn: () => edit(y => { y.cancelled = !y.cancelled; if (y.cancelled) y.done = false; }) }, { label: 'Delete goal', danger: true, fn: () => { checkpoint(); const m = paraSet(ownerKey); m.goals = (m.goals || []).filter(z => z.id !== x.id); save(); hbRender(); } }]); } }, '⋯');
+  const more = h('button', { class: 'hb-more', 'aria-label': 'Options for ' + x.title, onclick: e => { e.stopPropagation(); showMenuAt(more, [{ label: x.cancelled ? 'Restore goal' : 'Cancel goal', fn: () => edit(y => { y.cancelled = !y.cancelled; if (y.cancelled) y.done = false; }) }, { label: 'Delete goal', danger: true, fn: () => { checkpoint(); const m = paraSet(ownerKey); m.goals = (m.goals || []).filter(z => z.id !== x.id); save(); hbRender(); } }]); } }, dotsIco());
   return h('div', { class: 'wsp-goal' + (x.done ? ' done' : '') + (x.cancelled ? ' cancelled' : '') },
     h('button', { class: 'wsp-gchk' + (x.done ? ' on' : ''), disabled: x.cancelled ? '' : null, 'aria-pressed': String(!!x.done), 'aria-label': (x.done ? 'Mark not achieved: ' : 'Mark achieved: ') + x.title, onclick: () => edit(y => { y.done = !y.done; y.doneAt = y.done ? now() : undefined; }) }, x.done ? '✓' : ''), ti, di, more);
 }
@@ -14709,7 +14709,7 @@ function wsHabitsTab(key) {
   const rows = hs.map(hb => { const st = habStreaks(hb);
     return wsCard('wsp-hcard' + (hb.paused ? ' paused' : ''), h('div', { class: 'wsp-hct' }, h('div', null, h('b', null, hb.name), h('span', null, hb.paused ? 'Paused' : `${td3DaysText(hb.days)} · ${st.cur}-day streak · best ${st.best}`)), h('span', { class: 'hb-gap' }),
       h('button', { class: 'td3-chk wsp-today' + (hb.done[t] ? ' on' : ''), disabled: hb.paused || !hb.days.includes(dt.getDay()) ? '' : null, 'aria-pressed': String(!!hb.done[t]), 'aria-label': 'Check in today: ' + hb.name, onclick: () => habToggle(hb, t) }, h('span', { class: 'td3-dot', 'aria-hidden': 'true' }, hb.done[t] ? '✓' : ''), h('span', { class: 'td3-ct' }, h('b', null, hb.done[t] ? 'Done today' : hb.days.includes(dt.getDay()) ? 'Check in' : 'Not due today'))),
-      h('button', { class: 'hb-more', 'aria-label': 'Options for ' + hb.name, onclick: e => { e.stopPropagation(); showMenuAt(e.currentTarget, [{ label: 'Edit', fn: () => habDialog(hb) }, { label: hb.paused ? 'Resume' : 'Pause', fn: () => { checkpoint(); hb.paused = !hb.paused; save(); hbRender(); } }, { label: 'Unlink from this area', fn: () => { checkpoint(); hb.area = ''; save(); hbRender(); } }]); } }, '⋯')), wsWeekDots(hb)); });
+      h('button', { class: 'hb-more', 'aria-label': 'Options for ' + hb.name, onclick: e => { e.stopPropagation(); showMenuAt(e.currentTarget, [{ label: 'Edit', fn: () => habDialog(hb) }, { label: hb.paused ? 'Resume' : 'Pause', fn: () => { checkpoint(); hb.paused = !hb.paused; save(); hbRender(); } }, { label: 'Unlink from this area', fn: () => { checkpoint(); hb.area = ''; save(); hbRender(); } }]); } }, dotsIco())), wsWeekDots(hb)); });
   return h('div', { class: 'wsp-stack' }, head, h('div', { class: 'wsp-hgrid' }, wsCard('wsp-hsum', wsHead(dt.toLocaleDateString(undefined, { month: 'long' }), c.due ? `${c.done} of ${c.due} check-ins this week` : 'Nothing due this week'), cal), h('div', { class: 'wsp-stack' }, ...rows)));
 }
 function wsNotesTab(key) {
@@ -14813,7 +14813,7 @@ function wsStripSync() {
 function wsStrip(key) {
   const isA = wsKind(key) === 'areas', inf = refInfo(key), col = hbColor(key, inf), list = isA ? WS_TABS_A : WS_TABS_P, parent = !isA && pjArea(key);
   const newb = h('button', { class: 'wsp-btn wsp-solid', 'aria-label': 'New', onclick: e => { e.stopPropagation(); wsNewMenu(newb, key); } }, wsIco('plus', 14), 'New');
-  const more = h('button', { class: 'wsp-btn wsp-ib', 'aria-label': 'More options', onclick: e => { e.stopPropagation(); wsMoreMenu(more, key); } }, '⋯');
+  const more = h('button', { class: 'wsp-btn wsp-ib', 'aria-label': 'More options', onclick: e => { e.stopPropagation(); wsMoreMenu(more, key); } }, dotsIco());
   const swb = h('button', { class: 'wsp-sw', 'aria-label': 'Switch area or project', onclick: e => { e.stopPropagation(); wsSwitch(swb); } }, inf.title, wsIco('chev', 14));
   return h('div', { id: 'wsStrip', class: 'wsp-strip', style: { '--wc': col } },
     h('div', { class: 'wsp-srow' },
@@ -15145,7 +15145,7 @@ function ctxSettingsSection(row) { return [row('Contexts', hbBtn('Edit contexts�
   const sw = h('div', { class: 'ctx-sw' + (on ? ' active' : ''), role: 'group', 'aria-label': 'Context filter', style: on ? { '--cc': ctxById(on).color } : null },
     h('button', { class: !on ? 'on' : '', 'aria-pressed': String(!on), onclick: () => ctxSet(null) }, 'All'),
     ...cs.map(c => h('button', { class: c.id === on ? 'on' : '', 'aria-pressed': String(c.id === on), style: { '--cc': c.color }, title: 'Show only ' + c.name, onclick: () => ctxSet(c.id === on ? null : c.id) }, h('i'), c.name)),
-    h('button', { class: 'ctx-ed', title: 'Edit contexts', 'aria-label': 'Edit contexts', onclick: () => ctxEdit() }, '⋯'));
+    h('button', { class: 'ctx-ed', title: 'Edit contexts', 'aria-label': 'Edit contexts', onclick: () => ctxEdit() }, dotsIco()));
   const first = dyn.querySelector('.sb-sec'); if (first) first.before(sw); else dyn.prepend(sw);
   return r; }; }
 /* chips: workspace header, hub cards */
@@ -17041,7 +17041,7 @@ function wxEl() {
     h('span', { class: 'wx-c' }, h('b', null, k[1]), h('span', null, [dl.temperature_2m_max ? `H ${Math.round(dl.temperature_2m_max[0])}° · L ${Math.round(dl.temperature_2m_min[0])}°` : '', w.name].filter(Boolean).join(' · '))),
     next.length ? h('i', { class: 'wx-sep' }) : null,
     ...next.map(i => h('span', { class: 'wx-h', title: wxKind(H.weather_code[i], H.is_day[i])[1] }, h('span', null, hl(times[i].slice(11, 13))), h('b', null, Math.round(H.temperature_2m[i]) + '°'))),
-    h('button', { class: 'wx-more', 'aria-label': 'Weather options', title: 'Weather options', onclick: e => showMenuAt(e.currentTarget, [{ label: 'Refresh', fn: () => wxLoad(true) }, { label: 'Use this device’s location', fn: () => wxLocate(true) }, { label: 'Set a city…', fn: () => wxSetCity(e.target) }]) }, '⋯'));
+    h('button', { class: 'wx-more', 'aria-label': 'Weather options', title: 'Weather options', onclick: e => showMenuAt(e.currentTarget, [{ label: 'Refresh', fn: () => wxLoad(true) }, { label: 'Use this device’s location', fn: () => wxLocate(true) }, { label: 'Set a city…', fn: () => wxSetCity(e.target) }]) }, dotsIco()));
   return box;
 }
 function wxPaint() { const o = document.querySelector('.td2-cover .wx'); if (o) o.replaceWith(wxEl()); }
@@ -17330,7 +17330,7 @@ function tpRow(x, t) {
     h('button', { class: 'tp-tt', onmouseenter: ev => { const b = ev.currentTarget; b.title = b.scrollWidth > b.clientWidth + 1 ? x.e.text : ''; }, onclick: () => entryOpen(x.e) }, x.e.text),
     x.e.due ? h('span', { class: 'tp-due' + (late ? ' late' : '') }, dueLabel(x.e.due, t)) : null,
     x.it ? h('button', { class: 'tp-add', disabled: s ? null : '', title: s ? `Schedule ${tpClk(s.m)}–${tpClk(s.m + s.len)}` : 'No free time left today', 'aria-label': s ? `Schedule ${x.e.text} at ${tpClk(s.m)}` : 'No free time left today', onclick: () => tpPlace(x, t) }, tpI('plus')) : null,
-    h('button', { class: 'tp-more', 'aria-label': 'More for ' + x.e.text, onclick: ev => tpRowMenu(ev.currentTarget, x, t) }, '⋯'));
+    h('button', { class: 'tp-more', 'aria-label': 'More for ' + x.e.text, onclick: ev => tpRowMenu(ev.currentTarget, x, t) }, dotsIco()));
   if (x.it) tpDraggable(el, x);
   return el;
 }
@@ -17746,7 +17746,7 @@ function tabBar(b, opts) {
     bar.append(btn);
   });
   bar.append(h('button', { type: 'button', class: 'tb-add', title: 'Add tab', 'aria-label': 'Add tab', onclick: () => { checkpoint(); b.cols.push(newTab('Tab ' + (b.cols.length + 1))); b.at = b.cols.length - 1; (opts.persist || tbPersist)(); (opts.rerender || renderBody)(); } }, '+'),
-    h('button', { type: 'button', class: 'tb-edit', title: 'Edit this tab', 'aria-label': 'Edit this tab', onclick: () => tbDialog(b, b.at, opts) }, '⋯'));
+    h('button', { type: 'button', class: 'tb-edit', title: 'Edit this tab', 'aria-label': 'Edit this tab', onclick: () => tbDialog(b, b.at, opts) }, dotsIco()));
   return bar;
 }
 function tabsEl(b) {
@@ -20371,7 +20371,7 @@ function pplHub() {
     const rows = g && g.view === 'rows';
     const body = ps.length ? h('div', { class: rows ? 'ppl-rows' : 'ppl-grid' }, ...ps.map(rows ? pplRow : pplCard)) : h('div', { class: 'ppl-empty' }, q ? 'No one matches.' : 'No one here yet. ', !q && g ? h('button', { class: 'ppl-lnk', onclick: () => pplEditDlg(null, g.id) }, 'Add someone') : null);
     if (!rows && !q && g) body.append(h('button', { class: 'ppl-card ppl-addc', onclick: () => pplEditDlg(null, g.id) }, '+ Add to ' + g.name));
-    return h('section', { class: 'ppl-panel ppl-sec' }, h('div', { class: 'ppl-sh' }, h('b', null, g ? g.name : 'No group'), h('span', null, pplPl(ps.length, 'person', 'people') + (g && g.view !== 'rows' ? ' · sorted by last touched' : '')), h('span', { class: 'hb-gap' }), g ? h('button', { class: 'ppl-more', title: 'Group options', 'aria-label': g.name + ' options', onclick: e => pplGroupMenu(g, e.currentTarget) }, '⋯') : null), body);
+    return h('section', { class: 'ppl-panel ppl-sec' }, h('div', { class: 'ppl-sh' }, h('b', null, g ? g.name : 'No group'), h('span', null, pplPl(ps.length, 'person', 'people') + (g && g.view !== 'rows' ? ' · sorted by last touched' : '')), h('span', { class: 'hb-gap' }), g ? h('button', { class: 'ppl-more', title: 'Group options', 'aria-label': g.name + ' options', onclick: e => pplGroupMenu(g, e.currentTarget) }, dotsIco()) : null), body);
   };
   const byLast = (a, b) => pplStats(b).last - pplStats(a).last || a.name.localeCompare(b.name);
   for (const g of G) { if (PPL.grp !== 'all' && PPL.grp !== g.id) continue; const ps = act.filter(p => p.group === g.id && match(p)).sort(g.view === 'rows' ? (a, b) => a.name.localeCompare(b.name) : byLast); if (ps.length || !q) secs.push(sec(g, ps)); }
@@ -20398,7 +20398,7 @@ function pplItemEl(p, it) {
   const title = it.kind === 'task' ? pplRich(it.title) : it.title;
   const sens = it.kind === 'note' || it.kind === 'goal' || !!it.mark;
   const marks = h('div', { class: 'ppl-mks' }, ...[['win', 'Win'], ['opp', 'Opportunity']].map(([v, l]) => h('button', { class: 'ppl-mk ' + v + (it.mark === v ? ' on' : ''), 'aria-pressed': String(it.mark === v), title: it.mark === v ? 'Unmark' : 'Mark as ' + l, onclick: e => { e.stopPropagation(); pplSetMark(p, it.key, v); } }, l)),
-    it.kind === 'note' ? h('button', { class: 'ppl-more', title: 'Note options', 'aria-label': 'Note options', onclick: e => { e.stopPropagation(); showMenuAt(e.currentTarget, [{ label: 'Edit', fn: () => pplNoteDlg(null, it.note) }, { label: it.note.priv ? 'Make visible' : 'Make private', fn: () => pplCommit(() => { it.note.priv = !it.note.priv; }) }, '-', { label: 'Delete note', danger: true, fn: () => confirmBox('Delete this note?', 'This cannot be undone except with Undo.', 'Delete', () => pplCommit(() => { pplNorm(p); p.notes.splice(p.notes.indexOf(it.note), 1); delete p.marks[it.key]; })) }]); } }, '⋯') : null);
+    it.kind === 'note' ? h('button', { class: 'ppl-more', title: 'Note options', 'aria-label': 'Note options', onclick: e => { e.stopPropagation(); showMenuAt(e.currentTarget, [{ label: 'Edit', fn: () => pplNoteDlg(null, it.note) }, { label: it.note.priv ? 'Make visible' : 'Make private', fn: () => pplCommit(() => { it.note.priv = !it.note.priv; }) }, '-', { label: 'Delete note', danger: true, fn: () => confirmBox('Delete this note?', 'This cannot be undone except with Undo.', 'Delete', () => pplCommit(() => { pplNorm(p); p.notes.splice(p.notes.indexOf(it.note), 1); delete p.marks[it.key]; })) }]); } }, dotsIco()) : null);
   const open = () => { if (it.kind === 'note') return pplNoteDlg(null, it.note); it.open && it.open(); };
   return h('div', { class: 'ppl-it ' + (it.mark || '') + (it.kind === 'task' && it.done ? ' done' : ''), role: 'button', tabindex: '0', onclick: open, onkeydown: e => { if (e.key === 'Enter' && e.target === e.currentTarget) open(); } },
     h('span', { class: 'ppl-iic', html: sv(PPL_KIND_IC[it.kind] || PPL_KIND_IC.page) }),
@@ -20431,7 +20431,7 @@ function pplProfile(p) {
       h('div', { class: 'ppl-phm' }, h('div', { class: 'ppl-phn' }, h('h2', null, p.name), g ? h('span', { class: 'ppl-chip' }, g.name) : null, p.archived ? h('span', { class: 'ppl-chip due' }, 'Archived') : null),
         meta.length ? h('div', { class: 'ppl-phs' }, meta.join(' · ')) : h('button', { class: 'ppl-lnk', onclick: () => pplEditDlg(p) }, 'Add role, start date and contact'),
         h('div', { class: 'ppl-how' }, h('span', { class: 'ppl-eh' }, 'How they work best'), p.how ? h('span', { class: 'ppl-sens' }, p.how) : h('button', { class: 'ppl-lnk', onclick: () => pplEditDlg(p) }, 'Add a note on how they work best'))),
-      h('div', { class: 'ppl-pha' }, h('div', { class: 'hb-row' }, hbBtn('Note about ' + pplFirst(p), () => pplNoteDlg(p.id), 'hb-solid'), hbBtn('Edit', () => pplEditDlg(p)), h('button', { class: 'hb-btn ppl-more', title: 'More', 'aria-label': 'More options for ' + p.name, onclick: e => pplPersonMenu(p, e.currentTarget) }, '⋯')), pplPrivBtn(),
+      h('div', { class: 'ppl-pha' }, h('div', { class: 'hb-row' }, hbBtn('Note about ' + pplFirst(p), () => pplNoteDlg(p.id), 'hb-solid'), hbBtn('Edit', () => pplEditDlg(p)), h('button', { class: 'hb-btn ppl-more', title: 'More', 'aria-label': 'More options for ' + p.name, onclick: e => pplPersonMenu(p, e.currentTarget) }, dotsIco())), pplPrivBtn(),
         h('div', { class: 'ppl-qs' }, h('span', { class: 'ppl-chip win' }, pplPl(s.win, 'win', 'wins')), h('span', { class: 'ppl-chip opp' }, pplPl(s.opp, 'opportunity', 'opportunities')), h('span', { class: 'ppl-muted' }, 'this quarter')))),
     h('div', { class: 'ppl-tabs', role: 'tablist' }, ...[['timeline', 'Timeline', its.length], ['projects', 'Projects', projs.length], ['tasks', 'Tasks', tasks.length], ['notes', 'Notes', notes.length]].map(([v, l, n]) => h('button', { role: 'tab', class: PPL.tab === v ? 'on' : '', 'aria-selected': String(PPL.tab === v), onclick: () => { PPL.tab = v; hbRender(); } }, l, h('em', null, String(n))))));
   let main;
@@ -20601,7 +20601,7 @@ function pplCheckDlg(p, g) {
 }
 function pplGoalEl(p, g, compact) {
   const [sl, sc] = PPL_GST[g.status] || PPL_GST.on, last = (g.checks || [])[0];
-  const more = h('button', { class: 'ppl-more', title: 'Goal options', 'aria-label': 'Options for ' + g.title, onclick: e => showMenuAt(e.currentTarget, [{ label: 'Edit goal', fn: () => pplGoalDlg(p, g) }, '-', { label: 'Delete goal', fn: () => confirmBox('Delete this goal?', 'Its check-ins are deleted too.', 'Delete', () => pplCommit(() => { p.goals.splice(p.goals.indexOf(g), 1); })) }]) }, '⋯');
+  const more = h('button', { class: 'ppl-more', title: 'Goal options', 'aria-label': 'Options for ' + g.title, onclick: e => showMenuAt(e.currentTarget, [{ label: 'Edit goal', fn: () => pplGoalDlg(p, g) }, '-', { label: 'Delete goal', fn: () => confirmBox('Delete this goal?', 'Its check-ins are deleted too.', 'Delete', () => pplCommit(() => { p.goals.splice(p.goals.indexOf(g), 1); })) }]) }, dotsIco());
   const hist = !compact && (g.checks || []).length > 1 ? h('details', { class: 'ppl-ghist' }, h('summary', null, 'All check-ins (' + g.checks.length + ')'), ...g.checks.map(ch => h('div', { class: 'ppl-gch' }, h('span', null, pplWhen(ch.at) + (ch.pct != null ? ' · ' + ch.pct + '%' : '')), h('div', { class: 'ppl-sens' }, ch.text)))) : null;
   return h('div', { class: 'ppl-goal' + (compact ? ' sm' : '') },
     h('div', { class: 'ppl-g1' }, h('b', { class: 'ppl-sens' }, g.title), h('span', { class: 'ppl-chip ' + sc }, sl), g.due ? h('span', { class: 'ppl-muted' }, pplWhen(parseYmd(g.due).getTime())) : null, compact ? null : more),
@@ -20689,7 +20689,7 @@ pplProfile = function (p) {
       h('div', { class: 'ppl-phm' }, h('div', { class: 'ppl-phn' }, h('h2', null, p.name), g ? h('span', { class: 'ppl-chip' }, g.name) : null, p.archived ? h('span', { class: 'ppl-chip due' }, 'Archived') : null, o.due ? h('span', { class: 'ppl-chip due' }, pplDueLabel(o)) : null),
         meta.length ? h('div', { class: 'ppl-phs' }, meta.join(' · ')) : h('button', { class: 'ppl-lnk', onclick: () => pplEditDlg(p) }, 'Add role, start date and contact'),
         h('div', { class: 'ppl-how' }, h('span', { class: 'ppl-eh' }, 'How they work best'), p.how ? h('span', { class: 'ppl-sens' }, p.how) : h('button', { class: 'ppl-lnk', onclick: () => pplEditDlg(p) }, 'Add a note on how they work best'))),
-      h('div', { class: 'ppl-pha' }, h('div', { class: 'hb-row' }, hbBtn('Note about ' + pplFirst(p), () => pplNoteDlg(p.id)), hbBtn('1:1 prep', () => { PPL.prep = p.id; hbRender(); }, 'hb-solid'), h('button', { class: 'hb-btn ppl-more', title: 'More', 'aria-label': 'More options for ' + p.name, onclick: e => pplPersonMenu(p, e.currentTarget) }, '⋯')), pplPrivBtn(),
+      h('div', { class: 'ppl-pha' }, h('div', { class: 'hb-row' }, hbBtn('Note about ' + pplFirst(p), () => pplNoteDlg(p.id)), hbBtn('1:1 prep', () => { PPL.prep = p.id; hbRender(); }, 'hb-solid'), h('button', { class: 'hb-btn ppl-more', title: 'More', 'aria-label': 'More options for ' + p.name, onclick: e => pplPersonMenu(p, e.currentTarget) }, dotsIco())), pplPrivBtn(),
         h('div', { class: 'ppl-qs' }, h('span', { class: 'ppl-chip win' }, pplPl(s.win, 'win', 'wins')), h('span', { class: 'ppl-chip opp' }, pplPl(s.opp, 'opportunity', 'opportunities')), h('span', { class: 'ppl-muted' }, 'this quarter')))),
     h('div', { class: 'ppl-tabs', role: 'tablist' }, ...tabs.map(([v, l, n]) => h('button', { role: 'tab', class: PPL.tab === v ? 'on' : '', 'aria-selected': String(PPL.tab === v), onclick: () => { PPL.tab = v; hbRender(); } }, l, n === '' ? null : h('em', null, String(n))))));
   let main;
@@ -21130,7 +21130,7 @@ function ctxMenu(anchor) {
     row('All contexts', { on: !on, n: cnt.total, fn: () => pick(null), lead: h('span', { class: 'ctx-all', html: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></svg>' }) }),
     h('hr'), ...ctxList().map((c, i) => row(c.name, { on: on === c.id, color: c.color, n: cnt.m.get(c.id) || 0, fn: () => pick(c.id) })),
     h('hr'), tgl, h('hr'),
-    row('Edit contexts…', { role: 'menuitem', fn: () => { dd.remove(); ctxEdit(); }, lead: h('span', { class: 'ctx-all' }, '⋯') }),
+    row('Edit contexts…', { role: 'menuitem', fn: () => { dd.remove(); ctxEdit(); }, lead: h('span', { class: 'ctx-all' }, dotsIco()) }),
     h('div', { class: 'ctx-hint' }, `⌃1 – ⌃${Math.min(9, Math.max(1, ctxList().length))} switch · ⌃0 all`));
   dd.addEventListener('keydown', e => {
     const items = [...dd.querySelectorAll('.ctx-r')], i = items.indexOf(document.activeElement);
@@ -21173,7 +21173,7 @@ ctxEdit = function () {
       nm.addEventListener('change', () => { const v = nm.value.trim(); if (!v) { nm.value = c.name; return; } checkpoint(); c.name = v; after(); });
       const sw = h('button', { type: 'button', class: 'ctxe-dot', style: { background: c.color }, 'aria-label': 'Color for ' + c.name });
       sw.onclick = e => { e.stopPropagation(); swatch(c, sw); };
-      const more = h('button', { type: 'button', class: 'ctxe-more', 'aria-label': 'More for ' + c.name }, '⋯');
+      const more = h('button', { type: 'button', class: 'ctxe-more', 'aria-label': 'More for ' + c.name }, dotsIco());
       more.onclick = e => { e.stopPropagation(); showMenuAt(more, [i > 0 ? { label: 'Move up', fn: () => move(i, i - 1) } : null, i < L.length - 1 ? { label: 'Move down', fn: () => move(i, i + 1) } : null, '-', { label: 'Delete ' + c.name + '…', fn: () => del(c, i) }].filter(Boolean)); };
       const rowEl = h('div', { class: 'ctxe-row', draggable: 'true' }, h('span', { class: 'ctxe-grip', title: 'Drag to reorder', html: '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><circle cx="9" cy="6" r="1.4"/><circle cx="15" cy="6" r="1.4"/><circle cx="9" cy="12" r="1.4"/><circle cx="15" cy="12" r="1.4"/><circle cx="9" cy="18" r="1.4"/><circle cx="15" cy="18" r="1.4"/></svg>' }),
         sw, nm, h('span', { class: 'ctxe-n' }, i < 9 ? '⌃' + (i + 1) : ''), h('span', { class: 'ctxe-u' }, ctxUses(c.id) + ' using'), more);
@@ -21432,7 +21432,7 @@ function tagManager() {
       nm.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') nm.blur(); if (e.key === 'Escape') { nm.value = l.name; nm.blur(); } });
       nm.addEventListener('change', () => { checkpoint(); if (tagRename(l, nm.value)) after(); else nm.value = l.name; });
       const sw = h('button', { type: 'button', class: 'ctxe-dot', style: { background: l.color }, 'aria-label': 'Color for ' + l.name }); sw.onclick = e => { e.stopPropagation(); swatch(l, sw); };
-      const more = h('button', { type: 'button', class: 'ctxe-more', 'aria-label': 'More for ' + l.name }, '⋯');
+      const more = h('button', { type: 'button', class: 'ctxe-more', 'aria-label': 'More for ' + l.name }, dotsIco());
       more.onclick = e => { e.stopPropagation(); const others = ST.labels.filter(x => x.id !== l.id);
         showMenuAt(more, [others.length ? { label: 'Merge into…', sub: others.map(x => ({ label: x.name, fn: () => merge(l, x) })) } : null, { label: 'Filter by this tag', fn: () => { tagSetFilter([l.id]); } }, '-', { label: 'Delete…', fn: () => del(l, tot) }].filter(Boolean)); };
       const n = v => h('td', { class: v ? '' : 'z' }, v ? String(v) : '—');
@@ -21786,7 +21786,7 @@ function prdTop(o) {
     : [o.date ? parseYmd(o.date).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) : 'No date yet', o.call ? 'call ' + o.call : null, o.place || null].filter(Boolean).join(' · ');
   const more = h('button', { class: 'prd-ib', 'aria-label': 'More options', onclick: e => { e.stopPropagation(); showMenuAt(more, [
     book ? { label: 'Use as template…', fn: () => setTimeout(() => prdTemplate(more, o), 0) } : { label: 'Duplicate for another day', fn: () => { if (!key) return toast('This report’s project is gone'); prdStart('setreport', key, o); } },
-    book && o.status === 'filed' ? { label: 'Reopen', fn: () => prdSetStatus(o, 'active') } : null, { label: 'All productions', fn: () => prdOpenLib() }, '-', { label: 'Delete ' + PRD_KIND[o.kind].toLowerCase(), danger: true, fn: () => prdDelete(o) }]); } }, '⋯');
+    book && o.status === 'filed' ? { label: 'Reopen', fn: () => prdSetStatus(o, 'active') } : null, { label: 'All productions', fn: () => prdOpenLib() }, '-', { label: 'Delete ' + PRD_KIND[o.kind].toLowerCase(), danger: true, fn: () => prdDelete(o) }]); } }, dotsIco());
   return h('header', { class: 'prd-top' }, h('div', { class: 'prd-tl' }, crumb, book ? h('h1', null, 'Playbook · ' + prdTitle(o)) : prdIn(o, () => o.title, v => { o.title = v; }, { cls: 'prd-title', label: 'Report name', ph: 'Name this set report' }), h('p', null, sub)),
     h('div', { class: 'prd-tr' }, h('div', { class: 'prd-seg', role: 'group', 'aria-label': 'Status' }, ...PRD_ST[o.kind].map(([s, l], i) => h('button', { class: s === o.status ? 'on' : '', 'aria-pressed': String(s === o.status), onclick: () => prdSetStatus(o, s) }, i < cur ? prdIco('check', 12) : h('em', null, String(i + 1)), l))), ...(o.kind === 'setreport' ? [o.status === 'wrap' && o.looks.some(pltHas) ? (() => { const b = hbBtn('Save look as template', e => { e.stopPropagation(); const l = o.looks.find(l => l.id === PRD.look[o.id]) || o.looks[0]; if (!pltHas(l)) return toast('This look has no plot'); pltTemplate(b, { name: l.name, plot: wrpPlot(l) }); }); return b; })() : null, hbBtn('Export', () => wrpExport(o.id))] : []), more));
 }
@@ -21846,14 +21846,14 @@ function prdSetBody(o) {
   if (!o.looks.length) o.looks.push({ id: uid(), name: 'Look 1', note: '' });
   const key = prdProj(o), look = o.looks.find(l => l.id === PRD.look[o.id]) || o.looks[0], url = look.blobId && Blobs.url(look.blobId);
   const pickImg = () => pickFiles('image/*', async f => { if (!f[0]) return; const blob = await resizeImage(f[0], 2000), id = await Blobs.put(blob); prdCommit(o, () => { look.blobId = id; }); });
-  const lkMore = h('button', { class: 'prd-ib', 'aria-label': 'Look options', onclick: e => { e.stopPropagation(); showMenuAt(lkMore, [{ label: 'Copy this look', fn: () => prdCommit(o, () => { PRD.look[o.id] = pltNewLook(o, look, true); }, '[data-f="lkn"]') }, pltHas(look) ? { label: 'Save look as a template', fn: () => setTimeout(() => pltTemplate(lkMore, { name: look.name, plot: wrpPlot(look) }), 0) } : null, pltHas(look) ? { label: 'Clear the plot', danger: true, fn: () => { prdCommit(o, () => { delete look.plot; delete look.asShot; }); toast('Plot cleared. ' + prdUndoTip()); } } : null, '-', { label: url ? 'Replace reference image' : 'Add reference image', fn: pickImg }, url ? { label: 'Remove image', fn: () => prdCommit(o, () => { look.blobId = null; }) } : null, o.looks.length > 1 ? { label: 'Delete this look', danger: true, fn: () => prdCommit(o, () => { o.looks.splice(o.looks.indexOf(look), 1); for (const s of o.shots) if (s.look === look.id) s.look = ''; }) } : null]); } }, '⋯');
+  const lkMore = h('button', { class: 'prd-ib', 'aria-label': 'Look options', onclick: e => { e.stopPropagation(); showMenuAt(lkMore, [{ label: 'Copy this look', fn: () => prdCommit(o, () => { PRD.look[o.id] = pltNewLook(o, look, true); }, '[data-f="lkn"]') }, pltHas(look) ? { label: 'Save look as a template', fn: () => setTimeout(() => pltTemplate(lkMore, { name: look.name, plot: wrpPlot(look) }), 0) } : null, pltHas(look) ? { label: 'Clear the plot', danger: true, fn: () => { prdCommit(o, () => { delete look.plot; delete look.asShot; }); toast('Plot cleared. ' + prdUndoTip()); } } : null, '-', { label: url ? 'Replace reference image' : 'Add reference image', fn: pickImg }, url ? { label: 'Remove image', fn: () => prdCommit(o, () => { look.blobId = null; }) } : null, o.looks.length > 1 ? { label: 'Delete this look', danger: true, fn: () => prdCommit(o, () => { o.looks.splice(o.looks.indexOf(look), 1); for (const s of o.shots) if (s.look === look.id) s.look = ''; }) } : null]); } }, dotsIco());
   const looks = wsCard('prd-card', h('header', { class: 'prd-h' }, h('b', null, 'Lighting plots'), h('div', { class: 'prd-tabs', role: 'tablist' }, ...o.looks.map(l => h('button', { role: 'tab', class: l === look ? 'on' : '', 'aria-selected': String(l === look), onclick: () => { PRD.look[o.id] = l.id; hbRender(); } }, l.name || 'Look')), h('button', { onclick: () => prdCommit(o, () => { PRD.look[o.id] = pltNewLook(o, look); }, '[data-f="lkn"]') }, '+ Look')), h('span', { class: 'hb-gap' }), pltHas(look) && !wrpLive(o) && !look.asShot ? hbBtn('Open plot editor', () => pltOpen(o.id, look.id), 'hb-solid') : null, lkMore),
     wrpLook(o, look, url, pickImg),
     h('div', { class: 'prd-2' }, prdIn(o, () => look.name, v => { look.name = v; }, { ph: 'Look name', f: 'lkn', after: true }), prdIn(o, () => look.note, v => { look.note = v; }, { ph: 'Key, fill, back, color temperature…', area: true })));
   const addShot = (at, after) => { const id = uid(); prdCommit(o, () => o.shots.splice(at, 0, { id, text: '', cam: after ? after.cam : 'A', lens: after ? after.lens : '', look: after ? after.look : o.looks[0].id, st: 'todo' }), `[data-f="sh${id}"]`); };
   const got = o.shots.filter(s => s.st === 'got').length;
   const sel = (label, opts, val, fn, cls) => { const s = h('select', { class: 'prd-sel ' + (cls || ''), 'aria-label': label }, ...opts.map(([v, l]) => h('option', { value: v }, l))); s.value = val; s.addEventListener('change', () => fn(s.value)); return s; };
-  const shot = (s, i) => { const more = h('button', { class: 'prd-ib sm', 'aria-label': 'Shot options', onclick: e => { e.stopPropagation(); const mv = d => prdCommit(o, () => { o.shots.splice(i, 1); o.shots.splice(i + d, 0, s); }); showMenuAt(more, [i ? { label: 'Move up', fn: () => mv(-1) } : null, i < o.shots.length - 1 ? { label: 'Move down', fn: () => mv(1) } : null, { label: 'Add shot below', fn: () => addShot(i + 1, s) }, '-', { label: 'Delete shot', danger: true, fn: () => prdCommit(o, () => o.shots.splice(i, 1)) }]); } }, '⋯');
+  const shot = (s, i) => { const more = h('button', { class: 'prd-ib sm', 'aria-label': 'Shot options', onclick: e => { e.stopPropagation(); const mv = d => prdCommit(o, () => { o.shots.splice(i, 1); o.shots.splice(i + d, 0, s); }); showMenuAt(more, [i ? { label: 'Move up', fn: () => mv(-1) } : null, i < o.shots.length - 1 ? { label: 'Move down', fn: () => mv(1) } : null, { label: 'Add shot below', fn: () => addShot(i + 1, s) }, '-', { label: 'Delete shot', danger: true, fn: () => prdCommit(o, () => o.shots.splice(i, 1)) }]); } }, dotsIco());
     const st = h('button', { class: 'prd-st ' + (s.st === 'got' ? 'ok' : s.st === 'skip' ? 'skip' : ''), title: 'Change status', onclick: e => { e.stopPropagation(); showMenuAt(st, Object.entries(PRD_SHOT).map(([v, l]) => ({ label: l, check: s.st === v, fn: () => prdCommit(o, () => { s.st = v; }) }))); } }, PRD_SHOT[s.st]);
     return h('div', { class: 'prd-shot' + (wrpLive(o) ? ' rec' : '') + (s.st === 'skip' ? ' done' : '') }, h('i', null, String(i + 1)), prdIn(o, () => s.text, v => { s.text = v; }, { ph: 'Describe the shot', f: 'sh' + s.id, enter: () => addShot(i + 1, s) }), sel('Camera', ['A', 'B', 'C', 'D'].map(c => [c, c]), s.cam, v => prdCommit(o, () => { s.cam = v; }), 'cam-' + s.cam),
       ...(wrpLive(o) ? wrpShotCells(o, s) : [prdIn(o, () => s.lens, v => { s.lens = v; }, { ph: pltShotLens(o, s) || 'Lens', label: 'Lens', cls: 'lens' }), sel('Look', [['', 'Any look'], ...o.looks.map(l => [l.id, l.name || 'Look'])], s.look || '', v => prdCommit(o, () => { s.look = v; }))]), st, more); };
@@ -22053,7 +22053,7 @@ function fvPage(ov, r) {
   const addB = hbBtn('+ Add frames', e => { e.stopPropagation(); fvAddMenu(addB, r); }, r.frames.length ? '' : 'hb-solid');
   const more = h('button', { class: 'prd-ib', 'aria-label': 'More options', onclick: e => { e.stopPropagation(); showMenuAt(more, [
     r.frames.length ? { label: 'Score every frame again…', disabled: !!FV.run, fn: () => fvAsk(r, r.frames) } : null, { label: 'Edit the scoring criteria', fn: () => { checkpoint(); frRubricModal(r, () => { r.updatedAt = now(); save(); }, () => { delete r.result; delete r.view; pplDirty(); hbRender(); }); } },
-    { label: 'Allow scoring on Work projects', check: !!ST.settings.frWork, fn: () => { ST.settings.frWork = !ST.settings.frWork; save(); toast(ST.settings.frWork ? 'Scoring allowed on Work projects' : 'Off. Work frames are not sent to Claude without asking.'); } }, { label: 'All productions', fn: () => prdOpenLib() }, '-', { label: 'Delete frame review', danger: true, fn: () => prdDelete(r) }]); } }, '⋯');
+    { label: 'Allow scoring on Work projects', check: !!ST.settings.frWork, fn: () => { ST.settings.frWork = !ST.settings.frWork; save(); toast(ST.settings.frWork ? 'Scoring allowed on Work projects' : 'Off. Work frames are not sent to Claude without asking.'); } }, { label: 'All productions', fn: () => prdOpenLib() }, '-', { label: 'Delete frame review', danger: true, fn: () => prdDelete(r) }]); } }, dotsIco());
   const sets = key ? prdFor(key, 'setreport') : [], ssel = h('select', { class: 'prd-sel frv-set', 'aria-label': 'Set report' }, h('option', { value: '' }, sets.length ? 'No set report' : 'No set reports yet'), ...sets.map(s => h('option', { value: s.id }, 'Set report: ' + prdTitle(s)))); ssel.value = set ? set.id : '';
   ssel.addEventListener('change', () => prdCommit(r, () => fvLink(r, ssel.value)));
   const addP = prdAdd('Person', e => { e.stopPropagation(); prdPick(addP, r, r.crew, m => prdCommit(r, () => { const used = new Set(r.crew.map(x => x.cam)); r.crew.push(Object.assign({ id: uid(), role: '', cam: cams.find(c => !used.has(c)) || '' }, m)); })); });
@@ -22107,7 +22107,7 @@ function fvFramePage(r, f) {
   const mark = (m, l) => { const on = p && pplNorm(p).marks[fvKey(r, f)] === m; return h('button', { class: 'ppl-mk ' + m + (on ? ' on' : ''), 'aria-pressed': String(!!on), disabled: p ? null : '', title: p ? '' : 'Tag an operator who has a People profile first', onclick: () => { pplSetMark(p, fvKey(r, f), m); hbRender(); toast(on ? 'Mark removed' : l + ' added to ' + pplFirst(p) + '’s profile'); } }, (on ? '' : 'Mark ') + l + (m === 'win' && p ? ' · ' + p.name : '')); };
   const prev = h('button', { class: 'prd-ib', 'aria-label': 'Previous frame', disabled: i > 0 ? null : '', onclick: () => fvStep(r, -1) }, '‹'), next = h('button', { class: 'prd-ib', 'aria-label': 'Next frame', disabled: i < L.length - 1 ? null : '', onclick: () => fvStep(r, 1) }, '›');
   const sel = (label, opts, val, fn) => { const s = h('select', { class: 'prd-sel', 'aria-label': label }, ...opts.map(([v, l]) => h('option', { value: v }, l))); s.value = val; s.addEventListener('change', () => prdCommit(r, () => fn(s.value))); return s; };
-  const more = h('button', { class: 'prd-ib', 'aria-label': 'Frame options', onclick: e => { e.stopPropagation(); showMenuAt(more, [{ label: f.ai ? 'Score again with Claude' : 'Score with Claude', disabled: !!FV.run, fn: () => fvAsk(r, [f], true) }, { label: 'Delete frame', danger: true, fn: () => { const n = L[i + 1] || L[i - 1]; prdCommit(r, () => { r.frames.splice(r.frames.indexOf(f), 1); FV.frame = n ? n.id : null; }); toast('Frame deleted. ' + prdUndoTip()); } }]); } }, '⋯');
+  const more = h('button', { class: 'prd-ib', 'aria-label': 'Frame options', onclick: e => { e.stopPropagation(); showMenuAt(more, [{ label: f.ai ? 'Score again with Claude' : 'Score with Claude', disabled: !!FV.run, fn: () => fvAsk(r, [f], true) }, { label: 'Delete frame', danger: true, fn: () => { const n = L[i + 1] || L[i - 1]; prdCommit(r, () => { r.frames.splice(r.frames.indexOf(f), 1); FV.frame = n ? n.id : null; }); toast('Frame deleted. ' + prdUndoTip()); } }]); } }, dotsIco());
   const bar = h('header', { class: 'prd-top frv-top' }, hbBtn('‹ ' + prdTitle(r), () => { FV.frame = null; hbRender(); }), h('b', null, `Frame ${i + 1} of ${L.length}`), prev, next, h('span', { class: 'hb-gap' }), mark('win', 'Win'), mark('opp', 'Opportunity'), more);
   const shots = set ? set.shots.map((s, n) => [s.id, (n + 1) + ' · ' + (s.text || 'Untitled shot')]) : [];
   const det = wsCard('prd-card', shots.length ? prdRow('Shot', sel('Shot', [['', 'Not on the shot list'], ...shots], fvShot(r, f) ? f.shot : '', v => { f.shot = v || null; const s = set.shots.find(x => x.id === v); if (s) f.cam = s.cam; })) : null, fvShot(r, f) ? null : prdRow(shots.length ? 'Describe it' : 'Shot', prdIn(r, () => f.text, v => { f.text = v; }, { ph: 'e.g. MCU, key from camera left', label: 'Shot description' })),
@@ -22507,7 +22507,7 @@ function pltTool(t) { PLT.scale = null; pltEl().querySelector('.lplt-scale')?.re
 /* ---- chrome ---- */
 function pltTop() {
   const o = pltO(), L = pltLook(), add = h('button', { class: 'lplt-add', 'aria-label': 'Add a look', onclick: e => { e.stopPropagation(); const T = pltLib().looks, go = id => { PLT.look = id; PLT.sel = []; pltRender(); pltFit(); }; prdMenu(add, [{ label: 'New look, same room', fn: () => { checkpoint(); const id = pltNewLook(o, L); pltTouch(); go(id); } }, { label: 'Copy this look', fn: () => { checkpoint(); const id = pltNewLook(o, L, true); pltTouch(); go(id); } }, T.length ? { info: 'From a template' } : null, ...T.map(t => ({ label: t.name, fn: () => { checkpoint(); const id = pltNewLook(o, { name: t.name, plot: t.plot, note: '' }, true); o.looks.at(-1).name = t.name; pltTouch(); go(id); } }))]); } }, '+');
-  const more = h('button', { class: 'prd-ib', 'aria-label': 'Plot options', onclick: e => { e.stopPropagation(); showMenuAt(more, [{ label: 'Rename this look', fn: () => setTimeout(() => askText(more, 'Look name', L.name || '', v => { if ((v || '').trim()) { checkpoint(); pltLook().name = v.trim(); pltTouch(); pltTop(); } }), 0) }, { label: 'Save look as a template', disabled: !pltHas(L), fn: () => setTimeout(() => pltTemplate(more, { name: pltLook().name, plot: pltPlot(pltLook()) }), 0) }, { label: 'Hide labels', check: !!pltPlot(L).nolabels, fn: () => pltEdit(P => { P.nolabels = !P.nolabels; }) }, '-', { label: 'Clear everything but the room', danger: true, fn: () => { PLT.sel = []; pltEdit(P => { P.items = P.items.filter(i => pltLayer(i) === 'plan'); }); toast('Cleared. ' + prdUndoTip()); } }]); } }, '⋯');
+  const more = h('button', { class: 'prd-ib', 'aria-label': 'Plot options', onclick: e => { e.stopPropagation(); showMenuAt(more, [{ label: 'Rename this look', fn: () => setTimeout(() => askText(more, 'Look name', L.name || '', v => { if ((v || '').trim()) { checkpoint(); pltLook().name = v.trim(); pltTouch(); pltTop(); } }), 0) }, { label: 'Save look as a template', disabled: !pltHas(L), fn: () => setTimeout(() => pltTemplate(more, { name: pltLook().name, plot: pltPlot(pltLook()) }), 0) }, { label: 'Hide labels', check: !!pltPlot(L).nolabels, fn: () => pltEdit(P => { P.nolabels = !P.nolabels; }) }, '-', { label: 'Clear everything but the room', danger: true, fn: () => { PLT.sel = []; pltEdit(P => { P.items = P.items.filter(i => pltLayer(i) === 'plan'); }); toast('Cleared. ' + prdUndoTip()); } }]); } }, dotsIco());
   const ex = hbBtn('Export', e => { e.stopPropagation(); showMenuAt(ex, [{ label: 'PNG, light for print', fn: () => pltPng(false) }, { label: 'PNG, dark', fn: () => pltPng(true) }]); });
   pltEl().querySelector('.lplt-top').replaceChildren(h('button', { class: 'lplt-back', onclick: pltClose }, '‹ ', h('span', null, 'Set report')), h('b', { class: 'lplt-nm' }, prdTitle(o)), h('div', { class: 'prd-tabs', role: 'tablist' }, ...o.looks.map(l => h('button', { role: 'tab', class: l === L ? 'on' : '', 'aria-selected': String(l === L), onclick: () => { PLT.look = l.id; PLT.sel = []; PLT.scale = null; pltRender(); pltFit(); } }, l.name || 'Look')), add), h('span', { class: 'hb-gap' }),
     h('button', { class: 'prd-ib', 'aria-label': 'Undo', disabled: S.hist.length ? null : '', onclick: () => undo() }, pltIco('undo', 15)), h('button', { class: 'prd-ib', 'aria-label': 'Redo', disabled: S.fut.length ? null : '', onclick: () => redo() }, pltIco('redo', 15)), more, ex, hbBtn('Done', pltClose, 'hb-solid'));
@@ -23842,5 +23842,75 @@ function wsAuto() {
 }
 { let q = false; const soon = () => { if (q) return; q = true; queueMicrotask(() => queueMicrotask(() => { q = false; try { wsAuto(); } catch (e) { console.warn('project header', e); } })); };
   for (const n of ['openBoard', 'renderBoard', 'closePageView', 'closeDashes', 'closeTasksView', 'tabApply']) { const f = window[n]; if (typeof f === 'function') window[n] = function () { const r = f.apply(this, arguments); soon(); return r; }; } }
+
+/* ===================== Release 56: overdue filter, own column names, bookmarks and quick dates on project tasks ===================== */
+/* where a task keeps its flag and date: a list item, a page to-do, or a database row */
+function tkRef(e) {
+  if (!e) return null; const f = e.kind === 'row' ? null : findTask(e.key);
+  if (f) return { get: k => f.item[k], set: (k, v) => { checkpoint(); f.item[k] = v; f.card.updatedAt = now(); save(); refreshTaskViews([f.card.id]); } };
+  if (e.kind === 'page' && e.b && ST.pages[e.pid]) return { get: k => e.b[k], set: (k, v) => pageCommit(ST.pages[e.pid], () => { if (v) e.b[k] = v; else delete e.b[k]; }, false) };
+  if (e.kind === 'row') { const dp = (e.db.schema || []).find(x => x.type === 'date'); return { noDate: !dp, get: k => k === 'due' ? e.due : e.row[k], set: (k, v) => commitDb(e.db, () => { if (k !== 'due') { if (v) e.row[k] = v; else delete e.row[k]; return; } e.row.values = e.row.values || {}; if (v) e.row.values[dp.id] = { ...(e.row.values[dp.id] || {}), start: v }; else delete e.row.values[dp.id]; }, e.row) }; }
+  return null;
+}
+const tkImp = e => { const r = tkRef(e); return !!(r && r.get('important')); };
+const TK_BM = '<svg width="17" height="17" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-6-4.6L6 21z"/></svg>';
+const TK_CAL = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 2.8V6M16 2.8V6"/></svg>';
+const dotsIco = () => h('span', { class: 'dots-i', html: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>' });
+function tkDatePop(anchor, e) {
+  closeTransient(); const r = tkRef(e), t = todayStr(), set = v => { closeTransient(); r.set('due', v || null); hbRender(); };
+  const inp = h('input', { type: 'date', class: 'tm-input', 'aria-label': 'Due date', value: e.due || '' });
+  inp.addEventListener('keydown', ev => { ev.stopPropagation(); if (ev.key === 'Enter') set(inp.value); if (ev.key === 'Escape') closeTransient(); });
+  const b = (l, v) => h('button', { class: 'btn', onclick: () => set(v) }, l);
+  const p = h('div', { class: 'pop tk-dp', role: 'dialog', 'aria-label': 'Due date for ' + e.text }, h('div', { class: 'tk-dq' }, b('Today', t), b('Tomorrow', addDays(t, 1)), b('Next week', addDays(t, 7))), inp, h('div', { class: 'tk-dq' }, h('button', { class: 'btn primary', onclick: () => set(inp.value) }, 'Set date'), e.due ? b('Clear', null) : null));
+  document.body.append(p); const q = anchor.getBoundingClientRect(); placeEl(p, q.right - 230, q.bottom + 6); setTimeout(() => inp.focus(), 0);
+}
+/* ---- column names, kept per project or area ---- */
+const tkNames = key => paraGet(key).cols || {};
+function tkRename(head, key, col, def) {
+  const b = head.querySelector('b'), cur = tkNames(key)[col] || def; let done = false;
+  const i = h('input', { class: 'tk-rn', value: cur, maxlength: '28', 'aria-label': 'Column name' });
+  const end = ok => { if (done) return; done = true; const v = i.value.trim(); if (ok && v !== cur) { checkpoint(); const m = paraSet(key), c = { ...(m.cols || {}) }; if (!v || v === def) delete c[col]; else c[col] = v; if (Object.keys(c).length) m.cols = c; else delete m.cols; save(); } hbRender(); };
+  i.addEventListener('keydown', ev => { ev.stopPropagation(); if (ev.key === 'Enter') end(true); if (ev.key === 'Escape') end(false); }); i.addEventListener('blur', () => end(true));
+  b.replaceWith(i); i.focus(); i.select();
+}
+/* ---- filters ---- */
+wsUI.tf = wsUI.tf || {};
+const TK_F = { overdue: ['Overdue', e => entryLate(e), '#EF4444'], week: ['Due this week', e => e.col !== 'done' && e.due && !entryLate(e) && e.due <= addDays(todayStr(), 6), '#F59E0B'], none: ['No date', e => e.col !== 'done' && !e.due, '#94A3B8'], imp: ['Important', e => tkImp(e), '#F97316'] };
+const tkOpen = (key, f) => { wsUI.tf[key] = f; if (hbOpen() !== 'ws' || wsUI.key !== key) wsOpen(key, null, 'tasks'); else { wsTabSet(key, 'tasks'); hbRender(); } };
+const tkPlural = (n, a) => `${n} ${a}${n === 1 ? '' : 's'}`;
+{ const _wt = wsTasksTab; wsTasksTab = function (key) {
+  const area = wsKind(key) === 'areas', wf = area && (wsUI.wkf || {})[key], ts = area ? wkEntries(key).filter(x => !wf || wf === 'all' || (wf === 'area' ? x.own === key : areaProjects(key).includes(wf) ? x.own === wf : true)).map(x => x.e) : pdTasks(key), by = new Map(ts.map(e => [e.key, e])), f = TK_F[wsUI.tf[key]] ? wsUI.tf[key] : null, all = wsUI.wkAllDone;
+  if (f) wsUI.wkAllDone = true; let el; try { el = _wt.apply(this, arguments); } finally { wsUI.wkAllDone = all; }
+  const names = tkNames(key), late = ts.filter(e => entryLate(e)).length, du = area ? null : pjDue(key); let shown = 0;
+  el.querySelectorAll('.wsp-kcol').forEach(box => {
+    const c = box.dataset.col, head = box.querySelector('header'), b = head.querySelector('b'), def = b.textContent; if (names[c]) b.textContent = names[c];
+    b.title = 'Double-click to rename'; b.addEventListener('dblclick', () => tkRename(head, key, c, def));
+    head.append(h('button', { class: 'tk-pen', title: 'Rename column', 'aria-label': 'Rename column ' + b.textContent, onclick: () => tkRename(head, key, c, def) }, wsIco('edit', 13)));
+    const add = box.querySelector('.wsp-kadd'); if (add && names[c]) add.setAttribute('aria-label', 'Add task to ' + names[c]);
+    let n = 0;
+    box.querySelectorAll('.wsp-kcard[data-key]').forEach(card => {
+      const e = by.get(card.dataset.key); if (!e) return; if (f && !TK_F[f][1](e)) { card.remove(); return; } n++;
+      const r = tkRef(e); if (!r) return; const on = !!r.get('important');
+      if (!r.noDate && e.col !== 'done') card.append(h('button', { class: 'tk-cal', title: e.due ? 'Change due date' : 'Add a due date', 'aria-label': (e.due ? 'Change due date for ' : 'Add a due date to ') + e.text, html: TK_CAL, onclick: ev => { ev.stopPropagation(); tkDatePop(ev.currentTarget, e); } }));
+      card.append(h('button', { class: 'tk-bm' + (on ? ' on' : ''), 'aria-pressed': String(on), title: on ? 'Important. Click to remove the bookmark' : 'Mark as important', 'aria-label': 'Important: ' + e.text, html: TK_BM, onclick: ev => { ev.stopPropagation(); r.set('important', !on); hbRender(); } }));
+      card.classList.toggle('imp', on);
+    });
+    if (f) { shown += n; head.querySelector('span').textContent = String(n); box.querySelector('.wk-empty')?.remove(); if (!n) (box.querySelector('.wsp-kadd,.wk-add') || head).insertAdjacentElement(box.querySelector('.wsp-kadd,.wk-add') ? 'beforebegin' : 'afterend', h('div', { class: 'wk-empty' }, 'None')); }
+  });
+  const chip = (id, l, n, col) => h('button', { class: 'wk-chip' + ((f || 'all') === id ? ' on' : ''), 'data-f': id, 'aria-pressed': String((f || 'all') === id), onclick: () => { wsUI.tf[key] = id === 'all' || f === id ? null : id; hbRender(); } }, col ? h('i', { style: { background: col } }) : null, l, h('span', null, String(n)));
+  const bar = h('div', { class: 'wk-chips tk-bar', role: 'group', 'aria-label': 'Filter tasks' }, chip('all', 'All', ts.length), ...Object.entries(TK_F).map(([id, [l, fn, col]]) => chip(id, l, ts.filter(fn).length, col)));
+  const grid = el.querySelector('.wsp-kgrid'); grid.before(bar);
+  if (f === 'overdue') {
+    const msg = shown ? `${tkPlural(shown, 'task')} past ${shown === 1 ? 'its' : 'their'} due date. Finish ${shown === 1 ? 'it' : 'them'} or set a new date to clear ${shown === 1 ? 'it' : 'them'}.` : 'No tasks are past their due date.';
+    grid.before(h('div', { class: 'tk-note' + (shown ? ' bad' : ''), role: 'status' }, h('span', null, msg + (du && du.late ? ` This project’s own deadline was ${dueLabel(du.d, todayStr())}.` : '')), du && du.late ? hbBtn('Change deadline', () => wsEdit(key)) : null, hbBtn('Show all tasks', () => { wsUI.tf[key] = null; hbRender(); })));
+  }
+  /* the red deadline and the late count both lead to the late tasks */
+  const lt = el.querySelector('.wsp-kprog>span.late'); if (lt) lt.replaceWith(h('button', { class: 'tk-late', title: 'Show overdue tasks', onclick: () => tkOpen(key, 'overdue') }, lt.textContent));
+  const pr = el.querySelector('.wsp-kprog'), sum = el.querySelector('.wk-sum'), cnt = late ? h('button', { class: 'tk-late pill', onclick: () => tkOpen(key, 'overdue') }, tkPlural(late, 'task') + ' overdue') : null;
+  if (pr && cnt) pr.append(cnt); if (sum && cnt) { sum.textContent = sum.textContent.replace(/ · \d+ overdue$/, ''); sum.after(cnt); }
+  if (Object.keys(names).length) el.querySelector('p.hb-muted')?.append(' ', h('button', { class: 'wsp-link', onclick: () => { checkpoint(); delete paraSet(key).cols; save(); hbRender(); } }, 'Reset column names'));
+  return el;
+}; }
+{ const _wh = wsHeader; wsHeader = function (key) { const el = _wh.apply(this, arguments); if (wsKind(key) !== 'areas') { const du = pjDue(key), c = [...el.querySelectorAll('.wsp-chip')].find(x => x.querySelector('span')?.textContent === 'deadline'); if (c && du && du.late) { c.classList.add('tk-chip'); c.tabIndex = 0; c.setAttribute('role', 'button'); c.title = 'Show overdue tasks'; c.onclick = () => tkOpen(key, 'overdue'); c.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tkOpen(key, 'overdue'); } }; } } return el; }; }
 
 init().then(() => { try { tagUpgrade41(); } catch (_) { } const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });
