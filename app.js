@@ -8128,7 +8128,7 @@ function abUi() {
   const host = $('#topbar.statusbar #sbPills') || $('#topbar.statusbar');
   if (a.on && host) { if (!st) { st = h('button', { id: 'abStat', class: 'ab-stat', title: 'Auto-backup' }); st.onclick = () => { openSettings(); setTimeout(() => $('.set-nav [data-k="Data"]')?.click(), 30); }; host.append(st); } st.textContent = (AB.state === 'perm' || AB.state === 'err' ? '⚠ ' : '⟳ ') + abAgo(a.lastAt); st.classList.toggle('warn', AB.state === 'perm' || AB.state === 'err'); }
   else if (st) st.remove();
-  const need = a.on && ((AB_CAN_DIR && AB.state === 'perm') || (!AB_CAN_DIR && abDue() && Date.now() >= AB.snooze));
+  const need = !abQuiet() && a.on && ((AB_CAN_DIR && AB.state === 'perm') || (!AB_CAN_DIR && abDue() && Date.now() >= AB.snooze));
   if (!need) { if (bar) bar.remove(); return; }
   if (!bar) { bar = h('div', { id: 'abBanner', class: 'ab-banner' }); document.body.append(bar); }
   bar.replaceChildren(h('span', { class: 'ab-t' }, AB_CAN_DIR ? 'Auto-backup paused — allow folder access to continue' : 'Backup due'),
@@ -8147,7 +8147,7 @@ function backupSection() {
     const presets = [['30', '30 min'], ['60', '60 min'], ['90', '90 min'], ['c', 'Custom']], isPre = [30, 60, 90].includes(a.mins), cur = isPre ? String(a.mins) : 'c';
     const tg = h('span', { class: 'toggle' + (a.on ? ' on' : '') });
     const onRow = h('div', { class: 'set-row', onclick: async () => { if (!a.on && AB_CAN_DIR && !AB.handle) { toast('Choose a folder first'); return; } a.on = !a.on; tg.classList.toggle('on', a.on); save(); await abStart(); if (a.on) { a.lastAt = 0; abRun(true, false).then(() => draw()); } draw(); } },
-      h('div', { class: 'set-l' }, h('div', null, 'Automatic backups'), h('div', { class: 'set-sub' }, AB_CAN_DIR ? 'Saves a full backup to your chosen folder while Corkboard is open' : 'This browser can’t save to a folder, so you’ll get a “Backup due” prompt that saves to Files')), tg);
+      h('div', { class: 'set-l' }, h('div', null, 'Automatic backups'), h('div', { class: 'set-sub' }, AB_CAN_DIR ? 'Saves a full backup to your chosen folder while Corkboard is open' : SY.cfg && !SY.cfg.hold ? 'Reminders are off because this device syncs. Photos and files don’t sync yet, so use “Back up now” to keep a copy of them.' : 'This browser can’t save to a folder, so you’ll get a “Backup due” prompt that saves to Files')), tg);
     const kids = [h('h4', { class: 'ab-h' }, 'Auto-backup'), onRow];
     if (AB_CAN_DIR) kids.push(h('div', { class: 'set-row nohover' }, h('div', { class: 'set-l' }, h('div', null, 'Folder'), h('div', { class: 'set-sub' }, a.folder ? a.folder : 'No folder chosen')),
       h('button', { class: 'btn', onclick: async () => { try { const hd = await window.showDirectoryPicker({ id: 'corkboard-backups', mode: 'readwrite' }); AB.handle = hd; a.folder = hd.name; await abSaveHandle(hd); AB.state = 'ok'; save(); abUi(); if (a.on) abRun(true, true).then(() => draw()); draw(); } catch (e) { if (e && e.name !== 'AbortError') toast('Could not use that folder'); } } }, a.folder ? 'Change…' : 'Choose folder…')));
@@ -14117,7 +14117,7 @@ function tdHome(ov) {
       h('div', { class: 'td2-cr' }, h('div', { class: 'td2-ctop' }, (ST.settings.guideDone && !S.tdGuide) ? h('button', { class: 'td2-glass', onclick: () => { S.tdGuide = true; hbRender(); } }, 'How Corkboard works') : null,
         h('button', { class: 'td2-glass', onclick: e => { e.stopPropagation(); tdCoverPop(e.currentTarget); } }, 'Change cover')), tdFocusPanel())));
   ov.replaceChildren(h('div', { class: 'hb-scroll td2' }, cover,
-    h('main', { class: 'td2-main' }, tdGuide(), tdWidgets(t), tdPlanner(t), tdFlow(t), tdHabJn(t), tdRecent())));
+    h('main', { class: 'td2-main' }, tdGuide(), tdWidgets(t), tdPlanner(t), tdHabJn(t), tdRecent())));
 }
 
 /* ---- settings: Today tab ---- */
@@ -22857,8 +22857,8 @@ function td5Done(x, btn) {
 { const _th = tdHome; tdHome = function (ov) {
   const r = _th.apply(this, arguments);
   try {
-    const main = ov.querySelector('.td2-main'), pl = main && main.querySelector(':scope > .td2-planner'), fl = main && main.querySelector(':scope > .td2-flow');
-    if (pl && fl) { const g = h('div', { class: 'td5-g' }); pl.before(g); g.append(pl, h('div', { class: 'td5-rail' }, td5List(todayStr()), fl)); }
+    const main = ov.querySelector('.td2-main'), pl = main && main.querySelector(':scope > .td2-planner'), fl = null;
+    if (pl) { const g = h('div', { class: 'td5-g' }); pl.before(g); g.append(pl, h('div', { class: 'td5-rail' }, td5List(todayStr()))); }
   } catch (e) { console.warn('today layout', e); }
   return r;
 }; }
@@ -23284,11 +23284,11 @@ function lbWrap(tab, sel, tiles, full, back) {
 }
 { const _ts = wsTabSet; wsTabSet = function () { lbUI.open.notes = lbUI.open.dbs = null; return _ts.apply(this, arguments); }; }
 wsNotesTab = lbWrap('notes', () => wsUI.note, key => {
-  const all = wsNoteCards(key), q = (wsUI.nq || '').trim().toLowerCase(), list = all.filter(c => !q || (wsNoteTitle(c) + ' ' + wsNoteText(c)).toLowerCase().includes(q));
+  const all = wsNoteCards(key), q = (wsUI.nq || '').trim().toLowerCase(), list = nfApply(key, all.filter(c => !q || (wsNoteTitle(c) + ' ' + wsNoteText(c)).toLowerCase().includes(q)));
   const s = h('input', { class: 'hb-search', type: 'search', placeholder: 'Search notes', 'aria-label': 'Search notes', value: wsUI.nq || '' }); s.addEventListener('input', () => { wsUI.nq = s.value; const pos = s.selectionStart; hbRender(); const n = $('.lb-notes .hb-search'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } });
-  return h('div', { class: 'wsp-stack lb-notes' }, h('div', { class: 'lb-nh' }, h('button', { type: 'button', class: 'lb-nadd', title: 'New note', 'aria-label': 'New note', onclick: () => wsAddNote(key) }, wsIco('plus', 18)), h('div', { class: 'lb-nt' }, h('h3', null, 'Notes'), h('span', null, 'Quick note cards on this board')), s, lbSwitch('notes'), h('div', { class: 'lb-nf' })),
+  return h('div', { class: 'wsp-stack lb-notes' }, h('div', { class: 'lb-nh' }, h('button', { type: 'button', class: 'lb-nadd', title: 'New note', 'aria-label': 'New note', onclick: () => wsAddNote(key) }, wsIco('plus', 18)), h('div', { class: 'lb-nt' }, h('h3', null, 'Notes'), h('span', null, 'Quick note cards on this board')), s, lbSwitch('notes'), nfBar(key, list.length, all.length)),
     list.length ? h('div', { class: 'lb-gr' }, ...list.map(c => { const t = wsNoteTitle(c), ls = wsLines(c.data.html); if (!(c.data.title || '').trim()) ls.shift(); return lbTile(h('span', { class: 'lb-pv', style: c.color ? { '--nc': c.color } : null }, ...(ls.length ? lbLines(ls.slice(0, 6).map(l => [l])) : [h('span', { class: 'lb-ln' }, t)])), lbIco('note'), t, c.updatedAt ? 'Edited ' + wsWhen(c.updatedAt) : 'Note', () => { wsUI.note[key] = c.id; lbUI.seen.notes[key] = c.id; lbUI.open.notes = key; hbRender(); }, { 'data-nid': c.id }); }))
-      : wsCard('', h('p', { class: 'wsp-none' }, q ? 'No notes match.' : 'No notes yet. Notes are quick cards on the board; pages are for finished guides.')));
+      : wsCard('', h('p', { class: 'wsp-none' }, q || all.length ? 'No notes match.' : 'No notes yet. Notes are quick cards on the board; pages are for finished guides.')));
 }, wsNotesTab, 'All notes');
 { const _db = wsDbsTab, full = _db; wsDbsTab = lbWrap('dbs', () => wsUI.db, key => {
   const list = wsDbCards(key), pick = c => { wsUI.db[key] = c.id; lbUI.seen.dbs[key] = c.id; lbUI.open.dbs = key; hbRender(); }, go = () => { const c = wsAddCard(key, 'database'); if (c) { toast('Database added to the board'); pick(c); } };
@@ -24063,5 +24063,62 @@ function cdDel(ids) { checkpoint(); ST.countdowns = cds().filter(x => !ids.inclu
 const cdDoneCard = x => h('div', { class: 'cd-dn' }, cdCard(x), h('div', { class: 'cd-dna' }, hbBtn('Use again', () => cdDialog(x.c, cdAgain(x.c))), h('button', { class: 'hb-btn cd-rm', 'aria-label': 'Delete ' + x.c.name, onclick: () => cdDel([x.c.id]) }, 'Delete')));
 /* take finished ones off the board when the day changes while the page is open */
 { let day = todayStr(); setInterval(() => { if (!ST) return; const t = todayStr(); if (t === day || $('.modal-bg') || /^(INPUT|TEXTAREA)$/.test((document.activeElement || {}).tagName)) return; day = t; if ($('.focusview')) renderFocusView(); else if (hbOpen() === 'today') hbRender(); }, 20000); }
+
+/* ===================== Release 59: note filters ===================== */
+/* color and tag filters last for the visit, per project; the sort order is remembered */
+const NF = {}, NF_NAMES = ['No color', 'Gray', 'Teal', 'Green', 'Tan', 'Yellow', 'Orange', 'Red', 'Pink', 'Purple', 'Light blue', 'Blue', 'Copper', 'Brown', 'Dark brown', 'Black', 'Slate'];
+const nfOf = key => NF[key] || (NF[key] = { colors: [], tags: [] });
+const nfColor = c => String(c.color || '').toLowerCase();
+const nfName = v => { const i = [...PALETTE, ...PALETTE_DARK].findIndex(x => String(x || '').toLowerCase() === v); return i >= 0 ? NF_NAMES[i] : 'Custom ' + v; };
+const nfSort = () => ST.settings.noteSort || 'edited';
+const nfTags = c => (c.labels || []).filter(id => tagById(id));
+function nfClean(key) { const f = nfOf(key), all = wsNoteCards(key); f.colors = f.colors.filter(v => all.some(c => nfColor(c) === v)); f.tags = f.tags.filter(t => all.some(c => nfTags(c).includes(t))); return f; }
+function nfApply(key, list) {
+  const f = nfClean(key), r = list.filter(c => (!f.colors.length || f.colors.includes(nfColor(c))) && (!f.tags.length || nfTags(c).some(t => f.tags.includes(t)))), s = nfSort();
+  if (s === 'new') return r.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)); if (s === 'az') return r.sort((a, b) => wsNoteTitle(a).localeCompare(wsNoteTitle(b), undefined, { numeric: true, sensitivity: 'base' })); return r;
+}
+{ const _nf = wsNoteFiltered; wsNoteFiltered = function (key) { return nfApply(key, _nf.apply(this, arguments)); }; }
+const NF_OPEN = { k: null, was: null };
+window.addEventListener('pointerdown', () => { NF_OPEN.was = $('.nfl-p') ? NF_OPEN.k : null; }, true);
+function nfPop(kind, key) {
+  closeTransient(); NF_OPEN.k = kind; const f = nfOf(key), all = wsNoteCards(key), sel = kind === 'color' ? f.colors : f.tags, n = new Map();
+  for (const c of all) for (const v of kind === 'color' ? [nfColor(c)] : nfTags(c)) n.set(v, (n.get(v) || 0) + 1);
+  const ord = kind === 'color' ? [...PALETTE, ...PALETTE_DARK].map(x => String(x || '').toLowerCase()) : ST.labels.map(l => l.id), at = v => { const i = ord.indexOf(v); return i < 0 ? 999 : i; };
+  const row = v => { const l = kind === 'tag' && tagById(v), on = () => (kind === 'color' ? f.colors : f.tags).includes(v); const b = h('button', { type: 'button', class: 'nfl-o', role: 'checkbox', 'aria-checked': String(on()), onclick: () => { const k = kind === 'color' ? 'colors' : 'tags'; f[k] = on() ? f[k].filter(x => x !== v) : [...f[k], v]; b.setAttribute('aria-checked', String(on())); hbRender(); } }, h('i', { class: v ? '' : 'none', style: v ? { background: l ? l.color : v } : null }), h('span', null, l ? l.name : nfName(v)), h('small', null, String(n.get(v)))); return b; };
+  const vs = [...n.keys()].sort((a, b) => at(a) - at(b)), p = h('div', { class: 'pop nfl-p', role: 'group', 'aria-label': kind === 'color' ? 'Filter by color' : 'Filter by tag' }, ...(vs.length ? vs.map(row) : [h('p', null, kind === 'tag' ? 'No tagged notes yet. To tag one, select its card on the board and choose Tags.' : 'No notes yet.')]));
+  p.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); closeTransient(); $(`.nfl-b[data-k=${kind}]`)?.focus(); } });
+  document.body.append(p); const q = $(`.nfl-b[data-k=${kind}]`).getBoundingClientRect(); placeEl(p, Math.max(8, Math.min(q.left, innerWidth - 238)), q.bottom + 6); p.querySelector('.nfl-o')?.focus();
+}
+function nfBar(key, shown, total) {
+  const f = nfOf(key), on = f.colors.length + f.tags.length;
+  const b = (k, l, n) => h('button', { type: 'button', class: 'nfl-b' + (n ? ' on' : ''), 'data-k': k, 'aria-haspopup': 'true', onclick: e => { e.stopPropagation(); if (NF_OPEN.was === k) { NF_OPEN.was = null; return closeTransient(); } nfPop(k, key); } }, k === 'color' && n ? h('span', { class: 'nfl-ds' }, ...f.colors.slice(0, 4).map(v => h('i', { class: v ? '' : 'none', style: v ? { background: v } : null }))) : null, l + (n ? ` ${n}` : ''));
+  const s = h('select', { class: 'hb-sel nfl-s', 'aria-label': 'Sort notes' }, ...[['edited', 'Last edited'], ['new', 'Newest'], ['az', 'A–Z']].map(([v, l]) => h('option', { value: v, selected: nfSort() === v ? '' : null }, l)));
+  s.addEventListener('change', () => { ST.settings.noteSort = s.value; save(); hbRender(); });
+  return h('div', { class: 'lb-nf' }, on ? h('span', { class: 'nfl-n', 'aria-live': 'polite' }, `${shown} of ${total}`) : null, on ? h('button', { type: 'button', class: 'nfl-x', onclick: () => { NF[key] = null; hbRender(); } }, 'Clear') : null, b('color', 'Color', f.colors.length), b('tag', 'Tag', f.tags.length), s);
+}
+/* list view gets the same filters, under its search */
+{ const _nt = wsNotesTab; wsNotesTab = function (key) {
+  /* when the filters change in the list, open a note that matches; editing a note never moves you off it */
+  if (wsBoardId(key) && lbView('notes') === 'list') { const f = nfClean(key), sig = JSON.stringify([f.colors, f.tags]); if (f.sig !== sig) { f.sig = sig; const l = wsNoteFiltered(key), c = wsNoteSel(key); if (f.colors.length + f.tags.length && l.length && !l.includes(c)) wsUI.note[key] = l[0].id; } } else nfOf(key).sig = null;
+  const el = _nt.apply(this, arguments), q = el.querySelector && el.querySelector('.wsp-nq'); if (q) q.after(nfBar(key, wsNoteFiltered(key).length, wsNoteCards(key).length)); return el; }; }
+/* a new note is always visible */
+{ const _an = wsAddNote; wsAddNote = function (key) { NF[key] = null; return _an.apply(this, arguments); }; }
+
+/* ---- phone: the app draws behind the status bar ---- */
+const SAT_VIEWS = '.hub-today .hb-scroll,.hub-ws .hb-scroll';
+function satSync() {
+  let b = $('#satBar'); if (!b) { b = h('div', { id: 'satBar', 'aria-hidden': 'true' }); document.body.append(b); }
+  const s = [...$$(SAT_VIEWS)].find(x => x.offsetParent !== null); b.classList.toggle('on', !!s && s.scrollTop > 24);
+}
+addEventListener('scroll', e => { const t = e.target; if (t && t.matches && t.matches(SAT_VIEWS)) satSync(); }, true);
+{ const _hr = hbRender; hbRender = function () { const r = _hr.apply(this, arguments); satSync(); return r; }; }
+{ const _oh = openHub; openHub = function () { const r = _oh.apply(this, arguments); satSync(); return r; }; }
+{ const _cd = closeDashes; closeDashes = function () { const r = _cd.apply(this, arguments); satSync(); return r; }; }
+/* the same dark or light color before, during and after loading */
+{ const _at = applyTheme; applyTheme = function () { const r = _at.apply(this, arguments), c = ST.settings.dark ? '#0f1114' : '#F8FAFC', m = $('meta[name=theme-color]'); if (m) m.content = c; document.documentElement.style.background = c; try { localStorage.setItem('cb-bar', c); } catch (_) { } return r; }; }
+
+/* ---- no backup reminders on a device that syncs ---- */
+const abQuiet = () => !!(SY.cfg && !SY.cfg.hold) || performance.now() < 9000;
+{ const _su = syUi; syUi = function () { const r = _su.apply(this, arguments); if ($('#abBanner') && abQuiet()) abUi(); return r; }; }
 
 init().then(() => { try { tagUpgrade41(); } catch (_) { } const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });
