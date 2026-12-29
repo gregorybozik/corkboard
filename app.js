@@ -648,13 +648,23 @@ function zoomAt(z, cx, cy) {
 }
 const zoomBy = f => zoomAt(view().z * f);
 const setZoom = z => zoomAt(z);
+/* the most items that fit in a window of maxW x maxH, or all of them */
+function fitGroup(list, maxW, maxH) {
+  const x0 = Math.min(...list.map(w => w.x)), y0 = Math.min(...list.map(w => w.y)), x1 = Math.max(...list.map(w => w.x + w.w)), y1 = Math.max(...list.map(w => w.y + w.h));
+  if (x1 - x0 <= maxW && y1 - y0 <= maxH) return list;
+  let best = [];
+  for (const a of list.slice(0, 400)) { const g = list.filter(w => w.x >= a.x - 1 && w.x + w.w <= a.x + maxW && Math.abs(w.y + w.h / 2 - a.y - a.h / 2) <= (maxH - w.h) / 2); if (g.length > best.length) best = g; }
+  return best.length ? best : [list[0]];
+}
 function fitView() {
   const r = $('#viewport').getBoundingClientRect();
   /* only measure cards that are actually laid out: hidden / zero-size / non-finite ones would count as a phantom point at the screen corner */
-  const els = $$('#cards > .card').filter(el => { const b = el.getBoundingClientRect(); return b.width > 1 && b.height > 1 && isFinite(b.left) && isFinite(b.top) && getComputedStyle(el).display !== 'none'; });
+  const els = $$('#cards > .card:not(.parked)').filter(el => { const b = el.getBoundingClientRect(); return b.width > 1 && b.height > 1 && isFinite(b.left) && isFinite(b.top) && getComputedStyle(el).display !== 'none'; });
   if (!els.length || r.width < 50 || r.height < 50) { if (r.width >= 50 && r.height >= 50) { Object.assign(view(), { x: 60, y: 40, z: 1 }); applyView(); } return; }
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const el of els) { const w = worldRect(el); x0 = Math.min(x0, w.x); y0 = Math.min(y0, w.y); x1 = Math.max(x1, w.x + w.w); y1 = Math.max(y1, w.y + w.h); }
+  const all = els.map(worldRect), use = fitGroup(all, (r.width - 120) / 0.1, (r.height - 120) / 0.1);
+  for (const w of use) { x0 = Math.min(x0, w.x); y0 = Math.min(y0, w.y); x1 = Math.max(x1, w.x + w.w); y1 = Math.max(y1, w.y + w.h); }
+  if (use.length < all.length) { const n = all.length - use.length; toast(`${n} item${n === 1 ? ' is' : 's are'} too far away to fit. Showing the main group.`, 5000); }
   if (![x0, y0, x1, y1].every(isFinite) || x1 - x0 < 1 || y1 - y0 < 1) return;
   const pad = 60, z = clamp(Math.min((r.width - pad * 2) / (x1 - x0), (r.height - pad * 2) / (y1 - y0)), 0.1, 1.5);
   const v = view(); v.z = z; v.x = (r.width - (x1 - x0) * z) / 2 - x0 * z; v.y = (r.height - (y1 - y0) * z) / 2 - y0 * z;
@@ -1342,7 +1352,7 @@ function moveTaskDrag(e) {
   clearTaskDropUI(); P.target = taskDropTarget(e.clientX, e.clientY);
 }
 function freeSpotNear(r, w, hh, ignoreEl) {
-  const rects = $$('#cards > .card').map(worldRect);
+  const rects = $$('#cards > .card:not(.parked)').map(worldRect);
   const hits = (x, y) => rects.some(q => x < q.x + q.w + 24 && x + w + 24 > q.x && y < q.y + q.h + 24 && y + hh + 24 > q.y);
   const cands = [[r.x + r.w + 60, r.y], [r.x, r.y + r.h + 50], [r.x - w - 60, r.y], [r.x, r.y - hh - 50]];
   for (const [x, y] of cands) if (!hits(x, y)) return { x, y };
@@ -2104,7 +2114,7 @@ async function exportDocx(blocksIn, nameIn) {
 
 /* ========== image / pdf ========== */
 async function renderBoardImage(scale) {
-  const els = $$('#cards > .card'); if (!els.length) { toast('Nothing to export on this board'); return null; }
+  const els = $$('#cards > .card:not(.parked)'); if (!els.length) { toast('Nothing to export on this board'); return null; }
   endEdit(); exitSketch(); const prevSel = new Set(S.sel), prevLine = S.selLine; S.sel.clear(); S.selLine = null; updateSelUI();
   try {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -6164,7 +6174,7 @@ function miniBounds() {
   const vw = { x: -v.x / v.z, y: -v.y / v.z, w: r.width / v.z, h: r.height / v.z };
   let x0 = vw.x, y0 = vw.y, x1 = vw.x + vw.w, y1 = vw.y + vw.h; const rects = [];
   const reuse = P && P.type === 'pan' && MM_CACHE.board === S.boardId && MM_CACHE.rects;
-  const list = reuse ? MM_CACHE.rects : $$('#cards > .card').map(worldRect);
+  const list = reuse ? MM_CACHE.rects : $$('#cards > .card:not(.parked)').map(worldRect);
   if (!reuse) { MM_CACHE.rects = list; MM_CACHE.board = S.boardId; }
   for (const w of list) { rects.push(w); x0 = Math.min(x0, w.x); y0 = Math.min(y0, w.y); x1 = Math.max(x1, w.x + w.w); y1 = Math.max(y1, w.y + w.h); }
   const pad = Math.max(40, (x1 - x0) * .04); return { vw, rects, x0: x0 - pad, y0: y0 - pad, w: x1 - x0 + pad * 2, h: y1 - y0 + pad * 2 };
@@ -23324,7 +23334,7 @@ function lbDrop(el, key) { /* drop a page, board or database on a project to fil
   el.addEventListener('drop', e => { const d = S.fdDrag; el.classList.remove('fd-over'); if (!d || !d.item) return; e.preventDefault(); e.stopPropagation(); S.fdDrag = null; lbFile(d.item, key); });
 }
 function lbMenu(e, el, key) { e.preventDefault(); const r = el.getBoundingClientRect(), k = key[0], id = key.slice(2), filed = lbIsWs(key);
-  showMenu(e.clientX || r.left, e.clientY || r.bottom, [{ label: 'Open', fn: () => lbOpen(key) }, k === 'd' ? null : { label: 'Open in new tab', fn: () => openInNewTab(k === 'b' ? { t: 'board', id } : { t: 'page', id }) }, { label: isFav(key) ? 'Unpin' : 'Pin to the sidebar', fn: () => toggleFav(key) }, filed || key === 'b:' + ST.rootId ? null : { label: 'File to…', fn: () => setTimeout(() => lbPick(el, key), 0) }, filed ? null : { label: 'Move to folder…', fn: () => setTimeout(() => fdMoveMenu(el, key), 0) }].filter(Boolean)); }
+  showMenu(e.clientX || r.left, e.clientY || r.bottom, [{ label: 'Open', fn: () => lbOpen(key) }, k === 'd' ? null : { label: 'Open in new tab', fn: () => filed ? lbNewTab(key) : openInNewTab(k === 'b' ? { t: 'board', id } : { t: 'page', id }) }, { label: isFav(key) ? 'Unpin' : 'Pin to the sidebar', fn: () => toggleFav(key) }, filed || key === 'b:' + ST.rootId ? null : { label: 'File to…', fn: () => setTimeout(() => lbPick(el, key), 0) }, filed ? null : { label: 'Move to folder…', fn: () => setTimeout(() => fdMoveMenu(el, key), 0) }].filter(Boolean)); }
 const lbCur = key => (hbOpen() === 'ws' && wsUI.key === key) || (wsUI.boardMode === key && !hbOpen()) || (key[0] === 'b' ? S.boardId === key.slice(2) && !$('.pv-wrap,.tasksview,.dashview,.dbfull') : key[0] === 'p' && !!$('.pv-wrap') && S.pageId === key.slice(2));
 function lbRow(key) {
   const t = refInfo(key).title || 'Untitled', b = h('button', { class: 'lb-k' + (lbCur(key) ? ' on' : ''), title: t + ' · ' + lbWhere(key), 'data-key': key, 'aria-current': lbCur(key) ? 'page' : null, onclick: e => { lbOpen(key, e); lbDone(); } }, h('span', null, t), h('i', null, lbWhere(key)));
@@ -23758,5 +23768,25 @@ if (SY_TEST) (function syTestMark() { document.title = 'TEST · Corkboard'; docu
 { const _lo = lbOpen; lbOpen = function (key, ev) { const hm = lbFiled().get(key); return _lo.call(this, hm && hm !== key && lbIsWs(hm) ? hm : key, ev); }; }
 /* the Boards list is where the board itself opens */
 { const _lr = lbRow; lbRow = function (key) { const b = _lr.apply(this, arguments); if (key[0] === 'b' && lbIsWs(key)) b.onclick = e => { wantTab(e) ? openRef(key, e) : wsOpen(key, null, 'board'); lbDone(); }; return b; }; }
+
+/* ===================== Release 54: project links with "open in a new tab" on, and project headers on their boards ===================== */
+/* Cmd/Ctrl+click on a project or area: the project itself, in its own tab */
+function lbNewTab(key) {
+  const i = tabList().findIndex(t => t.o === 'd:ws:' + key); if (i >= 0) { if (i !== ST.settings.tabCur) switchTab(i); else wsOpen(key); return; }
+  tabSync(); tabList().splice(ST.settings.tabCur + 1, 0, { b: S.boardId, o: null }); ST.settings.tabCur++; TABS.switching = false; wsOpen(key);
+}
+const lbMod = e => !!(TABS.mod || (e && (e.metaKey || e.ctrlKey)));
+/* the setting is about boards and pages, so a plain click on a project always opens the project */
+{ const _lo = lbOpen; lbOpen = function (key, ev) { const hm = lbFiled().get(key), k = hm && lbIsWs(hm) ? hm : key; if (lbIsWs(k)) return lbMod(ev) ? lbNewTab(k) : wsOpen(k); return _lo.call(this, key, ev); }; }
+{ const _or = openRef; openRef = function (key, ev) { if (lbMod(ev) && lbIsWs(key)) { lbNewTab(key); if (isMobileSb()) toggleSidebar(false); return; } return _or.apply(this, arguments); }; }
+{ const _lr = lbRow; lbRow = function (key) { const b = _lr.apply(this, arguments); if (key[0] === 'b' && lbIsWs(key)) b.onclick = e => { wantTab(e) ? openInNewTab({ t: 'board', id: key.slice(2) }) : wsOpen(key, null, 'board'); lbDone(); }; return b; }; }
+/* a project's own board always shows the project header, however it was opened */
+function wsAuto() {
+  if (wsUI.boardMode || hbOpen() || $('.pv-wrap,.tasksview,.dashview,.dbfull')) return;
+  const k = lbFiled().get('b:' + S.boardId); if (!k || !lbIsWs(k) || wsBoardId(k) !== S.boardId) return;
+  wsUI.key = k; wsUI.boardMode = k; wsUI.full = false; wsStripSync();
+}
+{ let q = false; const soon = () => { if (q) return; q = true; queueMicrotask(() => queueMicrotask(() => { q = false; try { wsAuto(); } catch (e) { console.warn('project header', e); } })); };
+  for (const n of ['openBoard', 'renderBoard', 'closePageView', 'closeDashes', 'closeTasksView', 'tabApply']) { const f = window[n]; if (typeof f === 'function') window[n] = function () { const r = f.apply(this, arguments); soon(); return r; }; } }
 
 init().then(() => { try { tagUpgrade41(); } catch (_) { } const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });
