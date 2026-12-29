@@ -23386,7 +23386,7 @@ function lbSidebar() {
 { const _hr = hbRender; hbRender = function () { const r = _hr.apply(this, arguments); if (hbOpen() === 'ws' && innerWidth < 1000) requestAnimationFrame(() => { const b = $('.dashview .wsp-tabs'), t = b && b.querySelector('[aria-selected=true]'); if (t && b.scrollWidth > b.clientWidth) b.scrollLeft = t.offsetLeft - b.offsetLeft - (b.clientWidth - t.offsetWidth) / 2; }); return r; }; }
 
 /* ===================== Release 50a: sync between devices (the user's own Supabase project) ===================== */
-const SY_TEST = /\/sync-test\//.test(location.pathname), SY_NS = SY_TEST ? '-test' : '', SY_SPACE = SY_TEST ? 'test' : 'main';
+const SY_TEST = /\/sync-test\//.test(location.pathname), SY_NS = SY_TEST ? '-test' : '', SY_SPACE = SY_TEST ? 'test2' : 'main2', SY_OLD = SY_TEST ? 'test' : 'main', SY_VER = 2;
 const SY_SQL = "-- Corkboard sync: run once in Supabase \u2192 SQL Editor. Safe to run again.\ncreate sequence if not exists public.corkboard_seq;\n\ncreate table if not exists public.corkboard_items (\n  user_id uuid   not null default auth.uid() references auth.users (id) on delete cascade,\n  space   text   not null default 'main',\n  k       text   not null,\n  v       text,\n  t       bigint not null default 0,\n  dev     text   not null default '',\n  seq     bigint not null default nextval('public.corkboard_seq'),\n  primary key (user_id, space, k)\n);\ncreate index if not exists corkboard_items_seq on public.corkboard_items (user_id, space, seq);\n\n-- Only the signed-in owner can reach their own rows\nalter table public.corkboard_items enable row level security;\ndrop policy if exists \"corkboard owner\" on public.corkboard_items;\ncreate policy \"corkboard owner\" on public.corkboard_items for all to authenticated\n  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));\nrevoke all on public.corkboard_items from anon, authenticated;\nrevoke all on sequence public.corkboard_seq from anon, authenticated;\ngrant select, insert, update, delete on public.corkboard_items to authenticated;\ngrant usage on sequence public.corkboard_seq to authenticated;\n\n-- Saves a batch. An item changed elsewhere since this device last saw it is sent back, not overwritten.\ncreate or replace function public.corkboard_push(p_space text, p_dev text, p_items jsonb)\nreturns jsonb language plpgsql security invoker set search_path = '' as $$\ndeclare\n  me uuid := auth.uid(); it jsonb; cur public.corkboard_items; s bigint; res jsonb := '[]'::jsonb;\nbegin\n  if me is null then raise exception 'not signed in'; end if;\n  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(me::text || p_space, 0));\n  for it in select * from pg_catalog.jsonb_array_elements(p_items) loop\n    select * into cur from public.corkboard_items i where i.user_id = me and i.space = p_space and i.k = it->>'k';\n    if found and cur.v is not distinct from (it->>'v') then\n      res := res || pg_catalog.jsonb_build_object('k', cur.k, 'ok', true, 'seq', cur.seq);\n    elsif found and cur.seq <> coalesce((it->>'b')::bigint, 0) then\n      res := res || pg_catalog.jsonb_build_object('k', cur.k, 'ok', false, 'seq', cur.seq, 'v', cur.v, 't', cur.t, 'dev', cur.dev);\n    else\n      s := pg_catalog.nextval('public.corkboard_seq');\n      insert into public.corkboard_items (user_id, space, k, v, t, dev, seq)\n        values (me, p_space, it->>'k', it->>'v', coalesce((it->>'t')::bigint, 0), p_dev, s)\n        on conflict (user_id, space, k) do update set v = excluded.v, t = excluded.t, dev = excluded.dev, seq = excluded.seq;\n      res := res || pg_catalog.jsonb_build_object('k', it->>'k', 'ok', true, 'seq', s);\n    end if;\n  end loop;\n  return pg_catalog.jsonb_build_object('now', (extract(epoch from pg_catalog.clock_timestamp()) * 1000)::bigint, 'items', res);\nend $$;\nrevoke all on function public.corkboard_push(text, text, jsonb) from public, anon;\ngrant execute on function public.corkboard_push(text, text, jsonb) to authenticated;\n\n-- Private file space, used by the next release (50b)\ninsert into storage.buckets (id, name, public) values ('corkboard-files', 'corkboard-files', false) on conflict (id) do nothing;\ndrop policy if exists \"corkboard files owner\" on storage.objects;\ncreate policy \"corkboard files owner\" on storage.objects for all to authenticated\n  using (bucket_id = 'corkboard-files' and (storage.foldername(name))[1] = (select auth.uid())::text)\n  with check (bucket_id = 'corkboard-files' and (storage.foldername(name))[1] = (select auth.uid())::text);\n";
 const SY = { on: false, cfg: null, B: new Map(), T: new Map(), busy: false, again: false, st: 'off', err: '', at: 0, off: 0, wait: 0, held: false, patches: [], fails: 0, timer: null, touchT: null, db: null, lastKey: 0, down: false, lead: false, allowDel: false, other: false };
 /* ---- this device's sync records, kept apart from the Corkboard data so they never land in a backup ---- */
@@ -23441,7 +23441,22 @@ async function syPush(c, items) {
 
 /* ---- what may leave this device ---- */
 const syIsWork = c => !c || c.id === 'work' || /\bwork\b|arthrex/i.test(c.name || '');
-const sySel = c => new Set(((c || SY.cfg || {}).ctxs || []).filter(id => { const x = ctxById(id); return x && !syIsWork(x); }));
+const syOff = (n, c) => ((c || SY.cfg || {}).off || []).includes(n);
+/* everything syncs unless Work was switched off */
+const sySel = c => { const w = syOff('work', c); return { has: id => !w || !syIsWork(ctxById(id)) }; };
+/* what else Corkboard keeps, besides boards, cards, pages and databases */
+const SY_LIST = { ppl: () => peopleList(), pgrp: () => pplGroups(), skill: () => pplSkills(), icon: () => myIcons(), sess: () => FT().sessions, time: () => TT().entries, tcl: () => TT().clients, cds: () => cds(), pkt: () => packets(),
+  tpp: () => syTpl('pages'), tpd: () => syTpl('dbs'), lplan: () => pltLib().plans, llook: () => pltLib().looks, lkit: () => pltLib().kit };
+const syTpl = k => { const t = ST.templates || (ST.templates = { pages: [] }); return t[k] || (t[k] = []); };
+const SY_OBJ = { wsp: () => pplWsMap(), fold: () => fdState().folders, foldof: () => fdState().folderOf, tord: () => ST.treeOrder || (ST.treeOrder = {}), tbc: () => TT().boardClient };
+const SY_ONE = { favs: () => ST.settings, aboutMe: () => ST.settings, lastReview: () => ST.settings, userName: () => ST.settings, goalWeek: () => TT() };
+const SY_PPL = { ppl: 1, pgrp: 1, skill: 1, wsp: 1 }, SY_MORE = k => { const m = k.slice(0, k.indexOf(':')); return !!(SY_LIST[m] || SY_OBJ[m] || m === 'set'); };
+/* boards every device makes for itself, matched up when a device joins */
+function sySpec() {
+  const live = Object.values(ST.boards).filter(b => b.id !== ST.rootId && boardIsLive(b.id)), at = (id, t) => (id && ST.boards[id] && boardIsLive(id) ? id : (live.find(b => (b.title || '').trim().toLowerCase() === t) || {}).id) || null, ph = ST.settings.paraHome || {};
+  return { inbox: at(null, 'inbox'), journal: at(ST.settings.journalBoard, 'journal'), one: at(ST.settings.pplOneBoard, '1:1 notes'), projects: at(ph.projects, 'projects'), areas: at(ph.areas, 'areas') };
+}
+function syRelink() { if (TR.cur) TR.cur = TT().entries.find(e => e.id === TR.cur.id) || null; }
 /* nearest context on an item or anything it sits inside; null = none */
 function syCtxFn() {
   const para = ST.para || {}, filed = ST.settings.para || {}, M = new Map(), memo = new Map(), own = k => { const v = para[k] && para[k].ctx; return v === 'none' ? 'none' : v && ctxById(v) ? v : null; };
@@ -23451,35 +23466,48 @@ function syCtxFn() {
 }
 const SY_MAPS = { boards: 1, cards: 1, lines: 1, pages: 1, dbs: 1, tcm: 1, para: 1 }, SY_SETS = { nv: 'para', stage: 'stage', lock: 'locks' }, SY_ARR = { sources: 1, habits: 1, prods: 1, labels: 1 };
 const syKey = k => { const i = k.indexOf(':'); return [k.slice(0, i), k.slice(i + 1)]; };
-function syRaw(k) { const [m, id] = syKey(k); return SY_MAPS[m] ? (ST[m] || {})[id] : SY_SETS[m] ? (ST.settings[SY_SETS[m]] || {})[id] : SY_ARR[m] ? (ST[m] || []).find(x => x.id === id) : m === 'ctx' ? ctxList().find(x => x.id === id) : m === 'cat' ? tdCats().find(x => x.name === id) : m === 'shell' ? ST.boards[id] : undefined; }
+function syRaw(k) { const [m, id] = syKey(k); return SY_MAPS[m] ? (ST[m] || {})[id] : SY_SETS[m] ? (ST.settings[SY_SETS[m]] || {})[id] : SY_ARR[m] ? (ST[m] || []).find(x => x.id === id) : m === 'ctx' ? ctxList().find(x => x.id === id) : m === 'cat' ? tdCats().find(x => x.name === id) : m === 'shell' ? ST.boards[id] : SY_LIST[m] ? SY_LIST[m]().find(x => x.id === id) : SY_OBJ[m] ? SY_OBJ[m]()[id] : m === 'set' && SY_ONE[id] ? SY_ONE[id]()[id] : undefined; }
 const syHostKey = c => !c.data ? null : c.type === 'board' ? 'boards:' + c.data.boardId : c.type === 'page' ? 'pages:' + c.data.pageId : c.type === 'database' ? 'dbs:' + c.data.dbId : null;
 const syBoardStr = b => { const { view, ...r } = b; return JSON.stringify(r); };
 function syRows(cfg = SY.cfg, B = SY.B) {
-  const R = new Map(), sel = sySel(cfg), C = syCtxFn(), held = k => { const b = B.get(k); return !!(b && b.j != null && !b.d); }, gone = k => { const b = B.get(k); return !!(b && b.d); };
-  const ok = (c, k) => !gone(k) && (c ? sel.has(c) : held(k)), key = k => k[0] === 'b' ? 'boards:' + k.slice(2) : k[0] === 'p' ? 'pages:' + k.slice(2) : 'dbs:' + k.slice(2);
+  const R = new Map(), sel = sySel(cfg), C = syCtxFn(), noW = syOff('work', cfg), noP = syOff('people', cfg), J = JSON.stringify, held = k => { const b = B.get(k); return !!(b && b.j != null && !b.d); }, gone = k => { const b = B.get(k); return !!(b && b.d); };
+  const key = k => k[0] === 'b' ? 'boards:' + k.slice(2) : k[0] === 'p' ? 'pages:' + k.slice(2) : 'dbs:' + k.slice(2), sp = sySpec(), one = noP ? new Set(Object.values(ST.pages || {}).filter(p => p.ppl1).map(p => 'p:' + p.id).concat(sp.one ? ['b:' + sp.one] : [])) : null;
+  const hid = k => { const c = C(k); return !!(c && !sel.has(c)) || !!(one && one.has(k)); }, ok = (k, r) => !gone(r) && !hid(k), put = (k, v) => { if (!gone(k)) R.set(k, J(v)); };
   const rooted = p => { const r = p && pageRoot(p.id); return !!(r && r.parent); };
-  R.set('meta:root', JSON.stringify({ id: ST.rootId })); R.set('meta:ctxs', JSON.stringify([...sel].sort()));
-  for (const c of ctxList()) if (sel.has(c.id)) R.set('ctx:' + c.id, JSON.stringify(c));
-  for (const b of Object.values(ST.boards)) if (b.id !== ST.rootId && ok(C('b:' + b.id), 'boards:' + b.id)) R.set('boards:' + b.id, syBoardStr(b));
-  for (const p of Object.values(ST.pages || {})) if (rooted(p) && ok(C('p:' + p.id), 'pages:' + p.id)) R.set('pages:' + p.id, JSON.stringify(p));
-  for (const d of Object.values(ST.dbs || {})) if (ok(C('d:' + d.id), 'dbs:' + d.id)) R.set('dbs:' + d.id, JSON.stringify(d));
-  const shell = bid => { let b = ST.boards[bid], n = 0; while (b && b.id !== ST.rootId && !R.has('boards:' + b.id) && !R.has('shell:' + b.id) && n++ < 40) { const t = (b.title || '').trim(), cd = boardCardFor(b.id); R.set('shell:' + b.id, JSON.stringify({ id: b.id, title: /^(projects|areas)$/i.test(t) ? t : 'Folder', parentId: b.parentId, cid: cd ? cd.id : null })); b = ST.boards[b.parentId]; } };
+  let was = {}; try { was = JSON.parse((B.get('meta:sp') || {}).j || '{}'); } catch (_) { }
+  R.set('meta:root', J({ id: ST.rootId })); R.set('meta:opt', J({ v: SY_VER, off: [...((cfg || {}).off || [])].sort() })); for (const f in sp) if (was[f]) sp[f] = was[f]; R.set('meta:sp', J(sp));
+  for (const c of ctxList()) if (sel.has(c.id)) R.set('ctx:' + c.id, J(c));
+  for (const b of Object.values(ST.boards)) if (ok('b:' + b.id, 'boards:' + b.id)) R.set('boards:' + b.id, syBoardStr(b));
+  for (const p of Object.values(ST.pages || {})) if (rooted(p) && ok('p:' + p.id, 'pages:' + p.id)) R.set('pages:' + p.id, J(p));
+  for (const d of Object.values(ST.dbs || {})) if (ok('d:' + d.id, 'dbs:' + d.id)) R.set('dbs:' + d.id, J(d));
+  const shell = bid => { let b = ST.boards[bid], n = 0; while (b && b.id !== ST.rootId && !R.has('boards:' + b.id) && !R.has('shell:' + b.id) && n++ < 40) { const t = (b.title || '').trim(), cd = boardCardFor(b.id); R.set('shell:' + b.id, J({ id: b.id, title: /^(projects|areas)$/i.test(t) ? t : 'Folder', parentId: b.parentId, cid: cd ? cd.id : null })); b = ST.boards[b.parentId]; } };
   for (const c of Object.values(ST.cards)) {
-    const k = 'cards:' + c.id, bk = 'boards:' + c.boardId;
-    if (R.has(bk)) { if (!gone(k)) R.set(k, JSON.stringify(c)); continue; }
-    const hk = syHostKey(c); if (hk && R.has(hk) && !c.trashed) { R.set(k, JSON.stringify({ h: 1, id: c.id, type: c.type, boardId: c.boardId, data: c.data, createdAt: c.createdAt })); shell(c.boardId); }
+    const k = 'cards:' + c.id, bk = 'boards:' + c.boardId, hk = syHostKey(c);
+    if (R.has(bk)) { if (!gone(k) && !(hk && hid(hk[0] + hk.slice(hk.indexOf(':'))))) R.set(k, J(c)); continue; }
+    if (hk && R.has(hk) && !c.trashed) { R.set(k, J({ h: 1, id: c.id, type: c.type, boardId: c.boardId, data: c.data, createdAt: c.createdAt })); shell(c.boardId); }
   }
-  for (const l of Object.values(ST.lines)) if (R.has('boards:' + l.boardId)) R.set('lines:' + l.id, JSON.stringify(l));
-  for (const [m, o] of [['para', ST.para], ['nv', ST.settings.para], ['stage', ST.settings.stage], ['lock', ST.settings.locks]]) for (const [k, v] of Object.entries(o || {})) if (R.has(key(k)) && !gone(m + ':' + k)) R.set(m + ':' + k, JSON.stringify(v));
-  const cs = (ks, k) => { const a = ks.filter(x => x && refExists(x)).map(x => C(x)); return a.some(c => c && !sel.has(c)) ? false : a.some(c => c) ? !gone(k) : held(k); };
-  for (const s of ST.sources || []) if (cs([...(s.projects || []), ...(s.areas || [])], 'sources:' + s.id)) R.set('sources:' + s.id, JSON.stringify(s));
-  for (const x of ST.habits || []) if (cs([x.area], 'habits:' + x.id)) R.set('habits:' + x.id, JSON.stringify(x));
-  for (const x of ST.prods || []) if (cs([x.proj], 'prods:' + x.id)) R.set('prods:' + x.id, JSON.stringify(x));
-  /* names an item points at travel only when a synced item uses them */
+  for (const l of Object.values(ST.lines)) if (R.has('boards:' + l.boardId)) R.set('lines:' + l.id, J(l));
+  for (const [m, o] of [['para', ST.para], ['nv', ST.settings.para], ['stage', ST.settings.stage], ['lock', ST.settings.locks]]) for (const [k, v] of Object.entries(o || {})) if (R.has(key(k)) && !gone(m + ':' + k)) R.set(m + ':' + k, J(v));
+  const cs = (ks, k) => !gone(k) && !ks.some(x => x && refExists(x) && hid(x));
+  for (const x of ST.sources || []) if (cs([...(x.projects || []), ...(x.areas || [])], 'sources:' + x.id)) R.set('sources:' + x.id, J(x));
+  for (const x of ST.habits || []) if (cs([x.area], 'habits:' + x.id)) R.set('habits:' + x.id, J(x));
+  for (const x of ST.prods || []) if (cs([x.proj], 'prods:' + x.id)) R.set('prods:' + x.id, J(x));
+  if (!noP) { for (const m of ['ppl', 'pgrp', 'skill']) for (const x of SY_LIST[m]()) put(m + ':' + x.id, x); for (const [k, v] of Object.entries(pplWsMap())) if (R.has(key(k))) put('wsp:' + k, v); }
+  /* focus time: the block being tracked right now is sent once it ends */
+  const live = new Set([TR.cur && TR.cur.id, TT().running].filter(Boolean)), tk = id => { const f = id && findTask(id); return f ? 'b:' + f.card.boardId : null; };
+  for (const e of TT().entries) { const k = 'time:' + e.id; if (live.has(e.id)) { const b = B.get(k); if (b && b.j != null && !b.d) R.set(k, b.j); continue; } if (noW && !cs([e.paraKey, e.boardId && 'b:' + e.boardId, e.pageId && 'p:' + e.pageId, tk(e.taskId)], k)) continue; put(k, e); }
+  for (const e of FT().sessions) if (!noW || cs([e.boardId && 'b:' + e.boardId, tk(e.taskId)], 'sess:' + e.id)) put('sess:' + e.id, e);
+  for (const m of ['tcl', 'icon', 'cds', 'pkt', 'tpp', 'tpd', 'lplan', 'llook', 'lkit']) for (const x of SY_LIST[m]()) if (x && x.id) put(m + ':' + x.id, x);
+  for (const [k, v] of Object.entries(SY_OBJ.tbc())) if (R.has('boards:' + k)) put('tbc:' + k, v);
+  for (const [k, v] of Object.entries(SY_OBJ.tord())) if (R.has('boards:' + k)) put('tord:' + k, v);
+  const F = SY_OBJ.fold(), fu = new Set(); for (const [k, v] of Object.entries(SY_OBJ.foldof())) if (F[v] && R.has(key(k))) { put('foldof:' + k, v); let f = v, n = 0; while (f && F[f] && n++ < 50) { fu.add(f); f = F[f].parent; } }
+  for (const [k, v] of Object.entries(F)) if (!noW || fu.has(k)) put('fold:' + k, v);
+  if (!noW) for (const n of Object.keys(SY_ONE)) { const v = SY_ONE[n]()[n]; if (v !== undefined && v !== null) put('set:' + n, v); }
+  /* with Work off, names an item points at travel only when a synced item uses them */
   const big = [...R.values()].join('\n');
-  for (const l of ST.labels || []) if (held('labels:' + l.id) || big.includes(l.id)) R.set('labels:' + l.id, JSON.stringify(l));
-  for (const c of ST.settings.taskCats || []) if (held('cat:' + c.name) || big.includes('"cat":' + JSON.stringify(c.name))) R.set('cat:' + c.name, JSON.stringify(c));
-  for (const [id, v] of Object.entries(ST.tcm || {})) if (held('tcm:' + id) || big.includes(id)) R.set('tcm:' + id, JSON.stringify(v));
+  for (const l of ST.labels || []) if (!noW || held('labels:' + l.id) || big.includes(l.id)) R.set('labels:' + l.id, J(l));
+  for (const c of tdCats()) if (!noW || held('cat:' + c.name) || big.includes('"cat":' + J(c.name))) R.set('cat:' + c.name, J(c));
+  for (const [id, v] of Object.entries(ST.tcm || {})) if (big.includes(id)) R.set('tcm:' + id, J(v));
   return R;
 }
 const SY_FIRST = { meta: 0, ctx: 1, shell: 2, para: 3, nv: 4, boards: 5 };
@@ -23523,11 +23551,17 @@ function sySet(k, v) {
   else if (m === 'shell') { if (!ST.boards[id]) { ST.boards[id] = { id, title: v.title, parentId: v.parentId || ST.rootId, color: '#5f8ff0', icon: '', bg: null, grid: true, createdAt: now(), updatedAt: now(), view: { x: 60, y: 40, z: 1 } }; if (!boardCardFor(id)) { const cid = v.cid && !ST.cards[v.cid] ? v.cid : uid(); ST.cards[cid] = syFull({ id: cid, type: 'board', boardId: v.parentId || ST.rootId, data: { boardId: id }, createdAt: now() }); BCI.m = null; } } }
   else if (SY_MAPS[m]) (ST[m] || (ST[m] = {}))[id] = v;
   else if (SY_SETS[m]) (ST.settings[SY_SETS[m]] || (ST.settings[SY_SETS[m]] = {}))[id] = v;
-  else if (m === 'meta') { if (id === 'ctxs' && SY.cfg) SY.cfg.ctxs = v; }
+  else if (m === 'meta') { if (id === 'opt' && SY.cfg) SY.cfg.off = v.off || []; }
+  else if (SY_LIST[m]) { const L = SY_LIST[m](), i = L.findIndex(x => x.id === id); i < 0 ? L.push(v) : L[i] = v; }
+  else if (SY_OBJ[m]) SY_OBJ[m]()[id] = v;
+  else if (m === 'set') { if (SY_ONE[id]) SY_ONE[id]()[id] = v; }
   else { const L = SY_ARR[m] ? (ST[m] || (ST[m] = [])) : m === 'ctx' ? ctxList() : m === 'cat' ? tdCats() : null; if (!L) return; const f = m === 'cat' ? 'name' : 'id', i = L.findIndex(x => x[f] === id); i < 0 ? L.push(v) : L[i] = v; }
 }
 function syDel(k, R) {
   const [m, id] = syKey(k);
+  if (m === 'boards' && id === ST.rootId) return false;
+  if (SY_LIST[m]) { const L = SY_LIST[m](), i = L.findIndex(x => x.id === id); if (i >= 0) L.splice(i, 1); return true; }
+  if (SY_OBJ[m]) { delete SY_OBJ[m]()[id]; return true; } if (m === 'set') { if (SY_ONE[id]) delete SY_ONE[id]()[id]; return true; }
   if (m === 'boards' && Object.values(ST.cards).some(c => c.boardId === id && !R.has('cards:' + c.id))) return false; /* something here only lives on this device */
   if (SY_MAPS[m]) delete (ST[m] || {})[id]; else if (SY_SETS[m]) delete (ST.settings[SY_SETS[m]] || {})[id];
   else if (SY_ARR[m]) ST[m] = (ST[m] || []).filter(x => x.id !== id); else if (m === 'ctx' && id !== 'work') ST.settings.contexts = ctxList().filter(x => x.id !== id); else if (m === 'cat') ST.settings.taskCats = tdCats().filter(x => x.name !== id);
@@ -23535,20 +23569,22 @@ function syDel(k, R) {
 }
 /* returns the base records that changed; ST is edited in place */
 function syIn(rows, lost) {
+  { const o = rows.filter(r => r.k === 'meta:opt' && r.v).pop(); if (o && !(SY.B.get('meta:opt') && SY.B.get('meta:opt').s >= o.seq)) { const v = JSON.parse(o.v); if (v.v > SY_VER) throw new SyErr('Another device has a newer Corkboard. Reload this page to keep syncing.', 'ver'); SY.cfg.off = v.off || []; } }
   const R = syRows(), C = syCtxFn(), sel = sySel(), hit = []; let changed = false;
   const dels = [], put = (k, v, before) => { sySet(k, v); changed = true; SY.patches.push({ k, before, after: JSON.stringify(v) }); };
   for (const r of rows) {
-    const { k, v } = r, b = SY.B.get(k); if (b && b.s >= r.seq) continue; hit.push(k);
-    const cur = R.has(k) ? R.get(k) : null, raw = syRaw(k), base = b ? b.j : null, clean = cur === base || cur === v, mineNew = (SY.T.get(k) || 0) > r.t;
+    const { k, v } = r, b = SY.B.get(k); if (b && b.s >= r.seq) continue; hit.push(k); let mineNew;
+    const cur = R.has(k) ? R.get(k) : null, raw = syRaw(k), base = b ? b.j : null, clean = cur === base || cur === v; mineNew = (SY.T.has(k) ? SY.T.get(k) : raw && raw.updatedAt ? raw.updatedAt + SY.off : 0) > r.t;
     let o = null; if (v != null) { try { o = JSON.parse(v); } catch (_) { continue; } }
+    if (base == null && raw && raw.updatedAt && o && o.updatedAt) mineNew = raw.updatedAt > o.updatedAt;
     if (o && o.out) { /* it moved to a context that doesn't sync: keep the copy here, stop following it */
       SY.B.set(k, { s: r.seq, j: null, d: 1 }); SY.T.delete(k);
-      if (k.startsWith('para:') && raw) { const cx = o.ctx && ctxById(o.ctx) && !sel.has(o.ctx) ? o.ctx : 'work'; sySet(k, { ...raw, ctx: cx }); changed = true; } continue; }
+      if (k.startsWith('para:') && raw) { const cx = o.ctx && ctxById(o.ctx) ? o.ctx : 'none'; sySet(k, { ...raw, ctx: cx }); changed = true; } continue; }
     if (v == null) { if (clean || cur == null) { SY.B.set(k, { s: r.seq, j: null }); SY.T.delete(k); if (raw !== undefined && cur != null) dels.push(k); } else SY.B.set(k, { s: r.seq, j: null }); continue; }
     if (cur == null && raw !== undefined && !/^(shell|meta):/.test(k)) { /* here, but not something this device shares */
       const [m, id] = syKey(k), cx = m === 'cards' || m === 'lines' ? C('b:' + raw.boardId) : m === 'boards' ? C('b:' + id) : m === 'pages' ? C('p:' + id) : m === 'dbs' ? C('d:' + id) : ['para', 'nv', 'stage', 'lock'].includes(m) ? C(id) : null;
       if (cx && !sel.has(cx)) { SY.B.set(k, { s: r.seq, j: null, d: 1 }); continue; }
-      if (JSON.stringify(raw) !== v) lost.push({ k, j: JSON.stringify(raw), at: Date.now() });
+      if (JSON.stringify(raw) !== v) { const mine = mineNew; lost.push({ k, j: mine ? v : JSON.stringify(raw), at: Date.now() }); if (mine) { SY.B.set(k, { s: r.seq, j: v }); continue; } }
     }
     SY.B.set(k, { s: r.seq, j: v });
     if (clean || (cur == null && base == null)) { if (cur !== v) put(k, o, cur); SY.T.delete(k); continue; }
@@ -23564,7 +23600,7 @@ function syIn(rows, lost) {
 { const fix = fn => function () { const n = S.hist.length + S.fut.length, r = fn.apply(this, arguments); if (!SY.on || !SY.patches.length || S.hist.length + S.fut.length !== n) return r; let ch = false;
     for (const p of SY.patches) { const raw = syRaw(p.k), cur = raw === undefined ? null : syKey(p.k)[0] === 'boards' ? syBoardStr(raw) : JSON.stringify(raw); if (cur === p.after || cur !== p.before && (cur == null || p.after == null || p.before == null)) continue;
       if (p.after == null) { syDel(p.k, { has: () => true }); ch = true; } else { const a = JSON.parse(p.after), v = cur == null || cur === p.before ? a : syMerge(JSON.parse(p.before), JSON.parse(cur), a, true).v; if (JSON.stringify(v) !== cur) { sySet(p.k, v); ch = true; } } }
-    if (ch) { BCI.m = null; ST = JSON.parse(JSON.stringify(ST)); afterRestore(); } return r; };
+    if (ch) { BCI.m = null; ST = JSON.parse(JSON.stringify(ST)); syRelink(); afterRestore(); } return r; };
   undo = fix(undo); redo = fix(redo); }
 
 /* ---- the loop ---- */
@@ -23578,7 +23614,7 @@ function syEditing() {
 }
 async function syApply(rows) {
   const lost = [], keep = new Map(rows.map(r => [r.k, SY.B.get(r.k)])), r = syIn(rows, lost); if (!r.hit.length) return;
-  if (r.changed) { ST = JSON.parse(JSON.stringify(ST)); clearTimeout(saveT);
+  if (r.changed) { ST = JSON.parse(JSON.stringify(ST)); syRelink(); clearTimeout(saveT);
     try { await DB.put('kv', 'state', JSON.parse(snapshot())); } catch (e) { for (const [k, v] of keep) v ? SY.B.set(k, v) : SY.B.delete(k); throw new SyErr('This device’s browser storage is full, so new changes can’t be saved here.', 'store'); }
     const y = $('.dashview .hb-scroll') ? $('.dashview .hb-scroll').scrollTop : 0; pplDirty(); afterRestore(); renderSidebar(); if (y && $('.dashview .hb-scroll')) $('.dashview .hb-scroll').scrollTop = y; }
   await syBasePut(r.hit);
@@ -23595,7 +23631,7 @@ async function sySync(pushOnly) {
       if (d.big && !SY.allowDel) { SY.st = 'del'; SY.err = `${d.big} synced items were deleted here. Syncing is paused so other devices keep them.`; SY.delN = d.big; return; }
       if (!d.out.length) break; SY.st = 'busy'; syUi();
       const sent = new Map(d.out.map(x => [x.k, x])), bad = [], good = [];
-      SY.cfg.onStep = async items => { const ks = []; for (const x of items) { const s = sent.get(x.k); if (x.ok) { const o = s.v && s.v.startsWith('{"out":1'); SY.B.set(x.k, o ? { s: x.seq, j: null } : { s: x.seq, j: s.v }); SY.T.delete(x.k); ks.push(x.k); good.push(x.k); } else if (s.v && s.v.startsWith('{"out":1')) { SY.B.set(x.k, { ...(SY.B.get(x.k) || {}), s: x.seq }); SY.again = true; } else bad.push(x); } const f = SY.cfg.onStep; delete SY.cfg.onStep; try { await syBasePut(ks); } finally { SY.cfg.onStep = f; } };
+      SY.cfg.onStep = async items => { const ks = []; for (const x of items) { const s = sent.get(x.k); if (x.ok) { const o = s.v && s.v.startsWith('{"out":1'); SY.B.set(x.k, o ? { s: x.seq, j: null } : { s: x.seq, j: s.v }); SY.T.delete(x.k); ks.push(x.k); good.push(x.k); } else if (s.v && s.v.startsWith('{"out":1')) { SY.B.set(x.k, { ...(SY.B.get(x.k) || {}), s: x.seq }); SY.T.delete(x.k); SY.again = true; } else bad.push(x); } const f = SY.cfg.onStep; delete SY.cfg.onStep; try { await syBasePut(ks); } finally { SY.cfg.onStep = f; } };
       try { await syPush(SY.cfg, d.out); } finally { if (SY.cfg) delete SY.cfg.onStep; }
       if (bad.length) { if (syEditing()) SY.held = true; else { await syApply(bad); SY.again = true; } }
       SY.allowDel = false; SY.wait = bad.length; if (!SY.again) break;
@@ -23620,13 +23656,23 @@ function syAside() { RB.frozen = true; clearTimeout(saveT); SY.other = true; syU
 let syCh = null; try { syCh = new BroadcastChannel('corkboard-tabs' + SY_NS); syCh.onmessage = async e => { if (e.data === 'take' && SY.lead) { clearTimeout(saveT); try { await DB.put('kv', 'state', JSON.parse(snapshot())); } catch (_) { } SY.lead = false; syAside(); syCh.postMessage('given'); } else if (e.data === 'given' && SY.taking) SY.taking(); }; } catch (_) { }
 async function syTakeOver() { await new Promise(r => { SY.taking = r; syCh ? syCh.postMessage('take') : r(); setTimeout(r, 1500); }); try { sessionStorage.setItem('cb-sy-steal', '1'); } catch (_) { } location.reload(); }
 
+/* Work and People can be switched off for every device */
+async function sySwitch(n, on) {
+  const c = SY.cfg; c.off = (c.off || []).filter(x => x !== n); if (!on) c.off.push(n);
+  else { const ks = []; for (const [k, b] of SY.B) if (b.d) { SY.B.set(k, { s: b.s, j: null }); ks.push(k); } await syBasePut(ks); }
+  await syMetaPut(); SY.lastKey = 0; await sySync();
+}
 async function syHold(why) { SY.cfg.hold = why; await syMetaPut(); }
 { const _ra = resetAll; resetAll = async function () { if (SY.on) await syForget(); return _ra.apply(this, arguments); }; }
+{ const _j = jnEnsure; jnEnsure = function (d) {
+    const had = jnEntry(d), p = _j.apply(this, arguments), id = 'jnl' + String(d).replaceAll('-', '') + 'p', cid = 'jnl' + String(d).replaceAll('-', '') + 'c'; if (had || !SY.cfg || !p || ST.pages[id] || ST.cards[cid]) return p;
+    const c = Object.values(ST.cards).find(x => x.type === 'page' && x.data && x.data.pageId === p.id); delete ST.pages[p.id]; p.id = id; ST.pages[id] = p;
+    if (c) { delete ST.cards[c.id]; c.id = cid; c.data.pageId = id; ST.cards[cid] = c; p.parent = { t: 'card', id: cid }; } BCI.m = null; return p; }; }
 async function syBoot() {
   let c = null; try { const db = await syDb(); c = await new Promise(res => { const q = db.transaction('meta').objectStore('meta').get('cfg'); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); }); } catch (_) { } if (!c || !c.dev) return;
   SY.cfg = c; SY.B = await syBaseLoad(); let steal = false; try { steal = !!sessionStorage.getItem('cb-sy-steal'); sessionStorage.removeItem('cb-sy-steal'); } catch (_) { }
   if (!(await syLead(steal))) { SY.on = true; syAside(); return; }
-  if (c.root !== ST.rootId && !c.hold) c.hold = 'changed';
+  if (c.v !== SY_VER) c.hold = 'more'; else if (c.root !== ST.rootId && !c.hold) c.hold = 'changed';
   if (c.hold) { SY.on = false; SY.st = 'hold'; syUi(); return; }
   syStart();
 }
@@ -23636,7 +23682,13 @@ function syStart() { SY.on = true; clearInterval(SY.timer); SY.timer = setInterv
 function syPrep(rows, st) { /* same Home, Projects and Areas boards on every device */
   let s = JSON.stringify(st); const get = k => { const r = rows.find(x => x.k === k); return r && r.v ? JSON.parse(r.v) : null; }, root = get('meta:root'), swap = (a, b) => { if (a !== b && !s.includes('"' + b + '"')) s = s.replaceAll('"' + a + '"', '"' + b + '"').replaceAll('b:' + a + '"', 'b:' + b + '"'); };
   if (root) swap(st.rootId, root.id);
-  for (const r of rows) if (r.k.startsWith('shell:') && r.v) { const o = JSON.parse(r.v), t = (o.title || '').toLowerCase(); if (t !== 'projects' && t !== 'areas') continue; const m = Object.values(st.boards).find(b => b.id !== st.rootId && b.parentId === st.rootId && (b.title || '').trim().toLowerCase() === t && Object.values(st.cards).some(c => c.type === 'board' && !c.trashed && c.data.boardId === b.id)); if (m) swap(m.id, o.id); }
+  const move = (a, b) => { if (a && b && a !== b && a.length > 8 && !s.includes('"' + b + '"')) { s = s.replaceAll(a, b); return true; } return false; };
+  st = JSON.parse(s); const of = m => rows.filter(r => r.v && r.k.startsWith(m + ':') && !r.v.startsWith('{"out":1')).map(r => JSON.parse(r.v)), cards = of('cards'), sp = get('meta:sp') || {}, mine = rbWith(st, sySpec), low = x => String(x || '').trim().toLowerCase();
+  const host = (t, f, a, b) => { const x = Object.values(st.cards).find(c => c.type === t && c.data && c.data[f] === a && !c.data.linked), y = cards.find(c => c.type === t && c.data && c.data[f] === b && !c.data.linked); if (move(a, b) && x && y) move(x.id, y.id); };
+  let twice = false; for (const f in mine) if (mine[f] && sp[f]) host('board', 'boardId', mine[f], sp[f]);
+  const days = new Map(of('pages').filter(p => p.journal && !p.trashed).map(p => [p.journal, p.id])); for (const p of Object.values(st.pages || {})) if (p.journal && !p.trashed && days.has(p.journal)) host('page', 'pageId', p.id, days.get(p.journal));
+  for (const [m, L] of [['ppl', st.settings.people], ['pgrp', st.settings.pplGroups], ['skill', st.settings.pplSkills], ['labels', st.labels], ['tcl', st.focus && st.focus.time && st.focus.time.clients]]) { const by = new Map(of(m).map(x => [low(x.name), x.id])); for (const x of L || []) { const to = x.name && by.get(low(x.name)); if (!to || move(x.id, to) || x.id === to || m === 'ppl' || m === 'pgrp' || x.id.length < 9) continue; s = s.replaceAll(x.id, to); twice = true; } }
+  if (twice) { const o = JSON.parse(s), uniq = L => (L || []).filter((x, i, a) => a.findIndex(y => y.id === x.id) === i); o.labels = uniq(o.labels); if (o.settings.pplSkills) o.settings.pplSkills = uniq(o.settings.pplSkills); if (o.focus && o.focus.time && o.focus.time.clients) o.focus.time.clients = uniq(o.focus.time.clients); for (const c of Object.values(o.cards)) if (Array.isArray(c.labels)) c.labels = [...new Set(c.labels)]; s = JSON.stringify(o); }
   return JSON.parse(s);
 }
 function syWithCfg(cfg, B, fn) { const k = [SY.cfg, SY.B, SY.T, SY.patches]; SY.cfg = cfg; SY.B = B; SY.T = new Map(); SY.patches = []; try { return fn(); } finally { [SY.cfg, SY.B, SY.T, SY.patches] = k; } }
@@ -23644,7 +23696,7 @@ function syBuild(cfg, rows, mode) {
   const st = syPrep(rows, JSON.parse(snapshot())), live = rows.filter(r => r.v != null && !r.v.startsWith('{"out":1')), B = new Map(), lost = [];
   return rbWith(st, () => syWithCfg(cfg, B, () => {
     BCI.m = null; const R = syRows(cfg, B), inCloud = new Set(live.map(r => r.k)), gone = [];
-    for (const k of R.keys()) if (!inCloud.has(k) && !/^(meta|ctx|shell|labels|cat):/.test(k)) gone.push(k);
+    for (const k of R.keys()) if (!inCloud.has(k) && !/^(meta|ctx|shell|labels|cat):/.test(k) && !SY_MORE(k)) gone.push(k);
     const names = gone.filter(k => k.startsWith('nv:') && JSON.parse(R.get(k)) === 'projects').map(k => refInfo(syKey(k)[1]).title);
     if (mode === 'cloud') { const host = gone.filter(k => k.startsWith('cards:')); for (const k of [...gone.filter(k => !host.includes(k) && k[0] !== 'b'), ...host, ...gone.filter(k => k.startsWith('boards:'))]) syDel(k, R); BCI.m = null; }
     for (const [k] of R) { const o = syRaw(k); SY.T.set(k, mode === 'both' && o && o.updatedAt || 0); }
@@ -23654,10 +23706,10 @@ function syBuild(cfg, rows, mode) {
     return { st: ST, B, names, gone: gone.length, lost };
   }));
 }
-function syCounts(R) { const n = m => [...R.keys()].filter(k => k.startsWith(m + ':')).length; const v = [...R].filter(([k]) => k.startsWith('cards:')).map(([, s]) => s); return { projects: [...R].filter(([k, s]) => k.startsWith('nv:') && s === '"projects"').length, areas: [...R].filter(([k, s]) => k.startsWith('nv:') && s === '"areas"').length, boards: n('boards'), pages: n('pages'), tasks: v.reduce((a, s) => { try { const c = JSON.parse(s); return a + (c.type === 'todo' && c.data && !c.trashed ? (c.data.items || []).filter(i => !i.done).length : 0); } catch (_) { return a; } }, 0) }; }
+function syCounts(R) { const n = m => [...R.keys()].filter(k => k.startsWith(m + ':')).length; const v = [...R].filter(([k]) => k.startsWith('cards:')).map(([, s]) => s); return { projects: [...R].filter(([k, s]) => k.startsWith('nv:') && s === '"projects"').length, areas: [...R].filter(([k, s]) => k.startsWith('nv:') && s === '"areas"').length, boards: n('boards'), pages: n('pages'), people: n('ppl'), tasks: v.reduce((a, s) => { try { const c = JSON.parse(s); return a + (c.type === 'todo' && c.data && !c.trashed ? (c.data.items || []).filter(i => !i.done).length : 0); } catch (_) { return a; } }, 0) }; }
 /* what was typed in the connect form, so a cancel or reload doesn't lose it. Never the password. */
 function syDraft(v) { const k = 'corkboard-sync-form' + SY_NS; try { if (v) localStorage.setItem(k, JSON.stringify(v)); return JSON.parse(localStorage.getItem(k) || '{}') || {}; } catch (_) { return v || {}; } }
-const syNew = () => ({ url: '', key: '', dev: 'd' + uid(), ctxs: ctxList().filter(c => !syIsWork(c) && /^(freelance|personal)$/.test(c.id)).map(c => c.id), cur: 0, lost: 0 });
+const syNew = () => ({ url: '', key: '', dev: 'd' + uid(), v: SY_VER, off: [], cur: 0, lost: 0 });
 function syCheckKey(url, key) {
   let u; try { u = new URL(/^https?:/.test(url) ? url : 'https://' + url); } catch (_) { throw new SyErr('That project URL doesn’t look right. It should look like https://abcd1234.supabase.co', 'form'); }
   const local = /^(localhost|127\.0\.0\.1)$/.test(u.hostname); if (!local && (u.protocol !== 'https:' || !/\.supabase\.co$/.test(u.hostname))) throw new SyErr('That project URL doesn’t look right. It should look like https://abcd1234.supabase.co', 'form');
@@ -23668,23 +23720,23 @@ function syCheckKey(url, key) {
 /* after signing in: first device uploads, later devices choose what happens here */
 async function syConnect(cfg, close) {
   const { rows } = await syPull(cfg, 0), live = rows.filter(r => r.v != null && !r.v.startsWith('{"out":1')); const first = !live.length;
-  if (!first) { const m = live.find(r => r.k === 'meta:ctxs'); if (m) cfg.ctxs = JSON.parse(m.v); }
+  if (!first) { const m = live.find(r => r.k === 'meta:opt'), o = m && JSON.parse(m.v); if (o && o.v > SY_VER) throw new SyErr('Another device has a newer Corkboard. Reload this page, then try again.', 'ver'); if (o) cfg.off = o.off || []; }
   close && close(); syJoinDialog(cfg, rows, first);
 }
 function syJoinDialog(cfg, rows, first) {
   const err = h('p', { class: 'rb-err', role: 'alert' }), foot = h('div', { class: 'rb-f sy-f' }); let busy = false, bg;
   const row = (l, x, y) => h('tr', null, h('th', { scope: 'row' }, l), h('td', null, String(x)), y == null ? null : h('td', null, String(y)));
-  const table = (a, b, ha, hb) => h('table', { class: 'rb-t' }, h('thead', null, h('tr', null, h('td'), h('th', { scope: 'col' }, ha), hb ? h('th', { scope: 'col' }, hb) : null)), h('tbody', null, ...[['Projects', 'projects'], ['Areas', 'areas'], ['Boards', 'boards'], ['Pages', 'pages'], ['Open tasks in lists', 'tasks']].map(([l, f]) => row(l, a[f], b && b[f]))));
-  const here = syWithCfg(cfg, new Map(), () => syRows(cfg, new Map())), names = cfg.ctxs.map(id => (ctxById(id) || (rows.map(r => r.k === 'ctx:' + id && r.v ? JSON.parse(r.v) : null).find(Boolean)) || {}).name).filter(Boolean).join(' and ');
+  const table = (a, b, ha, hb) => h('table', { class: 'rb-t' }, h('thead', null, h('tr', null, h('td'), h('th', { scope: 'col' }, ha), hb ? h('th', { scope: 'col' }, hb) : null)), h('tbody', null, ...[['Projects', 'projects'], ['Areas', 'areas'], ['Boards', 'boards'], ['Pages', 'pages'], ['Open tasks in lists', 'tasks'], ['People', 'people']].map(([l, f]) => row(l, a[f], b && b[f]))));
+  const here = syWithCfg(cfg, new Map(), () => syRows(cfg, new Map())), wOff = syOff('work', cfg), pOff = syOff('people', cfg), left = [wOff ? 'Work items' : '', pOff ? 'People' : ''].filter(Boolean).join(' and ');
   const run = async (mode, btn) => { if (busy) return; busy = true; [...foot.children].forEach(x => { x.disabled = true; }); const lab = btn.textContent; btn.textContent = first ? 'Uploading…' : 'Setting up…'; err.textContent = '';
     try { await syJoin(cfg, rows, first ? 'first' : mode, (i, n) => { btn.textContent = `Uploading ${i} of ${n}…`; }); if (first) { bg.remove(); toast('Sync is on'); syRefresh(); } }
     catch (e) { busy = false; [...foot.children].forEach(x => { x.disabled = false; }); btn.textContent = lab; err.textContent = e instanceof SyErr || e instanceof RbErr ? e.message : 'Sync could not be set up. Nothing was changed on this device.'; if (!(e instanceof SyErr)) console.warn(e); } };
   const b1 = h('button', { class: 'btn primary', onclick: () => run('cloud', b1) }, first ? 'Upload and start' : 'Use synced copy'), b2 = first ? null : h('button', { class: 'btn', onclick: () => run('both', b2) }, 'Keep both'), no = h('button', { class: 'btn', onclick: () => bg.closeOverlay() }, 'Cancel'); foot.append(...[no, b2, b1].filter(Boolean));
   let body;
-  if (first) body = [h('h3', null, 'Start sync from this device?'), h('p', { class: 'rb-p' }, `Your ${names} items will be uploaded to your Supabase project.`), table(syCounts(here), null, 'To upload'),
-    h('p', { class: 'rb-p' }, 'Staying on this device: everything in Work, anything with no context, people, focus time, and attached files.')];
+  if (first) body = [h('h3', null, 'Start sync from this device?'), h('p', { class: 'rb-p' }, `Everything in Corkboard${left ? ' except ' + left : ', including Work and People,'} will be uploaded to your Supabase project.`), table(syCounts(here), null, 'To upload'),
+    h('p', { class: 'rb-p' }, `Staying on this device: ${left ? left + ', ' : ''}photos and attached files, and display settings like theme and open tabs.`)];
   else { const pv = syBuild(cfg, rows, 'cloud'), cloud = new Map(rows.filter(r => r.v != null && !r.v.startsWith('{"out":1')).map(r => [r.k, r.v]));
-    body = [h('h3', null, 'Set up sync on this device'), h('p', { class: 'rb-p' }, `The synced copy replaces the ${names} items here. Work items and items with no context stay as they are.`), table(syCounts(cloud), syCounts(here), 'Synced', 'Here now'),
+    body = [h('h3', null, 'Set up sync on this device'), h('p', { class: 'rb-p' }, `The synced copy replaces what’s here.${left ? ' ' + left + (wOff ? ' stay as they are.' : ' stays as it is.') : ''} People, focus time, countdowns and templates from both are kept.`), table(syCounts(cloud), syCounts(here), 'Synced', 'Here now'),
       pv.names.length ? h('p', { class: 'rb-warn' }, h('b', null, `${pv.names.length} project${pv.names.length === 1 ? '' : 's'} here ${pv.names.length === 1 ? 'is' : 'are'} not in the synced copy: `), pv.names.slice(0, 4).join(', ') + (pv.names.length > 4 ? ` and ${pv.names.length - 4} more` : '') + '. Choose Keep both to add ' + (pv.names.length === 1 ? 'it.' : 'them.')) : null,
       h('p', { class: 'rb-p' }, `What’s here now is kept for ${RB.days} days. You can go back in Settings → Data.`)]; }
   bg = modal([...body, err, foot]); bg.querySelector('.modal').classList.add('rb-m'); bg.closeOverlay = () => { if (!busy) bg.remove(); }; setTimeout(() => b1.focus(), 30);
@@ -23722,19 +23774,21 @@ function sySection() {
     box.append(h('div', { class: 'set-row nohover' }, h('div', { class: 'set-l' }, h('div', null, SY.other || SY.st === 'del' || SY.st === 'auth' ? 'Sync is paused' : 'Sync is on'), st), SY.st === 'del' ? null : SY.other ? btn('Use here', syTakeOver) : SY.st === 'auth' ? null : btn('Sync now', e => { SY.lastKey = 0; busy(e.currentTarget, 'Syncing…', () => sySync()); })));
     if (SY.st === 'auth') { const [l, pw] = fld('Password for ' + (c.email || 'your sync user'), { type: 'password', autocomplete: 'current-password' }), b = btn('Sign in', () => busy(b, 'Signing in…', async () => { await sySignIn(c, c.email, pw.value); pw.value = ''; await syMetaPut(); SY.st = 'busy'; syStart(); syRefresh(); }), 'primary'); box.append(l, err, h('div', { class: 'set-btns' }, b)); }
     if (SY.st === 'del') box.append(h('div', { class: 'set-btns' }, btn('Delete them everywhere', e => { const b = e.currentTarget; if (!b.dataset.a) { b.dataset.a = 1; b.textContent = 'Click again to delete everywhere'; return; } SY.allowDel = true; SY.st = 'busy'; sySync().then(syRefresh); }, 'danger'), btn('Bring them back', async () => { try { const p = await syPull(c, 0); syJoinDialog({ ...c, onStep: undefined }, p.rows, false); } catch (e) { toast(e.message, 6000, { type: 'err' }); } })));
-    box.append(row('Contexts', 'Synced: ' + ([...sySel()].map(id => ctxById(id).name).join(', ') || 'none') + '. Work never leaves this device.', h('span')),
+    const sw = (n, l, on, off) => { const i = h('input', { type: 'checkbox', 'aria-label': 'Sync ' + l }); i.checked = !syOff(n); i.disabled = !!(SY.other || SY.st === 'auth' || SY.st === 'del'); i.onchange = () => { if (!i.checked && !i.dataset.a) { i.dataset.a = 1; i.checked = true; toast(`Turning this off removes ${l} from Supabase on all devices. They stay on each device. Click again to turn it off.`, 7000); return; } sySwitch(n, i.checked).then(syRefresh); }; return row('Sync ' + l, syOff(n) ? off : on, h('label', { class: 'sy-ck' }, i)); };
+    box.append(sw('work', 'Work', 'Work projects, areas, tasks and notes sync to every device.', 'Work stays on the device it was added on.'), sw('people', 'People', 'Profiles, 1:1 notes, goals, ratings and Wins & Opportunities sync to every device.', 'People stay on the device they were added on.'),
       row('Signed in as', c.email || ''), row('Overlapping edits', c.lost ? `${c.lost} older version${c.lost === 1 ? '' : 's'} replaced. Kept on this device for 30 days.` : 'None so far. When two devices change the same thing, the newest edit is used.'),
       row('Attached files', 'Photos, PDFs and recordings don’t sync yet. They stay on the device they were added on.'));
-    if (!SY.other) { const off = btn('Turn off here', () => { if (!off.dataset.a) { off.dataset.a = 1; off.textContent = 'Click again to turn off'; return; } syForget().then(() => { toast('Sync is off on this device. Your items are still here.'); syRefresh(); }); }), del = btn('Delete synced copy…', () => { if (!del.dataset.a) { del.dataset.a = 1; del.textContent = 'Click again to delete it'; return; } busy(del, 'Deleting…', async () => { await syApi(`/rest/v1/corkboard_items?space=eq.${SY_SPACE}`, { method: 'DELETE' }); await syForget(); toast('Synced copy deleted. Your items are still on this device.'); syRefresh(); }); }); box.append(SY.st === 'auth' ? '' : err, h('div', { class: 'set-btns' }, off, del)); }
+    if (!SY.other) { const off = btn('Turn off here', () => { if (!off.dataset.a) { off.dataset.a = 1; off.textContent = 'Click again to turn off'; return; } syForget().then(() => { toast('Sync is off on this device. Your items are still here.'); syRefresh(); }); }), del = btn('Delete synced copy…', () => { if (!del.dataset.a) { del.dataset.a = 1; del.textContent = 'Click again to delete it'; return; } busy(del, 'Deleting…', async () => { await syApi(`/rest/v1/corkboard_items?space=in.(${SY_SPACE},${SY_OLD})`, { method: 'DELETE' }); await syForget(); toast('Synced copy deleted. Your items are still on this device.'); syRefresh(); }); }); box.append(SY.st === 'auth' ? '' : err, h('div', { class: 'set-btns' }, off, del)); }
     return box;
   }
+  if (c && SY.st === 'hold' && c.hold === 'more') { const b = btn('Continue…', () => busy(b, 'Checking…', async () => { await syFresh(c); const { ctxs, hold, ...o } = c; await syConnect({ ...o, v: SY_VER, off: [], cur: 0, lost: 0 }); }), 'primary');
+    box.append(row('Sync now covers everything', 'Work, items with no context, your Home board, People, focus time, countdowns and templates now sync too. Start with the device that has your most complete data. The other devices then copy from it.'), err, h('div', { class: 'set-btns' }, b, btn('Turn off here', () => syForget().then(syRefresh)))); return box; }
   if (c && SY.st === 'hold') { const b = btn('Use synced copy…', () => busy(b, 'Checking…', async () => { const p = await syPull(c, 0), live = p.rows.some(r => r.v != null); syJoinDialog({ ...c }, p.rows, !live); }), 'primary');
     const up = btn('Send this copy to all devices', () => { if (!up.dataset.a) { up.dataset.a = 1; up.textContent = 'Click again to replace it everywhere'; return; } busy(up, 'Sending…', async () => { const p = await syPull(c, 0); SY.B = new Map(p.rows.map(r => [r.k, { s: r.seq, j: r.v != null && !r.v.startsWith('{"out":1') ? r.v : null }])); c.cur = p.at; c.root = ST.rootId; delete c.hold; SY.T = new Map(); await syBasePut([...SY.B.keys()]); SY.allowDel = true; syStart(); syRefresh(); }); });
     box.append(row('Sync is paused', c.hold === 'restore' ? 'You restored a backup on this device. Choose which copy to keep.' : 'The data on this device changed since the last sync. Choose which copy to keep.'), err, h('div', { class: 'set-btns' }, b, up, btn('Turn off here', () => syForget().then(syRefresh)))); return box; }
   const n = syNew(), dr = syDraft(), [l1, i1] = fld('Project URL', { value: dr.url || '', placeholder: 'https://abcd1234.supabase.co', inputmode: 'url' }), [l2, i2] = fld('Publishable key', { value: dr.key || '', placeholder: 'sb_publishable_…' }), [l3, i3] = fld('Email', { type: 'email', autocomplete: 'username', value: dr.email || '' }), [l4, i4] = fld('Password', { type: 'password', autocomplete: 'current-password' });
   for (const i of [i1, i2, i3]) i.addEventListener('input', () => syDraft({ url: i1.value.trim(), key: /^sb_publishable_/.test(i2.value.trim()) ? i2.value.trim() : '', email: i3.value.trim() }));
-  const picks = ctxList().filter(x => !syIsWork(x)).map(x => { const i = h('input', { type: 'checkbox', checked: n.ctxs.includes(x.id) ? true : null }); i.checked = n.ctxs.includes(x.id); return [x.id, i, h('label', { class: 'sy-ck' }, i, x.name)]; });
-  const go = btn('Connect', () => busy(go, 'Connecting…', async () => { n.url = syCheckKey(i1.value.trim(), i2.value.trim()); n.key = i2.value.trim(); n.ctxs = picks.filter(p => p[1].checked).map(p => p[0]); if (!n.ctxs.length) throw new SyErr('Pick at least one context to sync.', 'form'); if (!i3.value.trim() || !i4.value) throw new SyErr('Enter the email and password of your sync user.', 'form'); await sySignIn(n, i3.value.trim(), i4.value); await syConnect(n); i4.value = ''; }), 'primary');
+  const go = btn('Connect', () => busy(go, 'Connecting…', async () => { n.url = syCheckKey(i1.value.trim(), i2.value.trim()); n.key = i2.value.trim(); if (!i3.value.trim() || !i4.value) throw new SyErr('Enter the email and password of your sync user.', 'form'); await sySignIn(n, i3.value.trim(), i4.value); await syConnect(n); i4.value = ''; }), 'primary');
   box.append(h('p', { class: 'set-sub' }, 'Keeps Corkboard the same on your iPhone, iPad and desktop, through a Supabase project that you own.'),
     h('details', { class: 'sy-how', open: true }, h('summary', null, 'First time? Set up Supabase (once)'), h('ol', null,
       h('li', null, 'At ', h('a', { href: 'https://supabase.com/dashboard', target: '_blank', rel: 'noopener' }, 'supabase.com/dashboard'), ', create a free account and a new project.'),
@@ -23742,14 +23796,14 @@ function sySection() {
       h('li', null, 'Open ', h('b', null, 'Authentication → Users → Add user → Create new user'), '. Enter your email and a new password, with Auto Confirm User on.'),
       h('li', null, 'Open ', h('b', null, 'Authentication → Sign In / Providers'), ' and turn off “Allow new users to sign up”.'),
       h('li', null, 'Copy the project URL and the ', h('b', null, 'publishable'), ' key (not the secret key) from the project’s ', h('b', null, 'Connect'), ' window. No publishable key there? Create one in Settings → API Keys.'))),
-    h('form', { class: 'sy-form', onsubmit: e => { e.preventDefault(); go.click(); } }, l1, l2, l3, l4, h('div', { class: 'sy-l' }, h('span', null, 'Sync these contexts'), h('div', { class: 'sy-cks' }, ...picks.map(p => p[2])), h('span', { class: 'set-sub' }, 'Work never leaves this device. Items with no context stay here until you give them one.')), err, h('div', { class: 'set-btns' }, go)));
+    h('form', { class: 'sy-form', onsubmit: e => { e.preventDefault(); go.click(); } }, l1, l2, l3, l4, h('span', { class: 'set-sub' }, 'Everything syncs, including Work and People. Each can be switched off after you connect.'), err, h('div', { class: 'set-btns' }, go)));
   return box;
 }
 function syUi() {
   const line = $('#syLine'); if (line) { line.textContent = syStatus(); if (line.dataset.s && line.dataset.s !== SY.st && ['auth', 'del', 'off'].includes(SY.st)) syRefresh(); line.dataset.s = SY.st; }
   const host = $('#topbar.statusbar #sbPills'); let p = $('#syStat'); const bad = ['auth', 'del', 'err', 'hold', 'net'].includes(SY.st) || SY.other, open = () => { openSettings(); setTimeout(() => $('.set-nav [data-k="Sync"]')?.click(), 30); };
   if (SY.cfg && host) { if (!p) { p = h('button', { id: 'syStat', class: 'ab-stat', onclick: open }); host.append(p); } p.textContent = SY.st === 'busy' ? 'Syncing…' : bad ? '⚠ Sync' : SY.st === 'offline' ? 'Offline' : 'Synced'; p.title = syStatus(); p.classList.toggle('warn', bad); } else if (p) p.remove();
-  let bar = $('#syBar'); const msg = $('.modal-bg .sy-box') ? '' : SY.other ? 'Corkboard is open in another tab, so this one is paused.' : SY.st === 'auth' ? 'Sync needs you to sign in again.' : SY.st === 'hold' ? 'Sync is paused. Choose which copy to keep.' : SY.st === 'del' ? 'Sync is paused after a large delete.' : '';
+  let bar = $('#syBar'); const msg = $('.modal-bg .sy-box') ? '' : SY.other ? 'Corkboard is open in another tab, so this one is paused.' : SY.st === 'auth' ? 'Sync needs you to sign in again.' : SY.st === 'hold' ? (SY.cfg && SY.cfg.hold === 'more' ? 'Sync now covers everything, including Work. Finish setting it up on this device.' : 'Sync is paused. Choose which copy to keep.') : SY.st === 'del' ? 'Sync is paused after a large delete.' : '';
   if (!msg) { if (bar) bar.remove(); return; } if (bar && bar.dataset.m === msg) return; if (!bar) { bar = h('div', { id: 'syBar', class: 'ab-banner sy-bar', role: 'status' }); document.body.append(bar); } bar.dataset.m = msg;
   bar.replaceChildren(h('span', { class: 'ab-t' }, msg), h('button', { class: 'btn primary', onclick: SY.other ? syTakeOver : open }, SY.other ? 'Use here' : 'Open'));
 }
