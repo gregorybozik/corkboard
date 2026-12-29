@@ -23751,4 +23751,12 @@ setInterval(() => { if (SY.cfg && !$('#syBar') && !$('.modal-bg')) syUi(); }, 15
 /* the test copy always says so */
 if (SY_TEST) (function syTestMark() { document.title = 'TEST · Corkboard'; document.body.classList.add('sy-is-test'); if (!$('#syMark')) document.body.append(h('div', { id: 'syMark', 'aria-hidden': 'true' }, 'TEST COPY')); setInterval(() => { if (!document.title.startsWith('TEST')) document.title = 'TEST · ' + document.title; }, 2000); })();
 
+/* ===================== Release 53: links to a project or area open the project, not its board ===================== */
+/* The last tab is still remembered, except Board: that only opens when Board itself is chosen. */
+{ const _wo = wsOpen; wsOpen = function (key, kind, tab) { return _wo.call(this, key, kind, tab || (key && refExists(key) && wsTabGet(key) === 'board' ? 'overview' : undefined)); }; }
+/* a pinned or recent board that belongs to a filed project page opens that project */
+{ const _lo = lbOpen; lbOpen = function (key, ev) { const hm = lbFiled().get(key); return _lo.call(this, hm && hm !== key && lbIsWs(hm) ? hm : key, ev); }; }
+/* the Boards list is where the board itself opens */
+{ const _lr = lbRow; lbRow = function (key) { const b = _lr.apply(this, arguments); if (key[0] === 'b' && lbIsWs(key)) b.onclick = e => { wantTab(e) ? openRef(key, e) : wsOpen(key, null, 'board'); lbDone(); }; return b; }; }
+
 init().then(() => { try { tagUpgrade41(); } catch (_) { } const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });
