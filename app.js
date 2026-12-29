@@ -3621,7 +3621,7 @@ function treeRow(key, depth, parentKey, cardId) {
   const chev = h('button', { class: 'tr-chev' + (open ? ' open' : '') + (kids.length ? '' : ' none'), html: ICON.chevr, title: open ? 'Collapse' : 'Expand' });
   chev.onclick = e => { e.stopPropagation(); const o = ST.settings.treeOpen || (ST.settings.treeOpen = {}); o[key] = !o[key]; save(); renderSidebar(); };
   const ic = inf.kind === 'b' ? h('span', { class: 'tr-bic', style: { background: inf.color } }, inf.icon || '') : h('span', { class: 'tr-pic' }, inf.icon || h('span', { html: inf.kind === 'd' ? ICON.database : ICON.page }));
-  const star = h('button', { class: 'tr-star' + (isFav(key) ? ' on' : ''), title: isFav(key) ? 'Remove from favorites' : 'Add to favorites', html: isFav(key) ? ICON.starfill : ICON.starline });
+  const star = h('button', { class: 'tr-star' + (isFav(key) ? ' on' : ''), title: isFav(key) ? 'Unpin from the sidebar' : 'Pin to the sidebar', html: isFav(key) ? ICON.starfill : ICON.starline });
   star.onclick = e => { e.stopPropagation(); toggleFav(key); };
   const row = h('div', { class: 'tr-row' + (cur ? ' cur' : ''), style: { paddingLeft: (6 + depth * 14) + 'px' }, title: inf.title, 'data-key': key }, chev, ic, h('span', { class: 'tr-t' }, inf.title), star);
   row.onclick = e => openRef(key, e);
@@ -4027,7 +4027,7 @@ function renderPvTop() {
   const ib = (ic, title, fn, on) => h('button', { class: 'ib' + (on ? ' on' : ''), title, html: ICON[ic], onclick: fn });
   top.append(crumbs, h('div', { class: 'pv-acts' },
     h('span', { class: 'pv-edited' }, 'Edited ' + timeAgo(p.updatedAt)),
-    ib(isFav(key) ? 'starfill' : 'starline', isFav(key) ? 'Remove from favorites' : 'Add to favorites', () => toggleFav(key), isFav(key)),
+    ib(isFav(key) ? 'starfill' : 'starline', isFav(key) ? 'Unpin from the sidebar' : 'Pin to the sidebar', () => toggleFav(key), isFav(key)),
     ib('link', 'Copy link to this page', () => copyPageLink(p.id)),
     ib('dots', 'Page options', e => pageMenu(e.currentTarget, p)),
     isMobileSb() ? null : ib(mode === 'full' ? 'shrink' : 'expand2', mode === 'full' ? (alt === 'rside' ? 'Open as side peek' : 'Open as centered peek') : 'Expand to full page', () => setPvMode(mode === 'full' ? alt : 'full')),
@@ -5915,7 +5915,7 @@ function renderDbFull() {
   if (S.dbFull.kind === 'block') for (const pp of pagePath(S.dbFull.pageId)) crumbs.append(h('span', { class: 'crumb-sep' }, '/'), h('button', { class: 'pv-cr', onclick: () => { S.dbFullFrom = null; closeDbFull(); openPage(pp.id); } }, pp.icon ? pp.icon + ' ' : '', pp.title || 'Untitled'));
   crumbs.append(h('span', { class: 'crumb-sep' }, '/'), h('span', { class: 'pv-cr cur' }, (db.icon ? db.icon + ' ' : '') + (db.title || 'Untitled database')));
   ov.append(h('div', { class: 'dbfull-sheet' }, h('div', { class: 'pv-top' }, h('button', { class: 'tbtn', onclick: closeDbFull }, h('span', { html: ICON.back, style: { width: '16px', height: '16px', display: 'block' } }), h('span', { class: 'tl' }, 'Back')), crumbs,
-    h('div', { class: 'pv-acts' }, !pl.linked ? h('button', { class: 'ib' + (isFav(key) ? ' on' : ''), title: isFav(key) ? 'Remove from favorites' : 'Add to favorites', html: isFav(key) ? ICON.starfill : ICON.starline, onclick: () => { toggleFav(key); renderDbFull(); } }) : null, isMobileSb() ? null : h('button', { class: 'ib', title: S.dbMode === 'full' ? 'Open as centered peek' : 'Expand to full page', html: S.dbMode === 'full' ? ICON.shrink : ICON.expand2, onclick: () => { S.dbMode = S.dbMode === 'full' ? 'peek' : 'full'; renderDbFull(); } }), h('button', { class: 'ib', title: 'Close (Esc)', html: ICON.close, onclick: closeDbFull }))),
+    h('div', { class: 'pv-acts' }, !pl.linked ? h('button', { class: 'ib' + (isFav(key) ? ' on' : ''), title: isFav(key) ? 'Unpin from the sidebar' : 'Pin to the sidebar', html: isFav(key) ? ICON.starfill : ICON.starline, onclick: () => { toggleFav(key); renderDbFull(); } }) : null, isMobileSb() ? null : h('button', { class: 'ib', title: S.dbMode === 'full' ? 'Open as centered peek' : 'Expand to full page', html: S.dbMode === 'full' ? ICON.shrink : ICON.expand2, onclick: () => { S.dbMode = S.dbMode === 'full' ? 'peek' : 'full'; renderDbFull(); } }), h('button', { class: 'ib', title: 'Close (Esc)', html: ICON.close, onclick: closeDbFull }))),
     h('div', { class: 'dbfull-body' }, dbPlaceEl(S.dbFull, { mode: 'full' }))));
   const ns = ov.querySelector('.dbv-scroll'); if (ns && pos && ov.querySelector('.dbv').dataset.vid === vid0) { ns.scrollLeft = pos[0]; ns.scrollTop = pos[1]; }
 }
@@ -6111,7 +6111,7 @@ function paletteItems() {
   add('New page', 'page', () => newPageOnBoard()); add('New frame', 'frame', at('frame')); add('New board from template…', 'board', () => openBoardTemplates()); add('New database', 'database', at('database'));
   add('Toggle dark mode', 'gear', () => { ST.settings.dark = !ST.settings.dark; save(); applyTheme(); renderLines(); });
   add('Toggle sidebar', 'board', () => toggleSidebar()); add('Open settings', 'gear', openSettings); add('Scale board to fit', 'eye', fitView);
-  add('Open Tasks dashboard', 'todo', openTasksView, 'dashboard'); add('Open Notes dashboard', 'note', openNotesView, 'dashboard'); add('Open Focus dashboard', 'timer', openFocusView, 'dashboard');
+  add('Open Tasks dashboard', 'todo', openTasksView, 'dashboard'); add('Open Focus dashboard', 'timer', openFocusView, 'dashboard');
   add('Undo', 'undo', undo); add('Redo', 'redo', redo); add('Keyboard shortcuts', 'help', openHelp);
   const out = [...A];
   for (const id of Object.keys(ST.boards)) { const k = 'b:' + id; if (refExists(k)) out.push({ label: refInfo(k).title || 'Untitled', icon: null, type: 'Board', key: k }); }
@@ -6258,7 +6258,7 @@ function fdItemRow(key, depth, kidsMap) {
   const chev = h('button', { class: 'tr-chev' + (open ? ' open' : '') + (kids.length ? '' : ' none'), html: ICON.chevr });
   chev.onclick = e => { e.stopPropagation(); fdOpenMap()[key] = !open; save(); renderSidebar(); };
   const ic = inf.kind === 'b' ? h('span', { class: 'tr-bic', style: { background: inf.color } }, inf.icon || '') : h('span', { class: 'tr-pic' }, inf.icon || h('span', { html: inf.kind === 'd' ? ICON.database : ICON.page }));
-  const star = h('button', { class: 'tr-star' + (isFav(key) ? ' on' : ''), title: isFav(key) ? 'Remove from favorites' : 'Add to favorites', html: isFav(key) ? ICON.starfill : ICON.starline });
+  const star = h('button', { class: 'tr-star' + (isFav(key) ? ' on' : ''), title: isFav(key) ? 'Unpin from the sidebar' : 'Pin to the sidebar', html: isFav(key) ? ICON.starfill : ICON.starline });
   star.onclick = e => { e.stopPropagation(); toggleFav(key); };
   const more = h('button', { class: 'fd-more', title: 'Move to folder…', html: ICON.folder });
   more.onclick = e => { e.stopPropagation(); fdMoveMenu(more, key); };
@@ -12188,7 +12188,6 @@ core: {
     menu('Organize', () => NV_PARA.map(k => ({ label: `${NV_NAME[k]} (${nvItems(k).length})`, sub: () => [...nvItems(k).map(open), { label: 'File what’s open', fn: () => nvFile(k, nvCurrent()) }, { label: 'Remove what’s open', disabled: !nvItems(k).includes(nvCurrent()), fn: () => nvUnfile(k, nvCurrent()) }] }))),
     menu('Boards', () => [...liveBoards().map(x => open('b:' + x.id)), '-', ...Object.values(ST.pages).filter(p => pageIsLive(p.id)).slice(0, 30).map(p => open('p:' + p.id))]),
     b('Tasks', go(() => { closePageView(); openTasksView(); }), !!$('.tasksview')),
-    b('Notes', go(() => { closePageView(); openNotesView(); }), !!$('.notesview')),
     b('Focus', go(() => { closePageView(); openFocusView(); }), !!$('.focusview')),
     h('span', { style: { flex: '1' } }),
     b('Search', () => $('#btnSearch').click()),
@@ -14501,7 +14500,7 @@ function wsMoreMenu(btn, key) {
   showMenuAt(btn, [
     { label: k === 'b' ? 'Open board' : k === 'p' ? 'Open page' : 'Open database', fn: () => { openRef(key); scheduleSidebar(); } },
     k !== 'd' ? { label: 'Open in new tab', fn: () => openInNewTab(k === 'b' ? { t: 'board', id } : { t: 'page', id }) } : null,
-    { label: fav ? 'Unpin from sidebar' : 'Pin to sidebar (star)', fn: () => { toggleFav(key); renderSidebar(); hbRender(); } },
+    { label: fav ? 'Unpin from sidebar' : 'Pin to sidebar', fn: () => { toggleFav(key); renderSidebar(); hbRender(); } },
     k !== 'd' ? { label: 'Change cover', fn: () => paraCoverPop(btn, key) } : null,
     kind === 'projects' ? { label: pjStatus(key) === 'done' ? 'Reopen project' : 'Mark project done', fn: () => { checkpoint(); const m = paraSet(key); m.status = pjStatus(key) === 'done' ? 'active' : 'done'; save(); toast(m.status === 'done' ? 'Project marked done' : 'Project reopened'); hbRender(); } } : null,
     '-', { label: `Remove from ${NV_NAME[kind]}`, danger: true, fn: () => { nvUnfile(kind, key); openHub(kind); toast(`Removed from ${NV_NAME[kind]}. The ${HB_KIND[k].toLowerCase()} itself is kept.`); } }]);
@@ -14629,7 +14628,7 @@ function wsOverview(key) {
       ...act.sort((a, b) => ((pjDue(a) || {}).n ?? 999) - ((pjDue(b) || {}).n ?? 999)).slice(0, 5).map(wsProjRow), !act.length ? hbBtn('+ New project', () => pnDialog('projects', key)) : null));
   } else {
     const ts = pdTasks(key), done = ts.filter(e => e.col === 'done').length, du = pjDue(key), r = wsRes(key);
-    main.push(wsCard('wsp-stats', h('div', { class: 'wsp-sgrid' }, wsStat('task', '#22C55E', `${done}/${ts.length}`, 'Tasks completed'), wsStat('late', du && du.late ? '#EF4444' : '#F59E0B', du ? du.text : '—', du ? 'Deadline' : 'No deadline'), wsStat('note', '#A78BFA', String(wsNotes(key).length), 'Notes'), wsStat('res', '#14B8A6', String(r.cards.length + r.srcs.length), 'Resources')), wsStatusLine(key)));
+    main.push(wsCard('wsp-stats', h('div', { class: 'wsp-sgrid' }, wsStat('task', '#22C55E', `${done}/${ts.length}`, 'Tasks completed'), wsStat('late', du && du.late ? '#EF4444' : '#F59E0B', du ? du.text : '—', du ? 'Deadline' : 'No deadline'), wsStat('note', '#A78BFA', String(wsNoteCards(key).length), 'Notes'), wsStat('res', '#14B8A6', String(r.cards.length + r.srcs.length), 'Resources')), wsStatusLine(key)));
     main.push(wsNextCard(key));
     const cnt = Object.fromEntries(KB_COLS.map(([c]) => [c, ts.filter(e => e.col === c).length]));
     main.push(wsCard('', wsHead('Task breakdown', ts.length ? `${done} of ${ts.length} done` : 'Nothing planned yet', wsLink('Open Tasks', () => { wsTabSet(key, 'tasks'); hbRender(); })),
@@ -15040,8 +15039,8 @@ function wsPagesTab(key) {
       h('div', { class: 'wsp-pct' }, h('span', { class: 'wsp-pic' }, p.icon || wsIco('page', 18)), h('b', null, p.title || 'Untitled page')),
       h('p', null, txt.slice(0, 150) || 'Empty page'),
       h('div', { class: 'wsp-pcf' }, h('span', null, (c.data.linked ? 'Linked · ' : '') + 'Edited ' + (p.updatedAt ? wsWhen(p.updatedAt) : '—')), td.length ? h('span', { class: 'wsp-pcp' }, h('i', { style: { width: Math.round(done / td.length * 100) + '%' } }), `${done}/${td.length}`) : null)); };
-  return h('div', { class: 'wsp-stack wsp-pages' }, wsHead('Pages', 'Finished guides, plans and collections of notes and tasks', h('div', { class: 'hb-row' }, s, link, hbBtn('+ New page', newPage, 'hb-solid'))),
-    list.length ? h('div', { class: 'wsp-pgrid2' }, ...list.map(card)) : wsCard('', h('p', { class: 'wsp-none' }, q ? 'No pages match.' : 'No pages yet. Combine notes into a page from the Notes tab, or start a new one.')));
+  return h('div', { class: 'wsp-stack wsp-pages' }, wsHead('Pages', 'Finished guides, plans and collections of notes and tasks', h('div', { class: 'hb-row' }, s, lbSwitch('pages'), link, hbBtn('+ New page', newPage, 'hb-solid'))),
+    list.length ? lbPagesView(list) : wsCard('', h('p', { class: 'wsp-none' }, q ? 'No pages match.' : 'No pages yet. Combine notes into a page from the Notes tab, or start a new one.')));
 }
 
 /* ---- Databases tab ---- */
@@ -21496,12 +21495,12 @@ function fxCollect(q) {
     }
     for (const e of taskEntries()) {
       const txt = strip(e.text || ''), bid = e.boardId || (e.pid ? pageBoardId(e.pid) : null);
-      push('tasks', fxScore(q, txt, e.note || ''), { title: txt || 'Untitled task', meta: [e.col === 'done' ? 'Done' : e.due ? 'Due ' + e.due : 'Task', bid && ST.boards[bid] ? ST.boards[bid].title : ''].filter(Boolean).join(' · '), icon: 'tasks', ctx: ctxOfEntry(e), at: e.at || 0, done: e.col === 'done', open: () => entryOpen(e) });
+      push('tasks', fxScore(q, txt, e.note || ''), { at0: e.db ? 'd:' + e.db.id : e.pid ? 'p:' + e.pid : bid ? 'b:' + bid : null, title: txt || 'Untitled task', meta: [e.col === 'done' ? 'Done' : e.due ? 'Due ' + e.due : 'Task', bid && ST.boards[bid] ? ST.boards[bid].title : ''].filter(Boolean).join(' · '), icon: 'tasks', ctx: ctxOfEntry(e), at: e.at || 0, done: e.col === 'done', open: () => entryOpen(e) });
     }
     prdSearch(q, push);
     for (const s of sources()) {
       const body = [s.author, s.site, s.takeaway, s.summary, (s.tags || []).join(' ')].filter(Boolean).join(' ');
-      push('resources', fxScore(q, s.title, body), { title: s.title || 'Untitled', meta: [(RS_PLURAL[s.type] || 'Resources').replace(/s$/, '').replace(/Webpage$/, 'Webpage'), s.author || s.site || ''].filter(Boolean).join(' · ') + (body && !(s.title || '').toLowerCase().includes(q) ? ' · ' + fxSnip(body, q) : ''), icon: 'resources', ctx: (ctxOfSrc(s) || [])[0] || null, at: s.updatedAt, open: () => { closePageView(); svOpen(s.id); } });
+      push('resources', fxScore(q, s.title, body), { at0: (s.projects || [])[0] || (s.areas || [])[0] || null, title: s.title || 'Untitled', meta: [(RS_PLURAL[s.type] || 'Resources').replace(/s$/, '').replace(/Webpage$/, 'Webpage'), s.author || s.site || ''].filter(Boolean).join(' · ') + (body && !(s.title || '').toLowerCase().includes(q) ? ' · ' + fxSnip(body, q) : ''), icon: 'resources', ctx: (ctxOfSrc(s) || [])[0] || null, at: s.updatedAt, open: () => { closePageView(); svOpen(s.id); } });
     }
     for (const p0 of peopleList()) {
       const p = pplNorm(p0); if (p.archived) continue; const notes = (p.notes || []).filter(n => !n.priv).map(n => n.text).join(' ');
@@ -21516,7 +21515,7 @@ function fxCollect(q) {
     for (const c of Object.values(ST.cards)) {
       if (c.trashed || ['board', 'page', 'todo', 'column', 'database', 'ink', 'heading'].includes(c.type) || !ST.boards[c.boardId] || !liveCard(c)) continue;
       const txt = (cardText(c) + ' ' + (c.caption || '')).trim(); if (!txt) continue;
-      push('cards', fxScore(q, cardTitle(c), txt), { title: cardTitle(c), meta: (TYPE_NAME[c.type] || 'Card') + ' on ' + (ST.boards[c.boardId].title || 'a board') + (txt.toLowerCase().indexOf(q) > cardTitle(c).length ? ' · ' + fxSnip(txt, q) : ''), icon: 'cards', ctx: ctxOfBoard(c.boardId), at: c.updatedAt,
+      push('cards', fxScore(q, cardTitle(c), txt), { at0: 'b:' + c.boardId, card: c, title: cardTitle(c), meta: (TYPE_NAME[c.type] || 'Card') + ' on ' + (ST.boards[c.boardId].title || 'a board') + (txt.toLowerCase().indexOf(q) > cardTitle(c).length ? ' · ' + fxSnip(txt, q) : ''), icon: 'cards', ctx: ctxOfBoard(c.boardId), at: c.updatedAt,
         open: () => { closeDashes(); closePageView(); openBoard(c.boardId); if (c.unsorted) { openUnsorted(); return; } S.sel = new Set([c.columnId || c.id]); updateSelUI(); requestAnimationFrame(() => centerOn(c.id)); } });
     }
     for (const a of paletteItems().filter(i => i.type === 'Action')) push('actions', fxScore(q, a.label, a.kw) * 0.6, { title: a.label, meta: 'Action', icon: 'actions', ctx: null, open: () => a.fn() });
@@ -21547,7 +21546,7 @@ function fxDraw() {
   if (!q) { rows = fxRecent(); groups = rows.length ? [['Recent', rows]] : []; }
   else {
     const all = fxCollect(q), want = SRCH.type;
-    const sel = want === 'all' ? all : all.filter(r => (want === 'projects' ? r.type === 'projects' : want === 'boards' ? r.type === 'boards' : r.type === want));
+    const all1 = lbScoped(all), sel = want === 'all' ? all1 : all1.filter(r => (want === 'projects' ? r.type === 'projects' : want === 'boards' ? r.type === 'boards' : r.type === want));
     const by = new Map(); for (const r of sel) { if (!by.has(r.type)) by.set(r.type, []); by.get(r.type).push(r); }
     for (const arr of by.values()) arr.sort((a, b) => (b.score - a.score) || ((a.done ? 1 : 0) - (b.done ? 1 : 0)) || ((b.at || 0) - (a.at || 0)));
     const order = [...by.entries()].filter(([t]) => t !== 'actions').sort((a, b) => (b[1][0].score - a[1][0].score) || (Object.keys(SRCH_GROUP).indexOf(a[0]) - Object.keys(SRCH_GROUP).indexOf(b[0])));
@@ -21563,7 +21562,7 @@ function fxDraw() {
   SRCH.rows = rows; SRCH.sel = Math.min(Math.max(SRCH.sel, q ? -1 : 0), rows.length - 1);
   const nodes = [];
   if (q) nodes.push(h('div', { class: 'gs-r gs-new' + (SRCH.sel === -1 ? ' hl' : ''), role: 'option', 'aria-selected': String(SRCH.sel === -1), onmousedown: e => e.preventDefault(), onclick: () => fxNewPage(SRCH.q) },
-    h('span', { class: 'gs-ic', html: fxSvg('plus') }), h('div', { class: 'gs-t' }, h('b', null, `New page “${SRCH.q.trim()}”`), h('div', null, 'Goes to Capture' + (tagOn().length ? ' · tagged ' + tagOn().map(id => tagById(id).name).join(', ') : ''))), h('span', { class: 'gs-kb' }, MOD === '⌘' ? '⌘ ↵' : 'Ctrl ↵')));
+    h('span', { class: 'gs-ic', html: fxSvg('plus') }), h('div', { class: 'gs-t' }, h('b', null, `New page “${SRCH.q.trim()}”`), h('div', null, 'Goes to ' + lbDestName() + (tagOn().length ? ' · tagged ' + tagOn().map(id => tagById(id).name).join(', ') : ''))), h('span', { class: 'gs-kb' }, MOD === '⌘' ? '⌘ ↵' : 'Ctrl ↵')));
   let i = 0;
   for (const [name, arr, total] of groups) {
     nodes.push(h('div', { class: 'gs-g' }, name, total > arr.length ? h('em', null, `${arr.length} of ${total}`) : h('em', null, String(arr.length))));
@@ -22944,7 +22943,7 @@ function bnSheet(label, ...kids) {
 }
 
 /* ---- Menu ---- */
-const BN_GRID = [['today', 'Today'], ['capture', 'Capture'], ['projects', 'Projects'], ['areas', 'Areas'], ['tasks', 'Tasks'], ['plan', 'Plan'], ['focus', 'Focus'], ['habits', 'Habits'], ['journal', 'Journal'], ['notes', 'Notes'], ['people', 'People'], ['resources', 'Resources'], ['review', 'Review'], ['map', 'Map'], ['archives', 'Archives']];
+const BN_GRID = [['today', 'Today'], ['capture', 'Capture'], ['projects', 'Projects'], ['areas', 'Areas'], ['tasks', 'Tasks'], ['plan', 'Plan'], ['focus', 'Focus'], ['habits', 'Habits'], ['journal', 'Journal'], ['people', 'People'], ['resources', 'Resources'], ['review', 'Review'], ['map', 'Map'], ['archives', 'Archives']];
 function bnMenu() {
   const cur = $('.notesview') ? 'notes' : $('.focusview') ? 'focus' : $('.tasksview') ? 'tasks' : hbOpen(), n = nvInboxCount(), rec = fxRecent().slice(0, 3);
   const act = fn => () => { bnClose(); fn(); };
@@ -23159,5 +23158,219 @@ function rbAfterLoad() {
 }
 setTimeout(function rbWait() { ST && S.boardId ? rbAfterLoad() : setTimeout(rbWait, 300); }, 1200);
 { const _ra = resetAll; resetAll = async function () { try { await DB.del('kv', 'restorePrev'); } catch (_) { } return _ra.apply(this, arguments); }; }
+
+/* ===================== Release 51: one home per item — sidebar, Capture, Tiles / List, search ===================== */
+const lbUI = { scope: null, more: {}, open: { notes: null, dbs: null }, seen: { notes: {}, dbs: {} }, looseAll: false };
+const LB_SV = { board: '<rect x="4" y="5" width="7" height="6" rx="1"/><rect x="14" y="5" width="6" height="10" rx="1"/><rect x="4" y="14" width="7" height="5" rx="1"/>', page: '<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>', db: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 10h16M10 10v9"/>', note: '<path d="M5 4h14v11l-5 5H5z"/><path d="M14 20v-5h5"/>', tools: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>', chev: '<path d="m9 6 6 6-6 6"/>', tiles: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>', list: '<path d="M4 6h16M4 12h16M4 18h16"/>', pin: '<path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7"/>', inbox: '<path d="M3.5 13.5 6 5h12l2.5 8.5V19h-17z"/><path d="M3.5 13.5H9a3 3 0 0 0 6 0h5.5"/>' };
+const lbIco = (k, n) => h('span', { class: 'lb-ic', 'aria-hidden': 'true', html: `<svg viewBox="0 0 24 24" width="${n || 16}" height="${n || 16}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${LB_SV[k]}</svg>` });
+
+/* ---- where an item lives: the nearest project, area, resource or archive around it ---- */
+let lbM = null;
+function lbFiled() {
+  if (lbM) return lbM; lbM = new Map();
+  for (const kind of ['archives', 'resources', 'areas', 'projects']) for (const k of nvItems(kind)) { lbM.set(k, k); const b = paraGet(k).board; if (b) lbM.set('b:' + b, k); }
+  setTimeout(() => { lbM = null; }, 0); return lbM;
+}
+function lbUp(key) {
+  const id = key.slice(2), of = p => !p ? null : p.t === 'card' ? (ST.cards[p.id] ? 'b:' + ST.cards[p.id].boardId : null) : p.t === 'page' ? 'p:' + p.id : p.t === 'db' ? 'd:' + p.id : null;
+  if (key[0] === 'b') { const b = ST.boards[id]; return b && b.parentId ? 'b:' + b.parentId : null; }
+  return of(((key[0] === 'p' ? ST.pages : ST.dbs)[id] || {}).parent);
+}
+function lbHome(key, own) { const M = lbFiled(); let k = own ? key : (key && lbUp(key)), n = 0; while (k && n++ < 60) { if (M.has(k)) return M.get(k); k = lbUp(k); } return null; }
+const lbIsWs = k => !!k && (nvItems('projects').includes(k) || nvItems('areas').includes(k));
+function lbWhere(key) { const M = lbFiled(), self = M.get(key); if (self === key) { const kd = paraKindOf(key); return kd === 'projects' ? 'Project' : kd === 'areas' ? 'Area' : nvItems('archives').includes(key) ? 'Archived' : 'Resource'; } const hm = self || lbHome(key); if (hm) return refInfo(hm).title || 'Untitled'; const ib = nvInbox(); return key === 'b:' + ST.rootId ? 'Home board' : ib && (lbUp(key) === 'b:' + ib.id || key === 'b:' + ib.id) ? 'Capture' : 'No project'; }
+/* open something without losing the project around it */
+function lbOpen(key, ev) {
+  if (ev && wantTab(ev)) return openRef(key, ev);
+  if (lbIsWs(key)) return wsOpen(key);
+  const hm = lbHome(key);
+  if (hm && lbIsWs(hm) && wsBoardId(hm)) {
+    if (key[0] === 'p') { wsOpen(hm, null, 'pages'); wsOpenPage(key.slice(2)); return; }
+    if (key[0] === 'd') { const c = wsDbCards(hm).find(x => x.data.dbId === key.slice(2)); if (c) { wsUI.db[hm] = c.id; lbUI.seen.dbs[hm] = null; wsOpen(hm, null, 'dbs'); return; } }
+  }
+  openRef(key);
+}
+function lbHere() { let k = null; try { k = bnHere(); } catch (_) { } if (!k && $('.pv-wrap') && S.pageId) k = lbHome('p:' + S.pageId, true); if (!k && !hbOpen() && !$('.tasksview,.dashview,.pv-wrap')) k = lbHome('b:' + S.boardId, true); return k && lbIsWs(k) ? k : null; }
+
+/* ---- filing ---- */
+function lbCardOf(key) { const [k, id] = key.split(':'); if (k === 'n') return ST.cards[id]; if (k === 'b') return boardCardFor(id); const o = (k === 'p' ? ST.pages : ST.dbs)[id], p = o && o.parent; return p && p.t === 'card' ? ST.cards[p.id] : null; }
+function lbFile(key, target) {
+  const [k, id] = key.split(':'); let bid = wsBoardId(target);
+  if (k === 'b' && bid && descendantBoards(id).has(bid)) return toast('That project is inside this board, so it can’t go there', 5000, { type: 'err' });
+  const c = lbCardOf(key); if (!c) return toast('This item can’t be moved on its own', 5000, { type: 'err' });
+  if (!bid) bid = wsMakeBoard(target);
+  checkpoint(); relocateCard(c, bid); if (k === 'b') { ST.boards[id].parentId = bid; ST.boards[id].updatedAt = now(); }
+  save(); lbM = null; renderBoard(); renderSidebar(); if (hbOpen()) hbRender();
+  toast('Filed in ' + refInfo(target).title, 6000, { action: { label: 'Undo', fn: undo } });
+}
+function lbPick(anchor, key) {
+  closeTransient(); const cur = key[0] === 'n' ? lbHome('b:' + (ST.cards[key.slice(2)] || {}).boardId, true) : lbHome(key);
+  const inp = h('input', { class: 'rp-q', type: 'search', placeholder: 'Find a project or area', 'aria-label': 'Find a project or area' }), list = h('div', { class: 'rp-list' }), p = h('div', { class: 'pop refpick lb-pick', role: 'dialog', 'aria-label': 'File to' }, inp, list);
+  const draw = () => { const q = inp.value.trim().toLowerCase(), out = [];
+    for (const kind of ['projects', 'areas']) { const ks = nvItems(kind).filter(k => k !== key && refInfo(k).title.toLowerCase().includes(q)); if (ks.length) out.push(h('div', { class: 'lb-ph' }, NV_NAME[kind]), ...ks.map(k => h('button', { class: 'lb-pi', disabled: k === cur ? '' : null, onclick: () => { p.remove(); lbFile(key, k); } }, h('span', { class: 'lb-ic', html: nvIcon(kind) }), h('span', null, refInfo(k).title), k === cur ? h('small', null, 'It’s here') : null))); }
+    if (!out.length) out.push(h('p', { class: 'lb-pn' }, q ? 'Nothing matches.' : 'No projects or areas yet.'));
+    if (key[0] !== 'n' && !lbFiled().has(key) && !q) out.push(h('div', { class: 'lb-ph' }, 'Or make it its own'), ...[['projects', 'Turn into a project'], ['areas', 'Turn into an area']].map(([b, l]) => h('button', { class: 'lb-pi', onclick: () => { p.remove(); checkpoint(); nvFile(b, key); lbM = null; if (hbOpen()) hbRender(); } }, h('span', { class: 'lb-ic', html: nvIcon(b) }), h('span', null, l))));
+    list.replaceChildren(...out); };
+  inp.addEventListener('input', draw); inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') { p.remove(); anchor.focus && anchor.focus(); } if (e.key === 'Enter') { e.preventDefault(); list.querySelector('.lb-pi:not([disabled])')?.click(); } if (e.key === 'ArrowDown') { e.preventDefault(); list.querySelector('.lb-pi:not([disabled])')?.focus(); } });
+  list.addEventListener('keydown', e => { if (!/^Arrow(Up|Down)$/.test(e.key)) { if (e.key === 'Escape') p.remove(); return; } e.preventDefault(); e.stopPropagation(); const a = [...list.querySelectorAll('.lb-pi:not([disabled])')], i = a.indexOf(document.activeElement) + (e.key === 'ArrowDown' ? 1 : -1); i < 0 ? inp.focus() : a[Math.min(i, a.length - 1)]?.focus(); });
+  draw(); document.body.append(p); const r = anchor.getBoundingClientRect(); placeEl(p, r.left, r.bottom + 4); inp.focus();
+}
+
+/* ---- Capture: things made outside a project ---- */
+function lbLoose() {
+  const M = lbFiled(), ib = nvInbox(), skip = new Set([ST.rootId, ib && ib.id, ST.settings.journalBoard].filter(Boolean)), top = new Set([ST.rootId]), out = [];
+  const holds = id => { for (const d of descendantBoards(id)) if (M.has('b:' + d)) return true; return false; };
+  const loose = Object.values(ST.boards).filter(b => !skip.has(b.id) && boardIsLive(b.id) && !lbHome('b:' + b.id, true));
+  for (const b of loose) if ((b.parentId === ST.rootId && /^(projects|areas)$/i.test((b.title || '').trim())) || holds(b.id)) top.add(b.id);
+  for (const b of loose) if (!top.has(b.id) && (top.has(b.parentId) || !ST.boards[b.parentId])) out.push({ key: 'b:' + b.id, ic: 'board', kind: 'Board', t: b.title || 'Untitled board', at: b.updatedAt || b.createdAt || 0 });
+  for (const c of Object.values(ST.cards)) {
+    if (!top.has(c.boardId) || c.trashed || !liveCard(c)) continue;
+    if (c.type === 'page' && !c.data.linked) { const p = ST.pages[c.data.pageId]; if (p && !p.trashed && !p.journal && !M.has('p:' + p.id)) out.push({ key: 'p:' + p.id, ic: 'page', kind: 'Page', t: p.title || 'Untitled page', at: p.updatedAt || 0 }); }
+    else if (c.type === 'database' && !c.data.linked) { const d = ST.dbs[c.data.dbId]; if (d && !M.has('d:' + d.id)) out.push({ key: 'd:' + d.id, ic: 'db', kind: 'Database', t: d.title || 'Untitled database', at: d.updatedAt || c.updatedAt || 0 }); }
+    else if (c.type === 'note' && strip(c.data.html || '').trim()) out.push({ key: 'n:' + c.id, ic: 'note', kind: 'Note', t: wsNoteTitle(c), at: c.updatedAt || 0 });
+  }
+  return out.sort((a, b) => b.at - a.at);
+}
+function lbLooseSec() {
+  const all = lbLoose(), q = (hbUI.q.capture || '').trim().toLowerCase(), its = all.filter(x => !q || x.t.toLowerCase().includes(q)); if (!its.length) return null;
+  const groups = new Map(); for (const x of its) { const f = x.key[0] !== 'n' && fdFolderOf(x.key), n = f ? ST.folders[f].name : ''; if (!groups.has(n)) groups.set(n, []); groups.get(n).push(x); }
+  const list = [...groups.entries()].sort((a, b) => (a[0] === '') - (b[0] === '') ? (a[0] === '' ? -1 : 1) : a[0].localeCompare(b[0])); let left = lbUI.looseAll || q ? 1e9 : 8; const total = its.length;
+  const open = x => { if (x.key[0] === 'n') { const c = ST.cards[x.key.slice(2)]; closeDashes(); closePageView(); openBoard(c.boardId); S.sel = new Set([c.columnId || c.id]); updateSelUI(); requestAnimationFrame(() => centerOn(c.id)); } else openRef(x.key); };
+  const row = x => h('div', { class: 'lb-lr', 'data-key': x.key }, h('button', { class: 'lb-lo', onclick: () => open(x) }, lbIco(x.ic), h('span', null, h('b', null, x.t), h('small', null, x.kind + (x.at ? ' · ' + timeAgo(x.at) : '')))), h('button', { class: 'hb-btn lb-f', 'aria-label': `File ${x.t} to a project or area`, onclick: e => { e.stopPropagation(); lbPick(e.currentTarget, x.key); } }, 'File to…'));
+  const body = []; for (const [n, xs] of list) { if (left <= 0) break; if (n) body.push(h('div', { class: 'lb-lf' }, n)); body.push(...xs.slice(0, left).map(row)); left -= xs.length; }
+  return h('section', { class: 'lb-loose', 'aria-label': 'Not in a project' }, h('header', null, lbIco('inbox'), h('b', null, 'Not in a project'), h('span', null, String(total))), ...body,
+    !lbUI.looseAll && !q && total > 8 ? h('button', { class: 'lb-lm', onclick: () => { lbUI.looseAll = true; hbList(); } }, `Show ${total - 8} more`) : null);
+}
+{ const _hl = hbList; hbList = function () { const r = _hl.apply(this, arguments), box = $('.hb-items'); if (box && hbOpen() === 'capture') { const tab = hbUI.tab.capture || 'all'; if (tab === 'all') { const s = lbLooseSec(); if (s) box.append(s); } } return r; }; }
+
+/* ---- Tiles / List ---- */
+const LB_DEF = { pages: 'tiles', notes: 'list', dbs: 'list' };
+const lbView = t => (ST.settings.lbView || {})[t] || LB_DEF[t];
+function lbSwitch(tab) {
+  const v = lbView(tab);
+  return h('div', { class: 'lb-vw', role: 'group', 'aria-label': 'View' }, ...[['tiles', 'Tiles'], ['list', 'List']].map(([k, l]) => h('button', { type: 'button', class: v === k ? 'on' : '', 'aria-pressed': String(v === k), title: l, onclick: () => { (ST.settings.lbView = ST.settings.lbView || {})[tab] = k; if (lbUI.open[tab] !== undefined) lbUI.open[tab] = null; const sv = tab === 'notes' ? wsUI.note : tab === 'dbs' ? wsUI.db : null; if (sv) lbUI.seen[tab][wsUI.key] = sv[wsUI.key]; save(); hbRender(); } }, lbIco(k, 14), h('span', null, l))));
+}
+const lbTile = (pv, ic, t, sub, fn, a) => h('button', { type: 'button', class: 'lb-c', onclick: fn, ...(a || {}) }, pv, h('span', { class: 'lb-ct' }, ic, h('span', null, h('b', null, t), h('small', null, sub))));
+const lbLines = ls => ls.length ? ls.map(l => h(l[1] ? 'b' : 'span', { class: 'lb-ln' }, l[0])) : [h('span', { class: 'lb-ln lb-em' }, 'Empty')];
+function lbPvPage(p) { const css = paraCoverCss('p:' + p.id); if (css) return h('span', { class: 'lb-pv img', style: css }); return h('span', { class: 'lb-pv' }, ...lbLines((p.blocks || []).map(b => [strip(b.html || '').trim(), /^h\d/.test(b.type)]).filter(x => x[0]).slice(0, 6))); }
+function lbPvDb(d) { const rows = dbRows(d).slice(0, 4), ps = d.schema.slice(0, 2); return h('span', { class: 'lb-pv db' }, ...(rows.length ? rows.flatMap(r => [h('span', { class: 'lb-ln' }, r.title || 'Untitled'), ...[0, 1].map(i => h('span', { class: 'lb-ln dim' }, ps[i] ? String(propText(ps[i], r.values[ps[i].id], r) || '') : ''))]) : [h('span', { class: 'lb-ln lb-em' }, 'No rows yet')])); }
+const lbN = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+function lbPagesView(list) {
+  const sub = x => { const td = pageTodos(x.p.id), dn = td.filter(b => b.checked).length; return (x.c.data.linked ? 'Linked · ' : '') + 'Edited ' + (x.p.updatedAt ? wsWhen(x.p.updatedAt) : '—') + (td.length ? ` · ${dn}/${td.length} done` : ''); };
+  const ic = p => p.icon ? h('span', { class: 'lb-ic' }, p.icon) : lbIco('page');
+  if (lbView('pages') === 'tiles') return h('div', { class: 'lb-gr' }, ...list.map(x => lbTile(lbPvPage(x.p), ic(x.p), x.p.title || 'Untitled page', sub(x), () => wsOpenPage(x.p.id))));
+  return h('div', { class: 'lb-tb' }, ...list.map(x => h('button', { class: 'lb-rw', onclick: () => wsOpenPage(x.p.id) }, ic(x.p), h('b', null, x.p.title || 'Untitled page'), h('small', null, sub(x)))));
+}
+/* a tile opens the full editor; "All notes" goes back to the tiles */
+function lbWrap(tab, sel, tiles, full, back) {
+  return function (key) {
+    if (!wsBoardId(key) || lbView(tab) !== 'tiles') { const el = full(key), hd = el.querySelector('.wsp-nhead'); if (hd) hd.after(lbSwitch(tab)); return el; }
+    if (sel()[key] && lbUI.seen[tab][key] !== sel()[key]) lbUI.open[tab] = key; lbUI.seen[tab][key] = sel()[key];
+    if (lbUI.open[tab] !== key) return tiles(key);
+    const el = full(key), hd = el.querySelector('.wsp-nhead'); if (hd) hd.before(h('button', { class: 'lb-bk', onclick: () => { lbUI.open[tab] = null; hbRender(); } }, lbIco('tiles', 14), back)); return el;
+  };
+}
+{ const _ts = wsTabSet; wsTabSet = function () { lbUI.open.notes = lbUI.open.dbs = null; return _ts.apply(this, arguments); }; }
+wsNotesTab = lbWrap('notes', () => wsUI.note, key => {
+  const all = wsNoteCards(key), q = (wsUI.nq || '').trim().toLowerCase(), list = all.filter(c => !q || (wsNoteTitle(c) + ' ' + wsNoteText(c)).toLowerCase().includes(q));
+  const s = h('input', { class: 'hb-search', type: 'search', placeholder: 'Search notes', 'aria-label': 'Search notes', value: wsUI.nq || '' }); s.addEventListener('input', () => { wsUI.nq = s.value; const pos = s.selectionStart; hbRender(); const n = $('.lb-notes .hb-search'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } });
+  return h('div', { class: 'wsp-stack lb-notes' }, wsHead('Notes', 'Quick note cards on this board', h('div', { class: 'hb-row' }, s, lbSwitch('notes'), hbBtn('+ New note', () => wsAddNote(key), 'hb-solid'))),
+    list.length ? h('div', { class: 'lb-gr' }, ...list.map(c => { const t = wsNoteTitle(c), ls = wsLines(c.data.html); if (!(c.data.title || '').trim()) ls.shift(); return lbTile(h('span', { class: 'lb-pv', style: c.color ? { '--nc': c.color } : null }, ...(ls.length ? lbLines(ls.slice(0, 6).map(l => [l])) : [h('span', { class: 'lb-ln' }, t)])), lbIco('note'), t, c.updatedAt ? 'Edited ' + wsWhen(c.updatedAt) : 'Note', () => { wsUI.note[key] = c.id; lbUI.seen.notes[key] = c.id; lbUI.open.notes = key; hbRender(); }, { 'data-nid': c.id }); }))
+      : wsCard('', h('p', { class: 'wsp-none' }, q ? 'No notes match.' : 'No notes yet. Notes are quick cards on the board; pages are for finished guides.')));
+}, wsNotesTab, 'All notes');
+{ const _db = wsDbsTab, full = _db; wsDbsTab = lbWrap('dbs', () => wsUI.db, key => {
+  const list = wsDbCards(key), pick = c => { wsUI.db[key] = c.id; lbUI.seen.dbs[key] = c.id; lbUI.open.dbs = key; hbRender(); }, go = () => { const c = wsAddCard(key, 'database'); if (c) { toast('Database added to the board'); pick(c); } };
+  const link = hbBtn('Link an existing database', e => { e.stopPropagation(); const ds = liveDbs().filter(d => !list.some(c => c.data.dbId === d.id)); if (!ds.length) return toast('No other databases to link'); showMenuAt(e.currentTarget, ds.map(d => ({ label: d.title || 'Untitled database', fn: () => { const c = wsAddCard(key, 'database', { dbId: d.id, linked: true }); if (c) hbRender(); } }))); });
+  return h('div', { class: 'wsp-stack lb-dbs' }, wsHead('Databases', 'Anything with rows and fields', h('div', { class: 'hb-row' }, lbSwitch('dbs'), link, hbBtn('+ New database', go, 'hb-solid'))),
+    list.length ? h('div', { class: 'lb-gr' }, ...list.map(c => { const d = ST.dbs[c.data.dbId]; return lbTile(lbPvDb(d), d.icon ? h('span', { class: 'lb-ic' }, d.icon) : lbIco('db'), d.title || 'Untitled database', lbN(dbRows(d).length, 'row') + (c.data.linked ? ' · linked' : ''), () => pick(c)); })) : wsCard('', h('p', { class: 'wsp-none' }, 'No databases yet. Track people, meetings, feedback or anything with rows and fields.')));
+}, full, 'All databases'); }
+
+/* ---- search: shows the project, can stay inside it ---- */
+{ const _fc = fxCollect; fxCollect = function (q) { const R = _fc.apply(this, arguments);
+  for (const r of R) {
+    const at = r.at0 || (r.key && r.type !== 'journal' ? r.key : null); r.home = at ? lbHome(at, !!r.at0) : null;
+    const nm = r.home && refInfo(r.home).title; if (nm && !(r.meta || '').includes(nm)) r.meta = (r.meta ? r.meta + ' · ' : '') + 'in ' + nm;
+    if (r.home && lbIsWs(r.home)) {
+      if (r.type === 'pages' || (r.key && r.key[0] === 'd' && r.type === 'boards')) r.open = () => lbOpen(r.key);
+      else if (r.card && r.card.type === 'note' && r.card.boardId === wsBoardId(r.home) && !r.card.unsorted) r.open = () => { closePageView(); wsUI.note[r.home] = r.card.id; lbUI.seen.notes[r.home] = null; wsOpen(r.home, null, 'notes'); };
+    }
+  } return R; }; }
+function lbScoped(all) { const s = lbUI.scope; if (!s) return all; return all.filter(r => { let k = r.key === s ? s : r.home, n = 0; while (k && n++ < 6) { if (k === s) return true; k = lbHome(k) || (paraKindOf(k) === 'projects' ? pjArea(k) : null); if (k === r.key) break; } return r.type === 'projects' && r.key && pjArea(r.key) === s; }); }
+{ const _fd = fxDraw; fxDraw = function () { const r = _fd.apply(this, arguments), P = SRCH.panel; if (!P) return r;
+  const k = lbUI.here, chips = P.querySelector('.gs-chips'); if (k && refExists(k) && SRCH.q.trim()) { const on = lbUI.scope === k; chips.prepend(h('button', { type: 'button', class: 'gs-chip lb-sc' + (on ? ' on' : ''), 'aria-pressed': String(on), title: 'Search only ' + refInfo(k).title, onmousedown: e => e.preventDefault(), onclick: () => { lbUI.scope = on ? null : k; SRCH.sel = 0; fxDraw(); SRCH.inp && SRCH.inp.focus(); } }, 'In ' + refInfo(k).title)); if (on) { const c = P.querySelector('.gs-count'); if (c) c.textContent = c.textContent.replace('Everything', refInfo(k).title); } }
+  return r; }; }
+{ const _fo = fxOpen; fxOpen = function (inp) { if (!(SRCH.panel && SRCH.inp === inp)) { lbUI.here = lbHere(); lbUI.scope = null; } return _fo.apply(this, arguments); }; }
+/* a new page goes where you are, or to Capture */
+const lbDestName = () => { const k = SRCH.panel ? lbUI.here : lbHere(); return k && wsBoardId(k) ? refInfo(k).title : 'Capture'; };
+{ const _np = fxNewPage; fxNewPage = function (title) { const k = SRCH.panel ? lbUI.here : lbHere(); if (!k || !refExists(k) || !wsBoardId(k)) return _np.apply(this, arguments);
+  fxClose(); const c = wsAddCard('b:' + wsBoardId(k), 'page'); if (!c) return _np.apply(this, arguments); const p = ST.pages[c.data.pageId]; p.title = String(title || '').trim() || 'Untitled'; p.updatedAt = now(); if (tagOn().length) p.tags = [...tagOn()]; save(); lbOpen('p:' + p.id); toast('New page in ' + refInfo(k).title); }; }
+
+/* ---- sidebar ---- */
+fdSections = function () { fdState(); return []; }; /* lbSbList draws these now */
+const LB_LIST = { boards: ['Boards', 'board'], pages: ['Pages', 'page'], dbs: ['Databases', 'db'] };
+const lbSbOpen = k => !!(ST.settings.sbLists || {})[k];
+const lbSbSet = k => { (ST.settings.sbLists = ST.settings.sbLists || {})[k] = !lbSbOpen(k); save(); renderSidebar(); };
+const lbDone = () => { if (isMobileSb()) toggleSidebar(false); };
+const lbUpd = k => { const o = fdObj(k); return (o && (o.updatedAt || o.createdAt)) || 0; };
+function lbKeys(kind) {
+  return (kind === 'boards' ? Object.values(ST.boards).filter(b => b.id !== ST.rootId && b.id !== ST.settings.journalBoard && b.id !== (nvInbox() || {}).id && boardIsLive(b.id)).map(b => 'b:' + b.id) : kind === 'pages' ? Object.values(ST.pages || {}).filter(p => !p.journal && !(p.parent && p.parent.t === 'db') && pageIsLive(p.id)).map(p => 'p:' + p.id) : liveDbs().map(d => 'd:' + d.id))
+    .filter(k => { const c = ctxOn(); if (!c) return true; const hm = lbHome(k, true), x = hm && ctxOf(hm); return !x || x === c; });
+}
+function lbDrop(el, key) { /* drop a page, board or database on a project to file it */
+  el.addEventListener('dragover', e => { if (!S.fdDrag || !S.fdDrag.item || S.fdDrag.item === key) return; e.preventDefault(); e.stopPropagation(); el.classList.add('fd-over'); });
+  el.addEventListener('dragleave', () => el.classList.remove('fd-over'));
+  el.addEventListener('drop', e => { const d = S.fdDrag; el.classList.remove('fd-over'); if (!d || !d.item) return; e.preventDefault(); e.stopPropagation(); S.fdDrag = null; lbFile(d.item, key); });
+}
+function lbMenu(e, el, key) { e.preventDefault(); const r = el.getBoundingClientRect(), k = key[0], id = key.slice(2), filed = lbIsWs(key);
+  showMenu(e.clientX || r.left, e.clientY || r.bottom, [{ label: 'Open', fn: () => lbOpen(key) }, k === 'd' ? null : { label: 'Open in new tab', fn: () => openInNewTab(k === 'b' ? { t: 'board', id } : { t: 'page', id }) }, { label: isFav(key) ? 'Unpin' : 'Pin to the sidebar', fn: () => toggleFav(key) }, filed || key === 'b:' + ST.rootId ? null : { label: 'File to…', fn: () => setTimeout(() => lbPick(el, key), 0) }, filed ? null : { label: 'Move to folder…', fn: () => setTimeout(() => fdMoveMenu(el, key), 0) }].filter(Boolean)); }
+const lbCur = key => (hbOpen() === 'ws' && wsUI.key === key) || (wsUI.boardMode === key && !hbOpen()) || (key[0] === 'b' ? S.boardId === key.slice(2) && !$('.pv-wrap,.tasksview,.dashview,.dbfull') : key[0] === 'p' && !!$('.pv-wrap') && S.pageId === key.slice(2));
+function lbRow(key) {
+  const t = refInfo(key).title || 'Untitled', b = h('button', { class: 'lb-k' + (lbCur(key) ? ' on' : ''), title: t + ' · ' + lbWhere(key), 'data-key': key, 'aria-current': lbCur(key) ? 'page' : null, onclick: e => { lbOpen(key, e); lbDone(); } }, h('span', null, t), h('i', null, lbWhere(key)));
+  b.addEventListener('contextmenu', e => lbMenu(e, b, key)); b.draggable = true;
+  b.addEventListener('dragstart', e => { S.fdDrag = { item: key }; e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', key); } catch (_) { } }); b.addEventListener('dragend', () => { S.fdDrag = null; $$('.fd-over').forEach(x => x.classList.remove('fd-over')); });
+  return b;
+}
+function lbNew(kind) {
+  const here = lbHere(), bid = (here && wsBoardId(here)) || (kind === 'dbs' && (ensureInbox(), nvInbox() || {}).id) || ST.rootId;
+  if (kind === 'pages') return fxNewPage('');
+  checkpoint(); const c = kind === 'boards' ? boardCardFor(createBoardIn(bid, 'New board').id) : (() => { const prev = S.boardId, p = openSpot(bid); S.boardId = bid; const x = newCard('database', p.x, p.y); S.boardId = prev; return x; })();
+  save(); renderBoard(); lbM = null; if (c) lbOpen(kind === 'boards' ? 'b:' + c.data.boardId : 'd:' + c.data.dbId); toast(`New ${kind === 'boards' ? 'board' : 'database'} in ${here ? refInfo(here).title : kind === 'boards' ? 'Capture → Not in a project' : 'Capture'}`);
+}
+function lbSbList(kind) {
+  const [label, ic] = LB_LIST[kind], open = lbSbOpen(kind), keys = lbKeys(kind), one = label.slice(0, -1).toLowerCase();
+  const head = h('div', { class: 'hb-sbrow lb-lh' }, h('button', { class: 'sb-item lb-tg', title: `${label} (${keys.length})`, 'aria-expanded': String(open), onclick: () => lbSbSet(kind) }, h('span', { class: 'sb-ic' }, lbIco(ic)), h('span', { class: 'sb-lab' }, label), h('span', { class: 'nv-n' }, String(keys.length))),
+    h('button', { class: 'lb-add', title: 'New ' + one, 'aria-label': 'New ' + one, onclick: () => { lbNew(kind); lbDone(); } }, '+'), h('button', { class: 'hb-chev' + (open ? ' open' : ''), 'aria-label': (open ? 'Collapse ' : 'Expand ') + label, onclick: () => lbSbSet(kind) }, '›'));
+  if (!open) return [head];
+  const fk = kind === 'boards' ? 'b' : 'p', flat = keys.filter(k => kind === 'dbs' || !fdFolderOf(k)).sort((a, b) => lbIsWs(a) - lbIsWs(b) || lbUpd(b) - lbUpd(a)), cap = lbUI.more[kind] ? 1e9 : 8;
+  const folders = kind === 'dbs' ? [] : fdFolderRows(fk, null, 0, fdTree(fk));
+  return [head, h('div', { class: 'lb-ks' }, kind === 'boards' ? lbRow('b:' + ST.rootId) : null, ...folders, ...flat.slice(0, cap).map(lbRow),
+    !flat.length && !folders.length && kind !== 'boards' ? h('p', { class: 'lb-no' }, `No ${label.toLowerCase()} yet`) : null,
+    flat.length > 8 ? h('button', { class: 'lb-km', onclick: () => { lbUI.more[kind] = !lbUI.more[kind]; renderSidebar(); } }, lbUI.more[kind] ? 'Show fewer' : `Show ${flat.length - 8} more`) : null)];
+}
+function lbRecents() {
+  const ok = k => nvItems('projects').includes(k) && pjStatus(k) !== 'done' && ctxKeepKey(k, 'projects'), rec = (ST.settings.recentItems || []).filter(k => refExists(k) && ok(k)), rest = nvItems('projects').filter(k => ok(k) && !rec.includes(k)).sort((a, b) => lbUpd(b) - lbUpd(a));
+  return [...rec, ...rest].slice(0, 3);
+}
+function lbPinned(key) {
+  const kd = paraKindOf(key), t = refInfo(key).title, row = h('div', { class: 'lb-pin' }, h('button', { class: 'sb-item' + (lbCur(key) ? ' on' : ''), 'data-key': key, title: t, 'aria-current': lbCur(key) ? 'page' : null, onclick: e => { lbOpen(key, e); lbDone(); } }, h('span', { class: 'sb-ic', html: kd ? nvIcon(kd) : null }, kd ? null : lbIco({ b: 'board', p: 'page', d: 'db' }[key[0]])), h('span', { class: 'sb-lab' }, t)), h('button', { class: 'nv-x', title: 'Unpin', 'aria-label': 'Unpin ' + t, onclick: () => toggleFav(key) }, '×'));
+  row.addEventListener('contextmenu', e => lbMenu(e, row, key)); if (kd) lbDrop(row, key); return row;
+}
+function lbSidebar() {
+  const dyn = $('#sbDyn'); if (!dyn || !ST) return; const prim = dyn.querySelector('.sb-primary'), find = dyn.querySelector('.sb-findtop'), bar = dyn.querySelector('.ctx-bar'); if (!prim || !find) return;
+  const nv = k => dyn.querySelector(`.sb-item[data-nv="${k}"]`), lab = l => [...dyn.querySelectorAll('.sb-item')].find(b => (b.querySelector('.sb-lab')?.textContent || '').trim() === l);
+  const q = [nv('today'), lab('Tasks'), nv('capture')].filter(Boolean), tools = [nv('people') || lab('People'), nv('plan'), lab('Focus'), nv('habits'), nv('journal'), nv('review'), nv('map') || lab('Map')].filter(Boolean);
+  const cats = NV_PARA.flatMap(k => { const b = nv(k); if (!b) return []; const row = b.closest('.hb-sbrow') || b, kids = row.nextElementSibling; const out = [row]; if (kids && kids.classList.contains('nv-kids')) { if (!kids.classList.contains('nv-pinned')) { kids.querySelectorAll('.nv-kid').forEach(x => { if (k === 'projects' || k === 'areas') { lbDrop(x, x.dataset.key); const key = x.dataset.key, o = x.querySelector('.nv-open'); x.addEventListener('contextmenu', e => lbMenu(e, x, key)); if (o && isFav(key)) o.append(lbIco('pin', 11)); } }); out.push(kids); } } return out; });
+  const rec = lbRecents(), favs = (ST.settings.favs || []).filter(refExists).sort((a, b) => !!paraKindOf(b) - !!paraKindOf(a)), tOpen = lbSbOpen('tools'), tOn = tools.some(b => b.classList.contains('on')), st = ST.settings;
+  const recEl = rec.length && st.showRecent !== false ? h('div', { class: 'sb-sec lb-rs' }, h('div', { class: 'sb-h' }, 'Recent projects'), h('div', { class: 'lb-rec' }, ...rec.map(k => { const inf = refInfo(k), ts = pdTasks(k), dn = ts.filter(e => e.col === 'done').length, du = pjDue(k), b = h('button', { class: lbCur(k) ? 'on' : '', 'data-key': k, title: inf.title, 'aria-current': lbCur(k) ? 'page' : null, style: { '--c': hbColor(k, inf) }, onclick: e => { lbOpen(k, e); lbDone(); } }, h('span', null, h('b', null, inf.title), h('small', { class: du && du.late ? 'late' : '' }, du ? du.text : 'No deadline')), ts.length ? h('em', { title: `${dn} of ${ts.length} tasks done` }, `${dn}/${ts.length}`) : null); b.addEventListener('contextmenu', e => lbMenu(e, b, k)); lbDrop(b, k); return b; }))) : null;
+  const pinEl = st.showFavs === false ? null : h('div', { class: 'sb-sec lb-ps' }, h('div', { class: 'sb-h' }, 'Pinned'), ...(favs.length ? favs.map(lbPinned) : [h('p', { class: 'lb-no' }, 'Right-click a project or area to pin it')]));
+  const toolsEl = h('div', { class: 'sb-sec lb-ln-t' }, h('div', { class: 'hb-sbrow' }, h('button', { class: 'sb-item lb-tg' + (tOn && !tOpen ? ' on' : ''), title: 'Tools', 'aria-expanded': String(tOpen), onclick: () => lbSbSet('tools') }, h('span', { class: 'sb-ic' }, lbIco('tools')), h('span', { class: 'sb-lab' }, 'Tools')), h('button', { class: 'hb-chev' + (tOpen ? ' open' : ''), 'aria-label': (tOpen ? 'Collapse' : 'Expand') + ' Tools', onclick: () => lbSbSet('tools') }, '›')), tOpen ? h('div', { class: 'lb-tl' }, ...tools) : null);
+  prim.replaceChildren(...q); prim.className = 'sb-sec sb-primary lb-q';
+  dyn.replaceChildren(...[bar, find, prim, recEl, pinEl, h('div', { class: 'sb-sec lb-ln-t lb-cats' }, ...cats), h('div', { class: 'sb-sec lb-ln-t lb-lists' }, ...Object.keys(LB_LIST).flatMap(lbSbList)), toolsEl].filter(Boolean));
+}
+{ const _rs = renderSidebar; renderSidebar = function () { const sc = $('#sidebar .sb-scroll') || $('#sbDyn'), y = sc ? sc.scrollTop : 0, foc = document.activeElement && document.activeElement.closest && document.activeElement.closest('#sbDyn') ? [document.activeElement.className.split(' ')[0], document.activeElement.title] : null;
+  const r = _rs.apply(this, arguments); lbM = null; try { lbSidebar(); } catch (e) { console.warn('sidebar', e); }
+  if (sc) sc.scrollTop = y; if (foc && foc[1] && document.activeElement === document.body) [...$$('#sbDyn button')].find(b => b.title === foc[1] && b.classList.contains(foc[0]))?.focus({ preventScroll: true }); return r; }; }
+/* narrow screens: keep the open tab in view */
+{ const _hr = hbRender; hbRender = function () { const r = _hr.apply(this, arguments); if (hbOpen() === 'ws' && innerWidth < 1000) requestAnimationFrame(() => { const b = $('.dashview .wsp-tabs'), t = b && b.querySelector('[aria-selected=true]'); if (t && b.scrollWidth > b.clientWidth) b.scrollLeft = t.offsetLeft - b.offsetLeft - (b.clientWidth - t.offsetWidth) / 2; }); return r; }; }
 
 init().then(() => { try { tagUpgrade41(); } catch (_) { } const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });
