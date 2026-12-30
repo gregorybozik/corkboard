@@ -24283,3 +24283,249 @@ function fsUi() { const l = $('#fsLine'); if (l) l.textContent = fsStatus(); if 
 { const _m = syMerge; syMerge = function (base, a, b, aNew) { const cv = x => x === 0 || (x && typeof x === 'object' && 'dim' in x && 'y' in x && !('id' in x)); if (cv(a) && cv(b)) return { v: aNew && base !== undefined ? a : b, lost: true }; return _m.apply(this, arguments); }; }
 
 init().then(() => { try { tagUpgrade41(); } catch (_) { } const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });
+
+/* ===================== Release 62: the project page (health, tiles, waiting on, decisions) ===================== */
+const PJ = { w: 1200, open: {}, f: {}, all: {} };
+const PJ_H = { ok: 'On track', risk: 'At risk', off: 'Off track' };
+const pjDay = d => parseYmd(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(d.slice(0, 4) !== todayStr().slice(0, 4) && Math.abs(pjGap(d)) > 300 ? { year: 'numeric' } : {}) });
+const pjGap = d => Math.round((parseYmd(todayStr()) - parseYmd(d)) / 864e5); /* days since; negative = still ahead */
+const pjN = (n, a, b) => `${n} ${n === 1 ? a : b || a + 's'}`;
+const pjQ = s => { s = String(s || '').trim(); return `“${s.length > 60 ? s.slice(0, 58).trim() + '…' : s}”`; };
+
+/* ---- is it on track? ---- */
+function pjPace(key, ts) {
+  const m = paraGet(key), t = todayStr(); ts = ts || pdTasks(key);
+  if (!m.start || !m.deadline || m.deadline <= m.start || ts.length < 4 || t < m.start) return null;
+  const done = Math.round(ts.filter(e => e.col === 'done').length / ts.length * 100), used = Math.min(100, Math.round((parseYmd(t) - parseYmd(m.start)) / (parseYmd(m.deadline) - parseYmd(m.start)) * 100));
+  return { done, used, gap: done - used, text: done - used <= -10 ? 'behind pace' : done - used >= 5 ? 'ahead of pace' : 'on pace' };
+}
+function pjHolds(e, ts) { return ts.filter(x => x.col !== 'done' && x.key !== e.key && x.it && (x.it.blockedBy || []).includes(e.key)); }
+const pjMile = key => paraGoals(key).filter(g => !g.done && !g.cancelled && g.date).sort((a, b) => a.date.localeCompare(b.date))[0] || null;
+function pjAuto(key, ts) {
+  ts = ts || pdTasks(key); const du = pjDue(key), t = todayStr();
+  if (du && du.late) return { level: 'off', why: `The deadline was ${pjN(-du.n, 'day')} ago.` };
+  const miss = paraGoals(key).filter(g => !g.done && !g.cancelled && g.date && g.date < t).sort((a, b) => a.date.localeCompare(b.date));
+  if (miss.length) return { level: 'off', why: `${pjQ(miss[0].title)} was due ${pjDay(miss[0].date)}${miss.length > 1 ? `, and ${pjN(miss.length - 1, 'more milestone')} ${miss.length === 2 ? 'is' : 'are'} late` : ''}.` };
+  const late = ts.filter(entryLate).sort((a, b) => a.due.localeCompare(b.due)), w = late[0];
+  if (w && pjGap(w.due) > 3) {
+    const hold = pjHolds(w, ts), more = late.length - 1;
+    return { level: 'risk', why: `${pjQ(w.text)} is ${pjN(pjGap(w.due), 'day')} late${hold.length ? ` and holds up ${hold.length === 1 ? pjQ(hold[0].text) : hold.length + ' tasks'}` : more ? `, and ${pjN(more, 'more task')} ${more === 1 ? 'is' : 'are'} late` : ''}.` };
+  }
+  const p = pjPace(key, ts);
+  if (p && p.gap <= -10) return { level: 'risk', why: `${p.done}% of tasks are done with ${p.used}% of the time used.` };
+  if (w) return { level: 'ok', why: `${pjN(late.length, 'task')} ${late.length === 1 ? 'is' : 'are'} a little late.` };
+  return { level: 'ok', why: !ts.length ? 'No tasks yet.' : ts.every(e => e.col === 'done') ? 'Every task is done.' : p ? `Nothing is late, and work is ${p.text}.` : 'Nothing is late.' };
+}
+function pjHealth(key, ts) {
+  const st = pjStatus(key); if (st !== 'active') return { level: 'none', text: PJ_STATUS[st], why: '' };
+  const o = paraGet(key).health; if (o && PJ_H[o.mode]) return { level: o.mode, text: PJ_H[o.mode], why: o.reason || '', set: o.at || 0 };
+  const a = pjAuto(key, ts); return { ...a, text: PJ_H[a.level] };
+}
+function pjHealthPop(btn, key) {
+  if (pjStatus(key) !== 'active') return wsEdit(key);
+  closeTransient(); const cur = paraGet(key).health || {}, auto = pjAuto(key); let mode = PJ_H[cur.mode] ? cur.mode : 'auto';
+  const why = h('input', { class: 'tm-input', 'aria-label': 'Reason', placeholder: 'Why? (optional)', maxlength: '160' }); why.value = cur.reason || '';
+  const seg = h('div', { class: 'pj2-seg', role: 'group', 'aria-label': 'Status' }), note = h('p', { class: 'muted' }), wl = h('label', { class: 'pj2-fl' }, h('span', null, 'Reason'), why);
+  const paint = () => { seg.replaceChildren(...[['auto', 'Automatic'], ...Object.entries(PJ_H)].map(([k, l]) => h('button', { type: 'button', class: mode === k ? 'on' : '', 'aria-pressed': String(mode === k), onclick: ev => { ev.stopPropagation(); mode = k; paint(); seg.querySelector('.on').focus(); } }, l)));
+    wl.hidden = mode === 'auto'; note.textContent = mode === 'auto' ? `Right now: ${PJ_H[auto.level]}. ${auto.why}` : 'This stays until you change it or pick Automatic.'; };
+  const ok = () => { checkpoint(); const m = paraSet(key); if (mode === 'auto') delete m.health; else m.health = { mode, reason: why.value.trim(), at: now() }; save(); closeTransient(); hbRender(); };
+  why.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') ok(); if (e.key === 'Escape') closeTransient(); });
+  paint(); const p = h('div', { class: 'pop pj2-hp', role: 'dialog', 'aria-label': 'Project status' }, seg, note, wl, h('div', { class: 'ai-actions' }, h('button', { class: 'btn primary', onclick: ok }, 'Save'), h('button', { class: 'btn', onclick: () => closeTransient() }, 'Cancel')));
+  document.body.append(p); const r = btn.getBoundingClientRect(); placeEl(p, r.left, r.bottom + 6); setTimeout(() => seg.querySelector('.on')?.focus(), 0);
+}
+
+/* ---- waiting on, and decisions ---- */
+const pjWait = key => paraGet(key).waiting || [];
+const pjDec = key => paraGet(key).decisions || [];
+const pjWho = w => (w.personId && (personById(w.personId) || {}).name) || w.who || 'Someone';
+function pjDlg(title, fields, onSave, onDel) {
+  let bg; const go = () => { if (onSave() === false) return; bg.remove(); hbRender(); };
+  bg = modal([h('h3', null, title), ...fields.map(([l, el]) => h('label', { class: 'pj2-fl' }, h('span', null, l), el)),
+    h('div', { class: 'ai-actions' }, h('button', { class: 'btn primary', onclick: go }, 'Save'), h('button', { class: 'btn', onclick: () => bg.remove() }, 'Cancel'), onDel ? h('span', { class: 'hb-gap' }) : null, onDel ? h('button', { class: 'btn danger', onclick: () => { onDel(); bg.remove(); hbRender(); toast('Deleted', 5000, { action: { label: 'Undo', fn: () => undo() } }); } }, 'Delete') : null)]);
+  const m = bg.querySelector('.modal'); m.classList.add('pj2-dlg'); m.setAttribute('role', 'dialog'); m.setAttribute('aria-modal', 'true'); m.setAttribute('aria-label', title);
+  m.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); bg.remove(); } else if (e.key === 'Enter' && e.target.matches('input')) { e.preventDefault(); e.stopPropagation(); go(); } });
+  fields[0][1].focus();
+}
+const pjIn = (v, ph, type) => { const i = h('input', { class: 'tm-input', type: type || 'text', placeholder: ph || '' }); i.value = v || ''; return i; };
+function pjPeopleIn(v, ph) { const i = pjIn(v, ph); i.setAttribute('list', 'pj2-ppl'); $('#pj2-ppl')?.remove(); document.body.append(h('datalist', { id: 'pj2-ppl' }, ...peopleList().filter(p => !p.archived).map(p => h('option', { value: p.name })))); return i; }
+const pjPid = n => (peopleList().find(p => p.name.trim().toLowerCase() === n.trim().toLowerCase()) || {}).id || null;
+function pjWaitDlg(key, w) {
+  const who = pjPeopleIn(w && pjWho(w), 'A person or a team, such as Legal'), what = pjIn(w && w.what, 'What do you need from them?'), since = pjIn(w ? w.since : todayStr(), '', 'date');
+  pjDlg(w ? 'Waiting on' : 'Add who you’re waiting on', [['Who', who], ['What', what], ['Since', since]], () => {
+    const n = who.value.trim(), x = what.value.trim(); if (!n) { who.focus(); return false; } if (!x) { what.focus(); return false; }
+    checkpoint(); const m = paraSet(key), v = { who: n, personId: pjPid(n), what: x, since: since.value || todayStr() };
+    m.waiting = m.waiting || []; const y = w && m.waiting.find(z => z.id === w.id); if (y) Object.assign(y, v); else m.waiting.push({ id: uid(), ...v, doneAt: null }); save();
+  }, w ? () => { checkpoint(); const m = paraSet(key); m.waiting = (m.waiting || []).filter(z => z.id !== w.id); save(); } : null);
+}
+function pjDecDlg(key, d) {
+  const text = pjIn(d && d.text, 'What was agreed?'), by = pjPeopleIn(d && d.by, 'Who made the call?'), date = pjIn(d ? d.date : todayStr(), '', 'date');
+  pjDlg(d ? 'Decision' : 'Add a decision', [['Decision', text], ['Made by', by], ['Date', date]], () => {
+    const x = text.value.trim(); if (!x) { text.focus(); return false; }
+    checkpoint(); const m = paraSet(key), v = { text: x, by: by.value.trim(), date: date.value || todayStr() };
+    m.decisions = m.decisions || []; const y = d && m.decisions.find(z => z.id === d.id); if (y) Object.assign(y, v); else m.decisions.push({ id: uid(), at: now(), ...v }); save();
+  }, d ? () => { checkpoint(); const m = paraSet(key); m.decisions = (m.decisions || []).filter(z => z.id !== d.id); save(); } : null);
+}
+
+/* ---- pieces ---- */
+const pjBtn = (label, fn, ico, fk) => h('button', { class: 'pj2-b', 'data-fk': fk || label, onclick: fn }, ico ? wsIco(ico, 13) : null, label);
+const pjSec = (id, title, sub, btn, ...kids) => h('section', { class: 'pj2-s', 'data-sec': id, 'aria-label': title }, h('header', null, h('div', null, h('h2', null, title), sub ? h('p', null, sub) : null), btn || null), kids.some(Boolean) ? h('div', { class: 'pj2-p' }, ...kids) : null);
+const pjHead = (cls, ...l) => h('div', { class: 'pj2-r pj2-hd ' + cls, 'aria-hidden': 'true' }, ...l.map(x => h('span', null, x)));
+function pjJump(id) { const el = $(`.ws.pj2 [data-sec="${id}"]`), sc = el && el.closest('.hb-scroll'); if (!el) return; const top = el.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop - 64; sc.scrollTo({ top, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); }
+function pjFold(key, id, title, sum, make) {
+  const o = PJ.open[key] = PJ.open[key] || {}, d = h('details', { class: 'pj2-d', 'data-sec': id }, h('summary', { 'data-fk': 'fold-' + id }, wsIco('chev', 14), h('span', null, title), h('span', { class: 'hb-gap' }), h('em', null, sum || '')));
+  const fill = () => { if (d.children.length < 2) d.append(h('div', { class: 'pj2-in' }, make())); };
+  if (o[id]) { d.open = true; fill(); }
+  d.addEventListener('toggle', () => { o[id] = d.open; if (d.open) fill(); }); return d;
+}
+const pjFilter = (key, f, jump) => { PJ.f[key] = PJ.f[key] === f ? null : f; hbRender(); if (jump) pjJump('tasks'); };
+
+function pjTiles(key) {
+  const ts = pdTasks(key), done = ts.filter(e => e.col === 'done').length, p = pjPace(key, ts), g = pjMile(key), late = ts.filter(entryLate).sort((a, b) => a.due.localeCompare(b.due)), wait = pjWait(key).filter(w => !w.doneAt).sort((a, b) => a.since.localeCompare(b.since)), wk = paraTime(key, 'week'), all = paraTime(key, 'all'), f = PJ.f[key];
+  const n = g ? -pjGap(g.date) : 0, long = wait.length ? Math.max(0, pjGap(wait[0].since)) : 0, goals = paraGoals(key).filter(x => !x.cancelled);
+  const tile = (id, label, big, sub, tone, fn, on) => h('button', { class: 'pj2-t' + (on ? ' on' : ''), 'data-tile': id, 'data-fk': 'tile-' + id, 'aria-pressed': on == null ? null : String(!!on), onclick: fn }, h('span', null, label), h('b', { class: tone ? 'c-' + tone : null }, big), h('span', null, sub));
+  return h('div', { class: 'pj2-ts' },
+    tile('done', 'Tasks done', ts.length ? `${done} / ${ts.length}` : '0', !ts.length ? 'No tasks yet' : `${Math.round(done / ts.length * 100)}%${p ? ', ' + p.text : ''}`, !ts.length ? '' : p && p.gap <= -10 ? 'warn' : done ? 'ok' : '', () => pjFilter(key, 'done', true), f === 'done'),
+    tile('mile', 'Next milestone', g ? pjDay(g.date) : '—', g ? (n < 0 ? pjN(-n, 'day') + ' late' : n === 0 ? 'Today' : pjN(n, 'day') + ' left') : goals.length && goals.every(x => x.done) ? 'All goals done' : goals.length ? 'No goal has a date' : 'No goals yet', g && n < 0 ? 'bad' : g && n <= 3 ? 'warn' : '', () => { if (g) return pjJump('about'); wsTabSet(key, 'goals'); wsUI.focusGoal = true; hbRender(); }),
+    tile('late', 'Late', String(late.length), late.length ? 'Oldest due ' + pjDay(late[0].due) : 'Nothing overdue', late.length ? 'bad' : '', () => pjFilter(key, 'late', true), f === 'late'),
+    tile('wait', 'Waiting on', String(wait.length), wait.length ? 'Longest is ' + pjN(long, 'day') : 'Nobody', wait.length && long > 7 ? 'warn' : '', () => wait.length ? pjJump('waiting') : pjWaitDlg(key)),
+    tile('week', 'This week', fmtHM(wk >= 1 ? wk : 0), all >= 1 ? fmtHM(all) + ' total' : 'No time tracked yet', '', () => { (PJ.open[key] = PJ.open[key] || {}).time = true; hbRender(); pjJump('time'); }));
+}
+
+/* ---- tasks ---- */
+function pjOwners(e) {
+  if (e.kind === 'list') return (e.it && e.it.assignee) || [];
+  if (e.kind === 'row') { const pr = (e.db.schema || []).find(x => x.type === 'person'); return (pr && (e.row.values || {})[pr.id]) || []; }
+  return (e.b && e.b.assignee) || [];
+}
+function pjDone(key, e) {
+  const was = e.col === 'done'; entryMove(e.key, was ? 'todo' : 'done'); hbRender();
+  if (!was) toast('Completed', 5000, { action: { label: 'Undo', fn: () => { undo(); if (hbOpen() === 'ws') hbRender(); } } });
+}
+function pjFocusBtn(e) {
+  if (FT().active) return h('button', { class: 'pj2-go', 'data-fk': 'go', onclick: () => openFocusView() }, 'Timer running');
+  return h('button', { class: 'pj2-go', 'data-fk': 'go', onclick: () => { fx.mode = 'focus'; fx.task = e.kind === 'list' ? e.key : null; fxStart(); hbRender(); toast('Focus started'); } }, wsIco('focus', 13), 'Start focus');
+}
+function pjTaskRow(key, e, first) {
+  const names = tkNames(key), r = tkRef(e), late = entryLate(e), imp = tkImp(e), ppl = pjOwners(e).map(personById).filter(Boolean), done = e.col === 'done';
+  const face = ppl.length ? [pplAv(ppl[0], 20), h('span', null, ppl[0].name.split(/\s+/)[0] + (ppl.length > 1 ? ` +${ppl.length - 1}` : ''))] : [h('span', { class: 'm' }, e.kind === 'list' ? 'Assign' : '—')];
+  const own = e.kind === 'list' && r ? h('button', { class: 'pj2-c', 'data-fk': 'own-' + e.key, title: ppl.map(p => p.name).join(', ') || 'Assign an owner', 'aria-label': 'Owner of ' + e.text + (ppl.length ? ': ' + ppl.map(p => p.name).join(', ') : ''), onclick: ev => peoplePop(ev.currentTarget, pjOwners(e), ids => { tkRef(e).set('assignee', ids); hbRender(); }) }, ...face) : h('span', { class: 'pj2-c st' }, ...face);
+  const sel = h('select', { 'data-fk': 'st-' + e.key, 'aria-label': 'Status of ' + e.text }, ...KB_COLS.map(([c, l]) => h('option', { value: c }, names[c] || l))); sel.value = e.col;
+  sel.addEventListener('change', () => { if (sel.value === 'done') pjDone(key, e); else { entryMove(e.key, sel.value); hbRender(); } });
+  const dt = e.due ? pjDay(e.due) + (late ? ', late' : '') : '';
+  const due = r && !r.noDate && !done ? h('button', { class: 'pj2-c' + (late ? ' c-bad' : ''), 'data-fk': 'due-' + e.key, 'aria-label': (e.due ? 'Change due date for ' : 'Add a due date to ') + e.text, onclick: ev => tkDatePop(ev.currentTarget, e) }, dt || h('span', { class: 'm' }, 'Set date')) : h('span', { class: 'pj2-c st' + (late ? ' c-bad' : ' m') }, dt || '—');
+  return h('div', { class: 'pj2-r t' + (first ? ' f1' : '') + (done ? ' dn' : ''), 'data-key': e.key },
+    h('button', { class: 'pj2-ck k-' + e.col + (done ? ' on' : ''), 'data-fk': 'ck-' + e.key, 'aria-label': (done ? 'Mark not done: ' : 'Mark done: ') + e.text, 'aria-pressed': String(done), onclick: () => pjDone(key, e) }),
+    h('button', { class: 'pj2-n', 'data-fk': 'tx-' + e.key, title: e.text, onclick: () => entryOpen(e) }, e.text), h('div', { class: 'ow' }, own), h('div', { class: 'sx' }, h('i', { class: 'pj2-dot k-' + e.col }), sel), h('div', { class: 'du' }, due),
+    first ? pjFocusBtn(e) : r ? h('button', { class: 'pj2-bm' + (imp ? ' on' : ''), 'data-fk': 'bm-' + e.key, 'aria-pressed': String(imp), title: imp ? 'Important. Click to remove the bookmark' : 'Mark as important', 'aria-label': 'Important: ' + e.text, html: TK_BM, onclick: () => { r.set('important', !imp); hbRender(); } }) : h('span'));
+}
+function pjTasksSec(key) {
+  const ts = pdTasks(key), names = tkNames(key), done = ts.filter(e => e.col === 'done').length, f = PJ.f[key], cnt = c => ts.filter(e => e.col === c).length, go = () => { wsTabSet(key, 'tasks'); if (wsUI.tf) wsUI.tf[key] = PJ.f[key] === 'late' ? 'overdue' : null; hbRender(); };
+  const add = key[0] === 'd' ? null : pjBtn('Task', ev => askText(ev.currentTarget, 'New task', '', v => { if (v && v.trim() && wsAddTask(key, v)) { PJ.f[key] = null; hbRender(); toast('Task added'); } }), 'plus', 'addtask');
+  if (!ts.length) return pjSec('tasks', 'Task breakdown', 'Nothing planned yet. Add the first task to start tracking.', add);
+  const w = { doing: 0, todo: 1, backlog: 2, done: 3 }, sort = (a, b) => (entryLate(b) ? 1 : 0) - (entryLate(a) ? 1 : 0) || (a.due || '9').localeCompare(b.due || '9') || w[a.col] - w[b.col];
+  let L = ts.filter(e => f === 'late' ? entryLate(e) : f ? e.col === f : e.col !== 'done'); L = f === 'done' ? L.sort((a, b) => (b.at || 0) - (a.at || 0)) : L.sort(sort);
+  const max = f ? 10 : 5, shown = L.slice(0, max), top = L.findIndex(e => e.col !== 'backlog' && e.col !== 'done');
+  const lab = f === 'late' ? 'Late tasks' : f ? (names[f] || KB_COLS.find(x => x[0] === f)[1]) : null;
+  return pjSec('tasks', 'Task breakdown', lab ? `Showing: ${lab}.` : `${done} of ${ts.length} done. Pick a status or a tile to filter.`, f ? pjBtn('Show next up', () => { PJ.f[key] = null; hbRender(); }, null, 'nextup') : add,
+    h('div', { class: 'pj2-bar', 'aria-hidden': 'true' }, ...['done', 'doing', 'todo', 'backlog'].filter(cnt).map(c => h('i', { class: 'k-' + c, style: { flexGrow: String(cnt(c)) } }))),
+    h('div', { class: 'pj2-cs' }, ...['done', 'doing', 'todo', 'backlog'].map(c => h('button', { class: f === c ? 'on' : '', 'data-fk': 'c-' + c, 'data-c': c, 'aria-pressed': String(f === c), onclick: () => pjFilter(key, c) }, h('span', null, h('i', { class: 'pj2-dot k-' + c }), names[c] || KB_COLS.find(x => x[0] === c)[1]), h('b', null, String(cnt(c))), h('em', null, Math.round(cnt(c) / ts.length * 100) + '%')))),
+    shown.length ? pjHead('t', '', 'Task', 'Owner', 'Status', 'Due', '') : null,
+    ...shown.map((e, i) => pjTaskRow(key, e, i === top)),
+    shown.length ? null : h('p', { class: 'pj2-no' }, f === 'late' ? 'Nothing is late.' : f ? 'Nothing here right now.' : 'Every task is done.'),
+    h('button', { class: 'pj2-ft', 'data-fk': 'alltasks', onclick: go }, L.length > max && f ? `Show all ${L.length} in Tasks` : `Show all ${ts.length === 1 ? 'tasks' : ts.length + ' tasks'}`));
+}
+
+/* ---- waiting on · about · decisions ---- */
+function pjWaitSec(key) {
+  const all = pjWait(key), open = all.filter(w => !w.doneAt).sort((a, b) => a.since.localeCompare(b.since)), got = all.filter(w => w.doneAt).sort((a, b) => b.doneAt - a.doneAt), show = PJ.all['w' + key], add = pjBtn('Add', () => pjWaitDlg(key), 'plus', 'addwait');
+  if (!all.length) return pjSec('waiting', 'Waiting on', 'Nobody owes you anything. Add someone when they do.', add);
+  const flip = w => { checkpoint(); const y = paraSet(key).waiting.find(z => z.id === w.id), was = !!y.doneAt; y.doneAt = was ? null : now(); save(); hbRender(); if (!was) toast('Marked as received', 5000, { action: { label: 'Undo', fn: () => undo() } }); };
+  const row = w => { const n = Math.max(0, pjGap(w.since)), d = !!w.doneAt; return h('div', { class: 'pj2-r w' + (d ? ' dn' : ''), 'data-id': w.id },
+    h('button', { class: 'pj2-ck k-backlog' + (d ? ' on k-done' : ''), 'data-fk': 'wk-' + w.id, 'aria-pressed': String(d), title: d ? 'Received. Click to reopen' : 'Mark as received', 'aria-label': `${d ? 'Reopen' : 'Mark as received'}: ${w.what}`, onclick: () => flip(w) }),
+    h('span', { class: 'wh' }, pjWho(w)), h('button', { class: 'pj2-n', 'data-fk': 'wx-' + w.id, onclick: () => pjWaitDlg(key, w) }, w.what), h('span', { class: 's2 m' }, pjDay(w.since)), h('span', { class: 'u' + (!d && n > 7 ? ' c-warn' : '') }, d ? 'Received' : n ? pjN(n, 'day') : 'Today')); };
+  return pjSec('waiting', 'Waiting on', 'People outside the task list who owe you something', add, open.length ? pjHead('w', '', 'Who', 'What', 'Since', 'Waiting') : null, ...open.map(row), open.length ? null : h('p', { class: 'pj2-no' }, 'Everything has come in.'),
+    ...(show ? got.map(row) : []), got.length ? h('button', { class: 'pj2-ft', 'data-fk': 'gotwait', onclick: () => { PJ.all['w' + key] = !show; hbRender(); } }, show ? 'Hide received' : `Show ${got.length} received`) : null);
+}
+function pjTimeline(key) {
+  const m = paraGet(key), t = todayStr(); if (!m.start || !m.deadline || m.deadline <= m.start) return null;
+  const span = parseYmd(m.deadline) - parseYmd(m.start), at = d => Math.max(0, Math.min(100, (parseYmd(d) - parseYmd(m.start)) / span * 100)), x = at(t), fin = pjStatus(key) === 'done';
+  const gs = paraGoals(key).filter(g => g.date && !g.cancelled);
+  return h('div', { class: 'pj2-tl' }, h('div', { class: 'tk' }, h('i', { style: { width: (fin ? 100 : x) + '%' }, class: fin || t > m.deadline || t < m.start ? 'nt' : '' }),
+    ...gs.map(g => h('button', { class: 'gm' + (g.done ? ' ok' : g.date < t ? ' bad' : ''), style: { left: at(g.date) + '%' }, title: `${g.title} · ${pjDay(g.date)}${g.done ? ' · done' : ''}`, 'aria-label': `Goal: ${g.title}, ${pjDay(g.date)}${g.done ? ', done' : ''}`, onclick: () => { wsTabSet(key, 'goals'); hbRender(); } }))),
+    h('div', { class: 'ax' }, h('span', { class: 'm' }, x < 14 && !fin && t >= m.start ? '' : pjDay(m.start)), !fin && t >= m.start && t <= m.deadline ? h('b', { style: { left: x + '%' }, class: x < 7 ? 'l' : x > 93 ? 'r' : '' }, 'Today') : null, h('span', { class: 'm' }, x > 86 && !fin && t <= m.deadline ? '' : pjDay(m.deadline))));
+}
+function pjAboutSec(key) {
+  const m = paraGet(key), g = pjMile(key), du = pjDue(key), area = pjArea(key), at = Math.max(hbStats(key).at || 0, ...wsActivity(key, 1).map(a => a.at)), quiet = at && pjStatus(key) === 'active' ? Math.floor((Date.now() - at) / 864e5) : 0;
+  const kv = (k, ...v) => h('div', { class: 'pj2-r kv' }, h('span', { class: 'm' }, k), h('span', null, ...v)), set = (l, f) => h('button', { class: 'pj2-lk', onclick: () => wsEdit(key, f) }, l);
+  return pjSec('about', 'About this project', 'Outcome and dates', pjBtn('Edit', () => wsEdit(key), 'edit'),
+    m.desc ? h('p', { class: 'pj2-tx' }, m.desc) : h('p', { class: 'pj2-tx m' }, 'No outcome yet. ', set('Describe what done looks like', 'line')), pjTimeline(key),
+    kv('Status', PJ_STATUS[pjStatus(key)]), kv('Next milestone', g ? `${g.title}, ${pjDay(g.date)}` : h('span', { class: 'm' }, 'None with a date')), kv('Deadline', du ? `${pjDay(du.d)}${pjStatus(key) === 'done' ? '' : ', ' + du.text.toLowerCase()}` : set('Set a deadline')),
+    kv('Area', area ? h('button', { class: 'pj2-lk', onclick: () => wsOpen(area) }, refInfo(area).title) : h('span', { class: 'm' }, 'None')), quiet > 14 ? kv('Last change', `${quiet} days ago`) : null);
+}
+function pjDecSec(key) {
+  const L = [...pjDec(key)].sort((a, b) => b.date.localeCompare(a.date) || (b.at || 0) - (a.at || 0)), show = PJ.all['d' + key], add = pjBtn('Add', () => pjDecDlg(key), 'plus', 'adddec');
+  if (!L.length) return pjSec('decisions', 'Decisions', 'Nothing recorded yet. Note what was agreed, so nobody asks twice.', add);
+  return pjSec('decisions', 'Decisions', 'What was agreed, so nobody asks twice', add, pjHead('d', 'Date', 'Decision', 'Made by'),
+    ...(show ? L : L.slice(0, 3)).map(d => h('div', { class: 'pj2-r d', 'data-id': d.id }, h('span', { class: 'm' }, pjDay(d.date)), h('button', { class: 'pj2-n', 'data-fk': 'dx-' + d.id, onclick: () => pjDecDlg(key, d) }, d.text), h('span', { class: 'u m' }, d.by || '—'))),
+    L.length > 3 ? h('button', { class: 'pj2-ft', 'data-fk': 'alldec', onclick: () => { PJ.all['d' + key] = !show; hbRender(); } }, show ? 'Show fewer' : `Show all ${L.length} decisions`) : null);
+}
+
+/* ---- time · connections · insights ---- */
+function pjTimeBody(key) {
+  const w0 = weekStartStr(todayStr()), wk = [...Array(8)].map((_, i) => addDays(w0, (i - 7) * 7)), sum = wk.map(() => 0), from = wk.map(tMid);
+  for (const e of ttAll(from[0], Infinity)) if (paraChain(e).includes(key)) { let i = 7; while (i && e.start < from[i]) i--; sum[i] += eMins(e); }
+  const max = Math.max(1, ...sum), foc = Math.round(wsFocusWeek(key));
+  return h('div', null, h('div', { class: 'pj2-wk', role: 'img', 'aria-label': 'Hours per week, last 8 weeks: ' + sum.map((s, i) => pjDay(wk[i]) + ' ' + fmtHM(s)).join(', ') }, ...sum.map((s, i) => h('div', { title: `Week of ${pjDay(wk[i])}: ${fmtHM(s)}` }, h('b', null, s >= 1 ? fmtHM(s) : ''), h('i', { class: i === 7 ? 'now' : '', style: { height: Math.max(3, s / max * 64) + 'px' } }), h('span', null, i === 7 ? 'This week' : pjDay(wk[i]))))),
+    h('div', { class: 'pj2-r kv' }, h('span', { class: 'm' }, 'Focus sessions'), h('span', null, `${fmtHM(foc)} this week`)), h('div', { class: 'pj2-r kv' }, h('span', { class: 'm' }, 'Total'), h('span', null, fmtHM(paraTime(key, 'all')))));
+}
+function pjInsBody(key) {
+  const note = insNotice(key), blocked = insBlocked(key), on = s => !blocked && insOn(key, s), st = INS[key] || {};
+  const A = [on('purpose') ? insPurpose(key) : null, on('returns') ? insReturns(key) : null, on('one') || on('blockers') ? h('div', { class: 'ins-stack' }, on('one') ? insOne(key) : null, on('blockers') ? insBlockers(key) : null) : null].filter(Boolean), B = [on('dod') ? insDod(key) : null, on('retro') ? insRetro(key) : null].filter(Boolean);
+  return h('div', { class: 'ins-wrap' }, blocked ? null : h('div', { class: 'pj2-ir' }, st.busy ? h('span', { class: 'ins-ai' }, 'Writing…') : h('button', { class: 'pj2-b', onclick: () => insRun(key) }, wsIco('refresh', 13), Object.keys(insRes(key)).length ? 'Refresh all' : 'Write insights'), hbBtn('Choose sections', () => wsEdit(key, 'ins'))), note, on('summary') ? insSummary(key) : null,
+    A.length ? h('div', { class: 'ins-row a n' + A.length }, ...A) : null, B.length ? h('div', { class: 'ins-row b n' + B.length }, ...B) : null);
+}
+
+/* ---- right column ---- */
+function pjSide(key) {
+  const ts = pdTasks(key), L = pplWs(key), goals = paraGoals(key).filter(g => !g.cancelled), t = todayStr(), n = wsNoteCards(key), r = wsRes(key), act = wsActivity(key, 6), tab = k => () => { wsTabSet(key, k); hbRender(); };
+  const row = (label, end, fn, cls) => h(fn ? 'button' : 'div', { class: 'pj2-ri', onclick: fn || null }, h('span', null, label), h('em', { class: cls || null }, end || ''));
+  const pc = pplWsCard(key), pbody = h('div', { class: 'pj2-ppl' }, ...[...pc.children].slice(1)), pbtn = pc.querySelector('.hb-btn');
+  [...pbody.querySelectorAll('.ppl-wsm')].forEach((el, i) => { const mine = L[i] ? ts.filter(e => pjOwners(e).includes(L[i].id)) : []; if (mine.length) { const d = mine.filter(e => e.col === 'done').length; el.querySelector('.ppl-x2').before(h('em', { title: `${d} of ${mine.length} tasks done` }, `${d} / ${mine.length}`)); } });
+  if (pbtn) { pbtn.textContent = 'Add'; pbtn.className = 'pj2-lk'; }
+  const gs = [...goals].sort((a, b) => !!a.done - !!b.done || (a.date || '9').localeCompare(b.date || '9')).slice(0, 5), lk = (l, fn) => h('button', { class: 'pj2-lk', onclick: fn }, l), addG = () => { wsUI.focusGoal = true; tab('goals')(); };
+  const res = [...r.srcs.map(s => row(srcTitle(s), 'Source', () => srcOpen(s.id))), ...r.cards.map(c => row(hbTitle(c), hbType(c) === 'links' ? 'Link' : c.type === 'file' || c.type === 'doc' ? 'File' : c.type[0].toUpperCase() + c.type.slice(1), () => wsShowCard(c)))];
+  return [['people', 'People', L.length ? String(L.length) : '', pbtn, [pbody]],
+    ['goals', 'Goals', goals.length ? `${goals.filter(g => g.done).length} of ${goals.length}` : '', goals.length ? lk('Open', tab('goals')) : lk('Add', addG), gs.length ? gs.map(g => row(g.title, g.done ? 'Done' : g.date ? pjDay(g.date) : '', tab('goals'), g.done ? 'c-ok' : g.date && g.date < t ? 'c-bad' : '')) : [h('p', { class: 'pj2-no' }, 'No goals yet.')]],
+    ['notes', 'Notes', n.length ? String(n.length) : '', n.length ? lk('Open', tab('notes')) : lk('Add', () => wsAddNote(key)), n.length ? n.slice(0, 3).map(c => row(wsNoteTitle(c), c.updatedAt ? wsWhen(c.updatedAt) : '', () => { wsUI.note[key] = c.id; tab('notes')(); })) : [h('p', { class: 'pj2-no' }, 'No notes yet.')]],
+    ['res', 'Resources', res.length ? String(res.length) : '', lk('Open', tab('resources')), res.length ? res.slice(0, 3) : [h('p', { class: 'pj2-no' }, 'Nothing here yet.')]],
+    ['act', 'Activity', '', null, act.length ? act.map(a => row(a.text, wsWhen(a.at))) : [h('p', { class: 'pj2-no' }, 'Nothing yet.')]]];
+}
+
+function pjOverview(key) {
+  if (insAnyOn(key)) insAuto(key);
+  const nar = PJ.w < 980, wk = paraTime(key, 'week'), side = pjSide(key); let map = null, links = 0;
+  try { const G = gvGraphLocal(key, (ST.settings.mapLocal || {})[key] || 1); links = G ? G.N.size - 1 : 0; if (links > 0) map = pjFold(key, 'map', 'Connections', pjN(links, 'linked item'), () => gvLocalCard(key)); } catch (e) { console.warn('local map', e); }
+  const more = h('div', { class: 'pj2-p pj2-more' }, pjFold(key, 'time', 'Time', fmtHM(wk >= 1 ? wk : 0) + ' this week', () => pjTimeBody(key)), map, insAnyOn(key) ? pjFold(key, 'ins', 'Claude insights', (INS[key] || {}).busy ? 'Writing…' : '', () => pjInsBody(key)) : null);
+  const main = h('div', { class: 'pj2-ml' }, pjTasksSec(key), pjWaitSec(key), pjAboutSec(key), pjDecSec(key), more,
+    nar ? h('div', { class: 'pj2-p pj2-more' }, ...side.map(([id, l, m, btn, kids]) => pjFold(key, 'side-' + id, l, m, () => h('div', { class: 'pj2-rs' }, ...kids, btn ? h('div', { class: 'pj2-rf' }, btn) : null)))) : null);
+  return h('div', { class: 'pj2-gd' }, main, nar ? null : h('aside', { class: 'pj2-side', 'aria-label': 'Project details' }, ...side.map(([id, l, m, btn, kids]) => h('section', { class: 'pj2-rs', 'data-sec': id }, h('header', null, h('h2', null, l), h('span', { class: 'm' }, m), btn), ...kids))));
+}
+
+/* ---- put it on the page: projects only, areas keep their page ---- */
+{ const _ov = wsOverview; wsOverview = function (key) { return wsKind(key) === 'areas' ? _ov.apply(this, arguments) : pjOverview(key); }; }
+{ const _wh = wsHeader; wsHeader = function (key, tab) {
+  const el = _wh.apply(this, arguments); if (wsKind(key) === 'areas') return el; el.classList.add('pj2-hero'); if (tab !== 'overview') return el;
+  el.classList.add('ovw'); el.querySelector('.wsp-chips')?.remove(); if (!refInfo(key).icon) el.querySelector('.wsp-icon')?.remove();
+  const s = pjHealth(key), ch = h('button', { class: 'pj2-chg', 'data-fk': 'health', onclick: e => { e.stopPropagation(); pjHealthPop(ch, key); } }, 'Change');
+  el.querySelector('.wsp-std')?.replaceWith(h('div', { class: 'pj2-hl ' + s.level }, h('span', { class: 'pj2-hs' }, h('i'), s.text), s.why ? h('span', { class: 'pj2-hw' }, s.why) : null, s.set ? h('span', { class: 'pj2-hb' }, 'Set by you ' + pjDay(ymd(new Date(s.set)))) : null, ch));
+  const tags = h('div', { class: 'pj2-tags' }, el.querySelector('.ctx-pill.hdr'), el.querySelector('.pt-hdr')); el.querySelector('.wsp-id')?.append(tags); return el;
+}; }
+{ const _wr = wsRender; wsRender = ctxBypass(function (ov) {
+  const a = document.activeElement, fk = a && ov && ov.contains(a) && a.dataset ? a.dataset.fk : null; if (ov && ov.clientWidth) PJ.w = ov.clientWidth;
+  const r = _wr.apply(this, arguments), key = wsUI.key, ws = ov && ov.querySelector('.hb-scroll.ws'); if (!ws || !key || !refExists(key) || wsKind(key) === 'areas') return r;
+  ws.classList.add('pj2'); ws.classList.toggle('nar', PJ.w < 980); ws.classList.toggle('ph', PJ.w < 640); ws.classList.toggle('mid', PJ.w < 760); PJ.ro?.disconnect(); PJ.ro?.observe(ov);
+  if (ws.dataset.tab === 'overview' && !ws.querySelector('.pj2-ts')) ws.querySelector('.wsp-hero')?.after(pjTiles(key));
+  if (fk) { const n = ws.querySelector(`[data-fk="${CSS.escape(fk)}"]`); if (n) n.focus({ preventScroll: true }); }
+  return r;
+}); }
+PJ.ro = typeof ResizeObserver === 'function' ? new ResizeObserver(es => { const ov = es[0].target, w = ov.clientWidth, was = PJ.w; if (!w || hbOpen() !== 'ws') return; const ws = ov.querySelector('.ws.pj2'); if (!ws) return; const side = (was < 980) !== (w < 980); PJ.w = w; ws.classList.toggle('nar', w < 980); ws.classList.toggle('ph', w < 640); ws.classList.toggle('mid', w < 760); if (side && ws.dataset.tab === 'overview') requestAnimationFrame(() => hbRender()); }) : null;
