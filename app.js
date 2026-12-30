@@ -183,7 +183,7 @@ const Blobs = {
     for (const c of Object.values(ST.cards)) if (c.data && c.data.blobId === id && c.boardId === S.boardId) rerenderCard(c.id);
     $$('.side').length && typeof renderUnsortedPanel === 'function' && renderUnsortedPanel();
   },
-  failed(src) { if (!this.blocked && /^blob:/.test(src || '')) { this.blocked = true; console.info('Blob URLs blocked here; switching to data URLs'); renderBoard(); } },
+  failed(src) { if (this.blocked || !/^blob:/.test(src || '')) return; /* a format this device can't play is not a blocked file */ fetch(src).then(r => r.blob()).catch(() => { if (this.blocked || !Object.values(this.urls).includes(src)) return; this.blocked = true; console.info('Blob URLs blocked here; switching to data URLs'); renderBoard(); }); },
   get(id) { return this.mem[id]; },
   async loadAll() { try { const ks = await DB.keys('blobs') || []; for (const k of ks) { const b = await DB.get('blobs', k); if (b) this.set(k, b); } } catch (e) { console.warn(e); } },
   async remove(id) { delete this.mem[id]; if (this.urls[id]) URL.revokeObjectURL(this.urls[id]); delete this.urls[id]; try { await DB.del('blobs', id); } catch { } },
@@ -510,7 +510,7 @@ const RENDER = {
       if (src) v.src = src;
       v.onloadedmetadata = scheduleLines;
       v.onerror = () => { if (d.src && !d.noCors) { d.noCors = true; save(); v.removeAttribute('crossorigin'); v.src = d.src; } else Blobs.failed(v.src); };
-      media = h('div', { class: 'media-keep', 'data-src': (d.blobId ? (Blobs.blocked ? 'd:' : 'b:') + d.blobId : d.src) }, v);
+      media = h('div', { class: 'media-keep', 'data-src': (d.blobId ? (!Blobs.mem[d.blobId] ? 'w:' : Blobs.blocked ? 'd:' : 'b:') + d.blobId : d.src) }, v);
     }
     else {
       const inp = h('input', { placeholder: 'Paste a YouTube, Vimeo or .mp4 link…', 'data-nodrag': '1' });
@@ -1123,7 +1123,8 @@ function gcBlobs() {
   const used = new Set(); for (const c of Object.values(ST.cards)) for (const b of cardBlobIds(c)) used.add(b);
   for (const p of Object.values(ST.pages || {})) for (const b of blobIdsOfPage(p)) used.add(b);
   for (const bd of Object.values(ST.boards || {})) if (bd.cover && bd.cover.blobId) used.add(bd.cover.blobId);
-  for (const s of [...S.hist, ...S.fut, JSON.stringify({ st: ST.settings, src: ST.sources || [], para: ST.para || {}, cds: ST.countdowns || [], prods: ST.prods || [], pl: ST.plotLib || {} })]) for (const m of s.matchAll(/"(?:blobId|thumbId)":"(b[\w]+)"/g)) used.add(m[1]);
+  for (const s of [...S.hist, ...S.fut, JSON.stringify({ st: ST.settings, src: ST.sources || [], para: ST.para || {}, cds: ST.countdowns || [], prods: ST.prods || [], pl: ST.plotLib || {} })]) for (const m of s.matchAll(/"(?:blobId|thumbId|coverBlob)":"(b[\w]+)"/g)) used.add(m[1]);
+  for (const id of rbRefs(snapshot())) used.add(id);
   for (const id of Object.keys(Blobs.mem)) if (!used.has(id)) Blobs.remove(id);
 }
 function descendantBoards(bid) { const out = new Set([bid]); let grew = true; while (grew) { grew = false; for (const b of Object.values(ST.boards)) if (!out.has(b.id) && out.has(b.parentId)) { out.add(b.id); grew = true; } } return out; }
@@ -8147,7 +8148,7 @@ function backupSection() {
     const presets = [['30', '30 min'], ['60', '60 min'], ['90', '90 min'], ['c', 'Custom']], isPre = [30, 60, 90].includes(a.mins), cur = isPre ? String(a.mins) : 'c';
     const tg = h('span', { class: 'toggle' + (a.on ? ' on' : '') });
     const onRow = h('div', { class: 'set-row', onclick: async () => { if (!a.on && AB_CAN_DIR && !AB.handle) { toast('Choose a folder first'); return; } a.on = !a.on; tg.classList.toggle('on', a.on); save(); await abStart(); if (a.on) { a.lastAt = 0; abRun(true, false).then(() => draw()); } draw(); } },
-      h('div', { class: 'set-l' }, h('div', null, 'Automatic backups'), h('div', { class: 'set-sub' }, AB_CAN_DIR ? 'Saves a full backup to your chosen folder while Corkboard is open' : SY.cfg && !SY.cfg.hold ? 'Reminders are off because this device syncs. Photos and files don’t sync yet, so use “Back up now” to keep a copy of them.' : 'This browser can’t save to a folder, so you’ll get a “Backup due” prompt that saves to Files')), tg);
+      h('div', { class: 'set-l' }, h('div', null, 'Automatic backups'), h('div', { class: 'set-sub' }, AB_CAN_DIR ? 'Saves a full backup to your chosen folder while Corkboard is open' : SY.cfg && !SY.cfg.hold ? 'Reminders are off because this device syncs. A backup includes only the files already on this device.' : 'This browser can’t save to a folder, so you’ll get a “Backup due” prompt that saves to Files')), tg);
     const kids = [h('h4', { class: 'ab-h' }, 'Auto-backup'), onRow];
     if (AB_CAN_DIR) kids.push(h('div', { class: 'set-row nohover' }, h('div', { class: 'set-l' }, h('div', null, 'Folder'), h('div', { class: 'set-sub' }, a.folder ? a.folder : 'No folder chosen')),
       h('button', { class: 'btn', onclick: async () => { try { const hd = await window.showDirectoryPicker({ id: 'corkboard-backups', mode: 'readwrite' }); AB.handle = hd; a.folder = hd.name; await abSaveHandle(hd); AB.state = 'ok'; save(); abUi(); if (a.on) abRun(true, true).then(() => draw()); draw(); } catch (e) { if (e && e.name !== 'AbortError') toast('Could not use that folder'); } } }, a.folder ? 'Change…' : 'Choose folder…')));
@@ -16074,6 +16075,7 @@ SV_STAGES.pdf = function (s, el) {
   el.append(bar, hits, wrap); wrap.append(thumbs, view); el.classList.add('sv-st-pdf');
   let doc = null, page = s.prog.page || 1, pages = s.prog.pages || 0, zoom = 'fit', rendering = 0, textCache = {}, kill = null;
   const blob = s.blobId && Blobs.mem[s.blobId];
+  if (!blob && !s.url && s.blobId && SY.on) { FS.miss.add(s.blobId); el.replaceChildren(h('div', { class: 'wsp-card sv-setup' }, h('b', null, fsHas(s.blobId) ? 'Downloading the PDF…' : 'This PDF is still on another device'), h('p', { class: 'hb-muted' }, fsHas(s.blobId) ? 'It opens here when it’s ready.' : 'Open Corkboard on the device where you added it, so it can upload.'))); return { anchor: () => null }; }
   if (!blob && !s.url) { el.replaceChildren(h('div', { class: 'wsp-card sv-setup' }, h('b', null, 'Add the PDF'), h('p', { class: 'hb-muted' }, 'Upload the file to keep it in Corkboard on this device.'), hbBtn('Upload PDF', () => pickFiles('application/pdf,.pdf', async f => { if (!f[0]) return; checkpoint(); s.blobId = await Blobs.put(f[0]); s.fileName = f[0].name; s.mime = f[0].type; s.size = f[0].size; save(); SV.id = null; hbRender(); }), 'hb-solid'))); return { anchor: () => null }; }
   const pin = h('input', { class: 'tm-input sv-pin', value: String(page), 'aria-label': 'Page number' });
   pin.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') go(+pin.value || 1); });
@@ -23733,7 +23735,7 @@ function syJoinDialog(cfg, rows, first) {
   const b1 = h('button', { class: 'btn primary', onclick: () => run('cloud', b1) }, first ? 'Upload and start' : 'Use synced copy'), b2 = first ? null : h('button', { class: 'btn', onclick: () => run('both', b2) }, 'Keep both'), no = h('button', { class: 'btn', onclick: () => bg.closeOverlay() }, 'Cancel'); foot.append(...[no, b2, b1].filter(Boolean));
   let body;
   if (first) body = [h('h3', null, 'Start sync from this device?'), h('p', { class: 'rb-p' }, `Everything in Corkboard${left ? ' except ' + left : ', including Work and People,'} will be uploaded to your Supabase project.`), table(syCounts(here), null, 'To upload'),
-    h('p', { class: 'rb-p' }, `Staying on this device: ${left ? left + ', ' : ''}photos and attached files, and display settings like theme and open tabs.`)];
+    h('p', { class: 'rb-p' }, `Staying on this device: ${left ? left + ', ' : ''}files over 50 MB, and display settings like theme and open tabs.`)];
   else { const pv = syBuild(cfg, rows, 'cloud'), cloud = new Map(rows.filter(r => r.v != null && !r.v.startsWith('{"out":1')).map(r => [r.k, r.v]));
     body = [h('h3', null, 'Set up sync on this device'), h('p', { class: 'rb-p' }, `The synced copy replaces what’s here.${left ? ' ' + left + (wOff ? ' stay as they are.' : ' stays as it is.') : ''} People, focus time, countdowns and templates from both are kept.`), table(syCounts(cloud), syCounts(here), 'Synced', 'Here now'),
       pv.names.length ? h('p', { class: 'rb-warn' }, h('b', null, `${pv.names.length} project${pv.names.length === 1 ? '' : 's'} here ${pv.names.length === 1 ? 'is' : 'are'} not in the synced copy: `), pv.names.slice(0, 4).join(', ') + (pv.names.length > 4 ? ` and ${pv.names.length - 4} more` : '') + '. Choose Keep both to add ' + (pv.names.length === 1 ? 'it.' : 'them.')) : null,
@@ -23776,8 +23778,8 @@ function sySection() {
     const sw = (n, l, on, off) => { const i = h('input', { type: 'checkbox', 'aria-label': 'Sync ' + l }); i.checked = !syOff(n); i.disabled = !!(SY.other || SY.st === 'auth' || SY.st === 'del'); i.onchange = () => { if (!i.checked && !i.dataset.a) { i.dataset.a = 1; i.checked = true; toast(`Turning this off removes ${l} from Supabase on all devices. They stay on each device. Click again to turn it off.`, 7000); return; } sySwitch(n, i.checked).then(syRefresh); }; return row('Sync ' + l, syOff(n) ? off : on, h('label', { class: 'sy-ck' }, i)); };
     box.append(sw('work', 'Work', 'Work projects, areas, tasks and notes sync to every device.', 'Work stays on the device it was added on.'), sw('people', 'People', 'Profiles, 1:1 notes, goals, ratings and Wins & Opportunities sync to every device.', 'People stay on the device they were added on.'),
       row('Signed in as', c.email || ''), row('Overlapping edits', c.lost ? `${c.lost} older version${c.lost === 1 ? '' : 's'} replaced. Kept on this device for 30 days.` : 'None so far. When two devices change the same thing, the newest edit is used.'),
-      row('Attached files', 'Photos, PDFs and recordings don’t sync yet. They stay on the device they were added on.'));
-    if (!SY.other) { const off = btn('Turn off here', () => { if (!off.dataset.a) { off.dataset.a = 1; off.textContent = 'Click again to turn off'; return; } syForget().then(() => { toast('Sync is off on this device. Your items are still here.'); syRefresh(); }); }), del = btn('Delete synced copy…', () => { if (!del.dataset.a) { del.dataset.a = 1; del.textContent = 'Click again to delete it'; return; } busy(del, 'Deleting…', async () => { await syApi(`/rest/v1/corkboard_items?space=in.(${SY_SPACE},${SY_OLD})`, { method: 'DELETE' }); await syForget(); toast('Synced copy deleted. Your items are still on this device.'); syRefresh(); }); }); box.append(SY.st === 'auth' ? '' : err, h('div', { class: 'set-btns' }, off, del)); }
+      h('div', { class: 'set-row nohover' }, h('div', { class: 'set-l' }, h('div', null, 'Photos and files'), h('div', { class: 'set-sub', id: 'fsLine' }, fsStatus()), h('div', { class: 'set-sub' }, 'Photos arrive by themselves. PDFs, recordings and videos download when you open them.'))));
+    if (!SY.other) { const off = btn('Turn off here', () => { if (!off.dataset.a) { off.dataset.a = 1; off.textContent = 'Click again to turn off'; return; } syForget().then(() => { toast('Sync is off on this device. Your items are still here.'); syRefresh(); }); }), del = btn('Delete synced copy…', () => { if (!del.dataset.a) { del.dataset.a = 1; del.textContent = 'Click again to delete it'; return; } busy(del, 'Deleting…', async () => { SY.on = false; try { await fsWipe(SY.cfg); await syApi(`/rest/v1/corkboard_items?space=in.(${SY_SPACE},${SY_OLD})`, { method: 'DELETE' }); } catch (e) { SY.on = true; FS.listAt = 0; throw e; } await syForget(); toast('Synced copy deleted. Your items are still on this device.'); syRefresh(); }); }); box.append(SY.st === 'auth' ? '' : err, h('div', { class: 'set-btns' }, off, del)); }
     return box;
   }
   if (c && SY.st === 'hold' && c.hold === 'more') { const b = btn('Continue…', () => busy(b, 'Checking…', async () => { await syFresh(c); const { ctxs, hold, ...o } = c; await syConnect({ ...o, v: SY_VER, off: [], cur: 0, lost: 0 }); }), 'primary');
@@ -24159,5 +24161,125 @@ wsNoteListRefresh = function (key) {
 { const _an = wsAddNote; wsAddNote = function (key) { NB.next = true; wsUI.nq = ''; wsUI.nsel = null; NB.sc[key] = 0; try { return _an.apply(this, arguments); } finally { NB.next = false; } }; }
 /* the row follows what you type */
 { let t = 0; const _sv = wsNoteSave; wsNoteSave = function () { const r = _sv.apply(this, arguments); clearTimeout(t); t = setTimeout(() => { if ($('.nb') && hbOpen() === 'ws') wsNoteListRefresh(wsUI.key); }, 250); return r; }; }
+
+/* ===================== Release 61: photos and files sync ===================== */
+/* Files live in the private "corkboard-files" space, one object per file, named by its id. A file never changes once stored, so there is nothing to merge. */
+const FS_MAX = 50 * 1024 * 1024, FS_CAP = 900 * 1024 * 1024, FS_KEEP = 30 * 864e5, FS_RELIST = 15 * 60e3;
+const FS = { cloud: null, listAt: 0, busy: false, again: false, dirty: true, err: '', stop: '', up: null, down: null, full: 0, big: [], miss: new Set(), got: new Set(), want: new Set(), bad: new Map(), refs: null, late: new Map(), soon: 0, fails: 0, nextAt: 0 };
+const fsUsed = () => { let n = 0; if (FS.cloud) for (const x of FS.cloud.values()) n += x.s; return n; };
+const fsDir = (c = SY.cfg) => `${c.uid}/${SY_SPACE}`;
+const fsHas = id => !!(id && SY.on && FS.cloud && FS.cloud.has(id));
+/* signing in again happens once, however many requests are waiting for it */
+{ const _f = syFresh, run = new WeakMap(); syFresh = function (c) { if (run.has(c)) return run.get(c); const p = _f(c).finally(() => run.delete(c)); run.set(c, p); return p; }; }
+async function fsHttp(method, path, o = {}, c = SY.cfg) {
+  for (let t = 0; ; t++) {
+    await syFresh(c); let r; try { r = await fetch(c.url + '/storage/v1/' + path, { method, body: o.body, cache: 'no-store', headers: { apikey: c.key, Authorization: 'Bearer ' + c.at, ...(o.headers || {}) } }); } catch (_) { throw new SyErr(SY_DOWN, 'net'); }
+    if (r.ok) { try { return o.blob ? await r.blob() : await r.json(); } catch (_) { throw new SyErr(SY_DOWN, 'net'); } }
+    let j = {}; try { j = await r.json(); } catch (_) { } const sc = +j.statusCode || r.status, msg = String(j.message || j.error || '');
+    if (!t && (r.status === 401 || sc === 401 || /jwt|"exp"/i.test(msg))) { c.exp = 0; continue; }
+    if (r.status >= 500 || sc === 429) throw new SyErr(SY_DOWN, 'net');
+    throw Object.assign(new SyErr(msg || 'Supabase error ' + sc, 'file'), { sc, bucket: /bucket/i.test(msg) });
+  }
+}
+const FS_JSON = { 'Content-Type': 'application/json' }, FS_B = 'corkboard-files';
+async function fsList(c) {
+  const m = new Map(); for (let at = 0; ;) { const r = await fsHttp('POST', 'object/list/' + FS_B, { headers: FS_JSON, body: JSON.stringify({ prefix: fsDir(c), limit: 1000, offset: at, sortBy: { column: 'name', order: 'asc' } }) }, c); if (!r.length) return m; for (const x of r) if (x.metadata) m.set(x.name, { s: +x.metadata.size || 0, m: x.metadata.mimetype || '' }); at += r.length; }
+}
+/* files the synced items point to. 0 = covers, 1 = small previews, 2 = the rest */
+function fsRefs(R = syRows()) {
+  const m = new Map(), top = { boards: 1, para: 1, meta: 1, cds: 1, sources: 1, pages: 1 };
+  for (const [k, v] of R) { if (v == null || !/"(?:blobId|thumbId|coverBlob)":"b/.test(v)) continue; const t0 = top[k.slice(0, k.indexOf(':'))] ? 0 : 2; for (const x of v.matchAll(/"(blobId|thumbId|coverBlob)":"(b\w+)"/g)) { const t = x[1] === 'thumbId' ? 1 : t0, o = m.get(x[2]); if (o === undefined || t < o) m.set(x[2], t); } }
+  return m;
+}
+async function fsPool(list, n, fn) { let i = 0, stop = null; const go = async () => { while (i < list.length && !stop) { const x = list[i++]; try { await fn(x); } catch (e) { if (e && e.code === 'file' && !e.bucket) { const b = FS.bad.get(x) || { n: 0 }; FS.bad.set(x, { n: b.n + 1, at: Date.now() }); console.warn('file sync', e.message); } else stop = stop || e; } } }; await Promise.all(Array.from({ length: n }, go)); if (stop) throw stop; }
+async function fsRun() {
+  if (!SY.on || !SY.lead || RB.frozen || SY.st !== 'ok' || !DB.ok) return; if (FS.busy) { FS.again = true; return; } if (Date.now() < FS.nextAt) return;
+  const c = SY.cfg, alive = () => SY.on && SY.cfg === c && !RB.frozen && SY.lead, now_ = Date.now(), since = now_ - FS.listAt; if (!FS.dirty && FS.cloud && since < 4000 && !FS.want.size) return;
+  const refs = FS.refs = FS.dirty || !FS.refs ? fsRefs() : FS.refs;
+  /* a file a synced item points to but Supabase doesn't have yet: look again soon while it's new, less often later */
+  let gap = FS_RELIST; for (const id of refs.keys()) { if (Blobs.mem[id] || (FS.cloud && FS.cloud.has(id))) { FS.late.delete(id); continue; } if (!FS.late.has(id)) FS.late.set(id, now_); const age = now_ - FS.late.get(id); gap = Math.min(gap, age < 12e4 ? 4000 : age < 6e5 ? 30e3 : 300e3); }
+  const relist = !FS.cloud || since >= gap;
+  clearTimeout(FS.soon); if (gap === 4000) FS.soon = setTimeout(() => { if (!document.hidden) fsRun(); }, 5000);
+  if (!relist && !FS.dirty && !FS.want.size) return;
+  FS.busy = true; FS.again = false; FS.dirty = false;
+  try {
+    if (relist) { const m = await fsList(c); if (!alive()) return; if (!m.size && SY.B.size && !(await syApi(`/rest/v1/corkboard_items?select=k&space=eq.${SY_SPACE}&k=eq.meta:root&limit=1`, {}, c)).length) throw new SyErr('The synced copy was deleted on another device. Turn sync off here, then connect again to start over.', 'gone'); if (!alive()) return; FS.cloud = m; FS.listAt = Date.now(); }
+    const ok = id => { const b = FS.bad.get(id); return !b || Date.now() - b.at > Math.min(36e5, 30e3 * 4 ** b.n); }, img = t => /^image\//.test(t || '') ? 0 : 1;
+    const down = [...refs.keys()].filter(id => !Blobs.mem[id] && FS.cloud.has(id) && ok(id) && (FS.want.has(id) || !img(FS.cloud.get(id).m))).sort((a, b) => FS.want.has(b) - FS.want.has(a) || refs.get(a) - refs.get(b) || FS.miss.has(b) - FS.miss.has(a) || FS.cloud.get(a).s - FS.cloud.get(b).s);
+    FS.big = []; let up = [...refs.keys()].filter(id => { const b = Blobs.mem[id], x = FS.cloud.get(id); if (!b || !b.size || (x && x.s === b.size)) return false; if (b.size > FS_MAX) { FS.big.push(id); return false; } return ok(id); });
+    up.sort((a, b) => refs.get(a) - refs.get(b) || img(Blobs.mem[a].type) - img(Blobs.mem[b].type) || Blobs.mem[a].size - Blobs.mem[b].size);
+    let room = FS_CAP - fsUsed(); FS.full = 0; up = up.filter(id => { const s = Blobs.mem[id].size; if (s <= room) { room -= s; return true; } FS.full++; return false; });
+    FS.down = down.length ? { i: 0, n: down.length } : null; FS.up = up.length ? { i: 0, n: up.length } : null; fsUi();
+    const getOne = async id => {
+      if (!alive() || Blobs.mem[id]) return; const x = FS.cloud.get(id), b = await fsHttp('GET', `object/authenticated/${FS_B}/${fsDir(c)}/${id}`, { blob: true }, c);
+      if (x.s && b.size !== x.s) throw new SyErr('A file did not arrive complete. It will be tried again.', 'net'); if (!alive()) return;
+      try { await DB.put('blobs', id, b); } catch (e) { throw new SyErr('This device is out of space, so some photos and files can’t be saved here.', 'store'); }
+      Blobs.set(id, b); FS.bad.delete(id); FS.want.delete(id); FS.got.add(id); if (FS.down) FS.down.i++; fsUi(); fsPaintSoon();
+    };
+    const putOne = async id => {
+      const b = Blobs.mem[id]; if (!alive() || !b) return; let body; try { body = await b.arrayBuffer(); } catch (_) { throw new SyErr('This file can’t be read on this device', 'file'); }
+      try { await fsHttp('POST', `object/${FS_B}/${fsDir(c)}/${id}`, { body, headers: { 'Content-Type': b.type || 'application/octet-stream', 'x-upsert': FS.cloud.has(id) ? 'true' : 'false' } }, c); } catch (e) { if (e.sc !== 409) throw e; }
+      FS.cloud.set(id, { s: b.size, m: b.type || '' }); FS.bad.delete(id); if (FS.up) FS.up.i++; fsUi();
+    };
+    const res = await Promise.allSettled([fsPool(down, 3, getOne), fsPool(up, 2, putOne)]), bad = res.find(r => r.status === 'rejected'); if (bad) throw bad.reason;
+    FS.err = ''; FS.stop = ''; FS.fails = 0; if (alive()) await fsClean(c);
+  } catch (e) {
+    FS.dirty = true; FS.fails++; FS.nextAt = Date.now() + Math.min(300e3, 10e3 * 2 ** Math.min(5, FS.fails - 1)); FS.stop = e.code === 'net' ? 'net' : e.bucket ? 'bucket' : e.code || 'err';
+    FS.err = e.bucket ? 'The file space is missing in Supabase. Run the setup script again: turn sync off here, then copy it from the setup steps.' : e instanceof SyErr ? e.message : 'File sync hit a problem and will try again.'; if (!(e instanceof SyErr)) console.warn('file sync', e);
+  } finally { FS.busy = false; FS.up = FS.down = null; fsUi(); if (FS.again && !FS.err) setTimeout(fsRun, 50); }
+}
+/* A file nothing has used for 30 days leaves Supabase. Undo steps, kept copies and unsynced items count as using it. */
+async function fsClean(c) {
+  if (SY.wait || !FS.cloud || !FS.cloud.size || SY.st !== 'ok' || !FS.refs.size) return;
+  const used = new Set(), eat = s => { for (const m of s.matchAll(/"(b\w+)"/g)) if (FS.cloud.has(m[1])) used.add(m[1]); };
+  eat(snapshot()); for (const v of syRows().values()) if (v) eat(v); for (const s of [...S.hist, ...S.fut]) eat(s); const p = await DB.get('kv', 'restorePrev').catch(() => null); if (p) eat(JSON.stringify(p.state));
+  const o = { ...(c.orph || {}) }; let ch = false; for (const id in o) if (used.has(id) || !FS.cloud.has(id)) { delete o[id]; ch = true; } for (const id of FS.cloud.keys()) if (!used.has(id) && !o[id]) { o[id] = Date.now(); ch = true; }
+  const due = Object.keys(o).filter(id => Date.now() - o[id] > FS_KEEP).slice(0, 100);
+  if (due.length) { const n = await syPull(c, c.cur || 0, c.dev); if (n.rows.length || !SY.on || SY.cfg !== c) return; await fsHttp('DELETE', 'object/' + FS_B, { headers: FS_JSON, body: JSON.stringify({ prefixes: due.map(id => `${fsDir(c)}/${id}`) }) }, c); for (const id of due) { FS.cloud.delete(id); delete o[id]; } ch = true; }
+  if (ch && SY.cfg === c) { c.orph = o; await syMetaPut(); }
+}
+async function fsWipe(c) { while (FS.busy) await new Promise(r => setTimeout(r, 200)); const m = await fsList(c), all = [...m.keys()]; for (let i = 0; i < all.length; i += 500) await fsHttp('DELETE', 'object/' + FS_B, { headers: FS_JSON, body: JSON.stringify({ prefixes: all.slice(i, i + 500).map(id => `${fsDir(c)}/${id}`) }) }, c); }
+function fsReset() { Object.assign(FS, { cloud: null, listAt: 0, dirty: true, err: '', stop: '', full: 0, big: [], refs: null, fails: 0, nextAt: 0 }); FS.late.clear(); clearTimeout(FS.soon); FS.bad.clear(); FS.want.clear(); fsUi(); }
+{ const _s = sySync; sySync = async function () { const r = await _s.apply(this, arguments); if (SY.on && SY.st === 'ok') fsRun(); return r; }; }
+{ const _s = save; save = function () { FS.dirty = true; return _s.apply(this, arguments); }; }
+{ const _a = syApply; syApply = async function () { FS.dirty = true; return _a.apply(this, arguments); }; }
+{ const _f = syForget; syForget = async function () { fsReset(); const r = await _f.apply(this, arguments); fsReset(); return r; }; }
+window.addEventListener('online', () => { FS.nextAt = 0; FS.fails = 0; FS.dirty = true; });
+
+/* ---- showing files as they arrive ---- */
+{ const _u = Blobs.url, _g = Blobs.get; Blobs.url = function (id) { if (id && !this.mem[id]) FS.miss.add(id); return _u.call(this, id); }; Blobs.get = function (id) { if (id && !this.mem[id]) { FS.miss.add(id); FS.asked = id; } return _g.call(this, id); }; }
+let fsPT = 0, fsPL = 0; function fsPaintSoon(wait) { if (fsPT) return; fsPT = setTimeout(() => { fsPT = 0; fsPaint(); }, wait || Math.max(400, 2500 - (Date.now() - fsPL))); }
+function fsPaint() {
+  const hit = [...FS.got].filter(id => FS.miss.has(id)); if (!hit.length) { FS.got.clear(); return; } if (syEditing()) return fsPaintSoon(1500);
+  FS.got.clear(); for (const id of hit) FS.miss.delete(id); fsPL = Date.now(); const s = $('.dashview .hb-scroll'), y = s ? s.scrollTop : 0;
+  renderBoard(); if (hbOpen()) { if (hbOpen() === 'srcv' && svCur() && hit.some(id => JSON.stringify(svCur()).includes(id))) SV.id = null; hbRender(); } if ($('.focusview')) renderFocusView(); if ($('.pv-wrap') && S.pageId && ST.pages[S.pageId]) { const pv = $('.pv-wrap .pv'), py = pv ? pv.scrollTop : 0; renderPageView(); if (pv && $('.pv-wrap .pv')) $('.pv-wrap .pv').scrollTop = py; } if ($('.dbfull')) renderDbFull();
+  const n = $('.dashview .hb-scroll'); if (y && n) n.scrollTop = y;
+}
+/* opening something fetches the files in it, whatever their type */
+function fsOpen(ids) { let n = 0; for (const id of ids) if (id && !Blobs.mem[id] && !FS.want.has(id) && FS.cloud && FS.cloud.has(id)) { FS.want.add(id); FS.miss.add(id); FS.bad.delete(id); n++; } if (n) { FS.nextAt = 0; fsRun(); } return n; }
+const fsIn = o => [...JSON.stringify(o || {}).matchAll(/"(?:blobId|coverBlob|thumbId)":"(b\w+)"/g)].map(m => m[1]);
+{ const _o = openPage; openPage = function (pid) { const r = _o.apply(this, arguments); if (ST.pages[pid] && S.pageId === pid) fsOpen(fsIn(ST.pages[pid])); return r; }; }
+{ const _r = svRender; svRender = function () { const s = svCur(); if (s) fsOpen(fsIn(s)); return _r.apply(this, arguments); }; }
+{ const _t = toast; toast = function (m, ...a) { const id = FS.asked; if (m === 'File not found in this browser' && id && fsHas(id)) { const x = FS.cloud.get(id); fsOpen([id]); return _t.call(this, `Downloading this file${x.s ? ' (' + fmtSize(x.s) + ')' : ''}. Open it again in a moment.`, 5000); } if (m === 'File not found in this browser' && SY.on) return _t.call(this, 'This file hasn’t been uploaded from the device it was added on yet.', 5000); return _t.call(this, m, ...a); }; }
+{ const _rc = renderCard; renderCard = function (c) {
+  const el = _rc.apply(this, arguments), d = c.data || {}, id = d.blobId; if (!id || !SY.on || !['image', 'video', 'audio', 'file'].includes(c.type)) return el; const b = Blobs.mem[id];
+  if (b) { if (b.size > FS_MAX) el.append(h('span', { class: 'fs-tag', title: 'Files over 50 MB stay on this device' }, 'Not synced: too large')); return el; }
+  if (c.type === 'image' && d.thumbId && Blobs.mem[d.thumbId]) return el;
+  FS.miss.add(id); const x = FS.cloud && FS.cloud.get(id), auto = c.type === 'image' || FS.want.has(id); el.classList.add('fs-wait');
+  el.append(h('div', { class: 'fs-ov', 'data-nodrag': auto ? null : '1' }, x ? auto ? h('span', null, 'Downloading…') : h('button', { type: 'button', class: 'btn', onclick: e => { e.stopPropagation(); fsOpen([id]); rerenderCard(c.id); } }, 'Download' + (x.s ? ' · ' + fmtSize(x.s) : '')) : h('span', null, FS.cloud ? 'On another device, not uploaded yet' : 'Checking for this file…'))); return el; }; }
+
+/* ---- settings ---- */
+function fsStatus() {
+  if (!SY.on) return 'Starting…'; const n = FS.cloud ? FS.cloud.size : 0, used = `${n} file${n === 1 ? '' : 's'} in Supabase · ${fmtSize(fsUsed())} of 1 GB`;
+  const job = [FS.up ? `Uploading ${Math.min(FS.up.i + 1, FS.up.n)} of ${FS.up.n}` : '', FS.down ? `Downloading ${Math.min(FS.down.i + 1, FS.down.n)} of ${FS.down.n}` : ''].filter(Boolean).join(' · ');
+  const left = FS.refs && FS.cloud ? [...FS.refs.keys()].filter(id => !Blobs.mem[id] && !FS.cloud.has(id)).length : 0;
+  return [job || (FS.err ? FS.err : !FS.cloud ? 'Checking…' : 'Up to date'), FS.cloud ? used : '', FS.full ? `Paused at 900 MB: ${FS.full} file${FS.full === 1 ? '' : 's'} not uploaded. Delete files you don’t need, or upgrade in Supabase.` : '', FS.big.length ? `${FS.big.length} file${FS.big.length === 1 ? ' is' : 's are'} over 50 MB and stay${FS.big.length === 1 ? 's' : ''} on this device` : '', left ? `${left} still to come from another device` : ''].filter(Boolean).join(' · ');
+}
+function fsUi() { const l = $('#fsLine'); if (l) l.textContent = fsStatus(); if (FS.full && !FS.told) { FS.told = 1; toast('File sync is paused: Supabase’s free space is almost full. See Settings → Sync.', 9000); } if (!FS.full) FS.told = 0; }
+
+/* the Today cover is the same on every device; the first device to update shares its own */
+{ const _r = syRows; syRows = function (cfg = SY.cfg, B = SY.B) { const R = _r(cfg, B), v = ST.settings.tdCover; if (v || (B.get('meta:cov') || {}).j != null) R.set('meta:cov', JSON.stringify(v || 0)); return R; }; }
+{ const _s = sySet; sySet = function (k, v) { if (k === 'meta:cov') { ST.settings.tdCover = v || null; return; } return _s.apply(this, arguments); }; }
+{ const _m = syMerge; syMerge = function (base, a, b, aNew) { const cv = x => x === 0 || (x && typeof x === 'object' && 'dim' in x && 'y' in x && !('id' in x)); if (cv(a) && cv(b)) return { v: aNew && base !== undefined ? a : b, lost: true }; return _m.apply(this, arguments); }; }
 
 init().then(() => { try { tagUpgrade41(); } catch (_) { } const n = repairHiddenLists.found || 0; if (n) { save(); toast(`Recovered ${n} task${n === 1 ? '' : 's'} that had been hidden`, 6000); } oneInbox(); checkReminders(); paraRelinkCut(); tdLaunch(); nbApply(); });
