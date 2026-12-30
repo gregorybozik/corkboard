@@ -12665,22 +12665,23 @@ function habStreaks(hb) {
   return { cur: run, best, total: keys.length };
 }
 function habToggle(hb, d) { if (d > todayStr()) return; checkpoint(); if (hb.done[d]) delete hb.done[d]; else hb.done[d] = 1; save(); hbRender(); }
-function habDialog(hb, areaKey) {
+function habDialog(hb, areaKey, team) {
   const name = h('input', { type: 'text', class: 'hb-search', placeholder: 'Habit name', 'aria-label': 'Habit name', value: hb ? hb.name : '' });
   const days = new Set(hb ? hb.days : [0, 1, 2, 3, 4, 5, 6]);
   const row = h('div', { class: 'hb-row' }, ...DOW.map((l, i) => { const b = h('button', { class: 'hb-btn' + (days.has(i) ? ' hb-solid' : ''), 'aria-pressed': String(days.has(i)), onclick: () => { days.has(i) ? days.delete(i) : days.add(i); b.classList.toggle('hb-solid', days.has(i)); b.setAttribute('aria-pressed', String(days.has(i))); } }, l); return b; }));
   const areas = nvItems('areas'), area = h('select', { class: 'hb-sel', 'aria-label': 'Area' }, h('option', { value: '' }, 'No area'), ...areas.map(k => h('option', { value: k }, refInfo(k).title)));
   area.value = hb ? (areas.includes(hb.area) ? hb.area : '') : areas.includes(areaKey) ? areaKey : '';
+  let tm = hb ? !!hb.team : !!team; const who = h('div', { class: 'hb-row', role: 'group', 'aria-label': 'Whose habit' }), drawWho = () => who.replaceChildren(...[[false, 'Mine'], [true, 'Team']].map(([v, l]) => h('button', { type: 'button', class: 'hb-btn' + (tm === v ? ' hb-solid' : ''), 'aria-pressed': String(tm === v), onclick: () => { tm = v; drawWho(); who.querySelector('.hb-solid').focus(); } }, l))); drawWho();
   let bg; const close = () => bg.remove();
   const ok = () => {
     const n = name.value.trim(); if (!n) return name.focus(); if (!days.size) return toast('Pick at least one day');
-    checkpoint(); if (hb) { hb.name = n; hb.days = [...days].sort(); hb.area = area.value || undefined; } else habits().push({ id: uid(), name: n, days: [...days].sort(), done: {}, paused: false, createdAt: now(), area: area.value || undefined });
+    checkpoint(); if (hb) { hb.name = n; hb.days = [...days].sort(); hb.area = area.value || undefined; if (tm) hb.team = true; else delete hb.team; } else habits().push({ id: uid(), name: n, days: [...days].sort(), done: {}, paused: false, createdAt: now(), area: area.value || undefined, ...(tm ? { team: true } : {}) });
     save(); close(); hbRender();
   };
   name.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') ok(); if (e.key === 'Escape') close(); });
-  bg = h('div', { class: 'modal-bg' }, h('div', { class: 'modal hab-modal' }, h('h3', null, hb ? 'Edit habit' : 'New habit'), name, row, h('label', { class: 'src-f' }, h('span', null, 'Area'), area), h('div', { class: 'hb-row' }, hbBtn('Cancel', close), hbBtn('Save', ok, 'hb-solid'))));
+  bg = h('div', { class: 'modal-bg' }, h('div', { class: 'modal hab-modal' }, h('h3', null, hb ? 'Edit habit' : 'New habit'), name, row, h('label', { class: 'src-f' }, h('span', null, 'Area'), area), h('div', { class: 'src-f' }, h('span', null, 'Whose habit'), who), h('div', { class: 'hb-row' }, hbBtn('Cancel', close), hbBtn('Save', ok, 'hb-solid'))));
   bg.addEventListener('pointerdown', e => { if (e.target === bg) close(); });
-  document.body.append(bg); setTimeout(() => name.focus(), 0);
+  document.body.append(bg); name.focus();
 }
 function habRange() {
   const base = parseYmd(todayStr());
@@ -14526,17 +14527,18 @@ function wsEdit(key, focus) {
   closeTransient(); const isA = wsKind(key) === 'areas', [k, id] = key.split(':'), m = paraGet(key), inf = refInfo(key);
   const field = (label, el) => h('label', { class: 'src-f' }, h('span', null, label), el);
   const name = h('input', { class: 'tm-input', value: inf.title, 'aria-label': 'Name' });
-  const line = h('textarea', { class: 'tm-input', rows: '2', placeholder: isA ? 'The bar you hold for this part of life. e.g. Avoid fast food for six months.' : 'What does done look like?', 'aria-label': isA ? 'Standard' : 'Outcome' }); line.value = (isA ? m.standard : m.desc) || '';
+  const line = h('textarea', { class: 'tm-input', rows: '2', placeholder: isA ? 'What this area covers, and who it is for.' : 'What does done look like?', 'aria-label': isA ? 'About' : 'Outcome' }); line.value = m.desc || '';
   const st = { status: pjStatus(key), start: m.start || '', deadline: m.deadline || '', area: pjArea(key) };
   const seg = h('div', { class: 'hb-tabs pd-status' }); const paintSeg = () => seg.replaceChildren(...Object.entries(PJ_STATUS).map(([s, l]) => h('button', { type: 'button', class: st.status === s ? 'on' : '', 'aria-pressed': String(st.status === s), onclick: () => { st.status = s; paintSeg(); } }, l))); paintSeg();
   const date = (v, label, f) => { const i = h('input', { type: 'date', class: 'tm-input', 'aria-label': label }); i.value = v; i.addEventListener('change', () => { st[f] = i.value; }); return i; };
   const asel = h('select', { class: 'tm-input', 'aria-label': 'Parent area' }, h('option', { value: '' }, 'No area'), ...nvItems('areas').map(a => h('option', { value: a }, refInfo(a).title))); asel.value = st.area; asel.addEventListener('change', () => { st.area = asel.value; });
-  const fields = [field('Name', name), field(isA ? 'Standard' : 'Outcome', line)];
+  const fields = [field('Name', name), field(isA ? 'About' : 'Outcome', line)];
+  if (isA) fields.push(h('div', { class: 'src-f' }, h('span', null, 'Standards'), hbBtn(arStd(key).length ? `Edit ${pjN(arStd(key).length, 'standard')}…` : 'Add standards…', () => { close(); arStdDlg(key); })));
   if (!isA) fields.push(field('Status', seg), h('div', { class: 'src-2' }, field('Start', date(st.start, 'Start date', 'start')), field('Deadline', date(st.deadline, 'Deadline', 'deadline'))), field('Parent area', asel));
   let bg; const close = () => { bg.remove(); document.removeEventListener('keydown', onKey, true); };
   const ok = () => {
     checkpoint(); const nm = name.value.trim(); if (nm) { if (k === 'b') ST.boards[id].title = nm; else if (k === 'p') ST.pages[id].title = nm; else ST.dbs[id].title = nm; }
-    const x = paraSet(key); if (isA) x.standard = line.value.trim(); else { x.desc = line.value.trim(); if (st.status === 'active' && x.status !== 'active' && !st.start) st.start = todayStr(); x.status = st.status; x.start = st.start; x.deadline = st.deadline; x.area = st.area || undefined; }
+    const x = paraSet(key); if (isA) x.desc = line.value.trim(); else { x.desc = line.value.trim(); if (st.status === 'active' && x.status !== 'active' && !st.start) st.start = todayStr(); x.status = st.status; x.start = st.start; x.deadline = st.deadline; x.area = st.area || undefined; }
     save(); close(); renderBoard(); renderSidebar(); tabSyncSoon(); hbRender(); toast('Saved');
   };
   const onKey = e => { if ($$('.modal-bg').at(-1) !== bg) return; if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); ok(); } };
@@ -14772,15 +14774,13 @@ function wsRender(ov) {
 
 /* ---- Weekly Review: standards ---- */
 { const _rv = rvRender; rvRender = function (ov) { _rv.apply(this, arguments);
-  const areas = nvItems('areas').filter(k => (paraGet(k).standard || '').trim() && ctxKeepKey(k, 'areas')); if (!areas.length) return;
+  const areas = nvItems('areas').filter(k => arStd(k).length && ctxKeepKey(k, 'areas')); if (!areas.length) return;
   const steps = ov.querySelectorAll('.rv-step'); const last = steps[steps.length - 1]; if (!last) return;
-  const wk = wsWeek()[0], open = areas.filter(k => (paraGet(k).stdCheck || {}).week !== wk);
-  const mark = (k, ok) => { checkpoint(); paraSet(k).stdCheck = { week: wk, ok, at: now() }; save(); hbRender(); };
-  const sec = h('section', { class: 'ds-panel rv-step rv-std' + (open.length ? '' : ' clear') },
-    h('div', { class: 'rv-sh' }, h('i', { class: 'rv-n' }, open.length ? '★' : '✓'), h('div', null, h('b', null, 'Keep your standards'), h('span', { class: 'hb-muted' }, 'For each area: am I keeping this standard?')), open.length ? h('span', { class: 'hb-count' }, String(open.length)) : null),
-    ...areas.map(k => { const c = paraGet(k).stdCheck, done = c && c.week === wk;
-      return h('div', { class: 'rv-row' }, h('div', { class: 'rv-t' }, h('b', null, refInfo(k).title), h('span', { class: 'hb-muted' }, paraGet(k).standard)),
-        h('div', { class: 'hb-row rv-acts' }, done ? h('span', { class: 'hb-chip' }, c.ok ? 'Keeping it' : 'Slipping') : null, hbBtn('Keeping it', () => mark(k, true), done && c.ok ? 'hb-solid' : ''), hbBtn('Slipping', () => mark(k, false), done && !c.ok ? 'hb-solid' : ''), hbBtn('Open', () => wsOpen(k)))); }));
+  const wk = wsWeek()[0], open = areas.reduce((n, k) => n + arStd(k).filter(x => !AR_R[x.ratings[wk]]).length, 0);
+  const sec = h('section', { class: 'ds-panel rv-step rv-std' + (open ? '' : ' clear') },
+    h('div', { class: 'rv-sh' }, h('i', { class: 'rv-n' }, open ? '★' : '✓'), h('div', null, h('b', null, 'Keep your standards'), h('span', { class: 'hb-muted' }, 'For each area: how did each standard hold up this week?')), open ? h('span', { class: 'hb-count' }, String(open)) : null),
+    ...areas.flatMap(k => arStd(k).map(x => h('div', { class: 'rv-row', 'data-std': x.id }, h('div', { class: 'rv-t' }, h('b', null, x.text), h('span', { class: 'hb-muted' }, refInfo(k).title)),
+      h('div', { class: 'hb-row rv-acts' }, ...Object.entries(AR_R).map(([r, [l]]) => { const on = x.ratings[wk] === r, b = hbBtn(l, () => arRate(k, x.id, on ? '' : r), on ? 'hb-solid' : ''); b.setAttribute('aria-pressed', String(on)); return b; }), hbBtn('Open', () => wsOpen(k)))))));
   last.before(sec);
 }; }
 
@@ -15204,7 +15204,7 @@ function insContext(key) {
   const tasks = pdTasks(key).slice(0, 80), ids = {};
   const L = [`Today: ${t}`, `Project: ${inf.title}`, `Outcome: ${m.desc || '(not written)'}`, `Status: ${PJ_STATUS[pjStatus(key)] || pjStatus(key)}`];
   if (m.start) L.push(`Started: ${m.start}`); if (m.deadline) L.push(`Deadline: ${m.deadline}`);
-  if (area) { L.push(`Area: ${refInfo(area).title}`, `Area standard: ${(paraGet(area).standard || '').trim() || '(none set)'}`); } else L.push('Area: none (no area standard)');
+  if (area) { L.push(`Area: ${refInfo(area).title}`, `Area standards: ${arStd(area).map(x => x.text).join('; ') || '(none set)'}`); } else L.push('Area: none (no area standard)');
   const goals = paraGoals(key); if (goals.length) L.push('Goals:', ...goals.slice(0, 20).map(g => `- ${g.title}${g.done ? ' [done]' : g.cancelled ? ' [cancelled]' : ''}${g.date ? ' (by ' + g.date + ')' : ''}`));
   L.push(`Tasks (${tasks.length}):`);
   tasks.forEach((e, i) => { const id = 'T' + (i + 1); ids[id] = e.key; L.push(`- ${id} [${e.col}] ${e.text.slice(0, 160)}${e.due ? ' · due ' + e.due + (entryLate(e) ? ' (overdue)' : '') : ''}`); });
@@ -15311,7 +15311,7 @@ function insPurpose(key) {
   const r = insRes(key).purpose, area = pjArea(key);
   return insCard(key, 'purpose', '', insHd(key, 'purpose', 'Purpose', 'compass'), !r ? insEmpty(key, 'purpose') : h('div', null,
     h('div', { class: 'ins-gw' }, insGauge(r.score), h('b', null, String(r.score), h('span', null, '/5')), h('span', { class: 'ins-pr' }, ['Low', 'Low', 'Medium', 'High', 'Top'][r.score - 1] + ' priority')),
-    h('div', { class: 'ins-why' }, area && (paraGet(area).standard || '').trim() ? h('div', { class: 'ins-std' }, h('em', null, 'Area standard'), paraGet(area).standard) : h('div', { class: 'ins-std' }, h('em', null, 'No area standard'), area ? 'Add one to this project’s area to score against it.' : 'Put this project in an area with a standard to score against it.'),
+    h('div', { class: 'ins-why' }, area && arStd(area).length ? h('div', { class: 'ins-std' }, h('em', null, arStd(area).length > 1 ? 'Area standards' : 'Area standard'), arStd(area).map(x => x.text).join(' · ')) : h('div', { class: 'ins-std' }, h('em', null, 'No area standard'), area ? 'Add one to this project’s area to score against it.' : 'Put this project in an area with a standard to score against it.'),
       r.fit ? h('div', { class: 'ins-li ok' }, wsIco('check', 13), r.fit) : null, r.better ? h('div', { class: 'ins-li warn' }, wsIco('bolt', 13), r.better) : null)));
 }
 function insReturns(key) {
@@ -20067,7 +20067,7 @@ function pplTenure(p) {
 }
 
 /* ---- data changes ---- */
-function pplCommit(fn) { checkpoint(); fn(); save(); pplDirty(); if (hbOpen() === 'people') hbRender(); scheduleSidebar(); }
+function pplCommit(fn) { checkpoint(); fn(); save(); pplDirty(); if (hbOpen() === 'people' || (hbOpen() === 'ws' && wsKind(wsUI.key) === 'areas' && wsTabGet(wsUI.key) === 'overview')) hbRender(); scheduleSidebar(); }
 function pplCreate(fields) {
   const name = String(fields.name || '').trim().slice(0, 60); if (!name) return null;
   const ex = peopleList().find(p => p.name.toLowerCase() === name.toLowerCase()); if (ex) { if (ex.archived) ex.archived = false; return ex; }
@@ -21497,7 +21497,7 @@ function fxCollect(q) {
   try {
     const paraKind = new Map(); for (const kind of ['areas', 'projects', 'archives', 'resources']) for (const k of nvItems(kind)) paraKind.set(k, kind);
     for (const [k, kind] of paraKind) {
-      if (kind === 'resources') continue; const inf = refInfo(k), m = paraGet(k), body = [m.desc, m.outcome, m.standard].filter(Boolean).join(' ');
+      if (kind === 'resources') continue; const inf = refInfo(k), m = paraGet(k), body = [m.desc, m.outcome, ...arStd(k).map(x => x.text)].filter(Boolean).join(' ');
       push('projects', fxScore(q, inf.title, body), { key: k, kind, title: inf.title || 'Untitled', meta: (kind === 'areas' ? 'Area' : kind === 'archives' ? 'Archived' : 'Project') + (body && !String(inf.title || '').toLowerCase().includes(q) ? ' · ' + fxSnip(body, q) : ''), icon: kind === 'areas' ? 'areas' : 'projects', ctx: fxCtxOfKey(k), at: m.updatedAt || 0, open: () => kind === 'archives' ? openRef(k) : wsOpen(k, kind) });
     }
     for (const p of Object.values(ST.pages)) {
@@ -24512,10 +24512,10 @@ function pjOverview(key) {
   return h('div', { class: 'pj2-gd' }, main, nar ? null : h('aside', { class: 'pj2-side', 'aria-label': 'Project details' }, ...side.map(([id, l, m, btn, kids]) => h('section', { class: 'pj2-rs', 'data-sec': id }, h('header', null, h('h2', null, l), h('span', { class: 'm' }, m), btn), ...kids))));
 }
 
-/* ---- put it on the page: projects only, areas keep their page ---- */
-{ const _ov = wsOverview; wsOverview = function (key) { return wsKind(key) === 'areas' ? _ov.apply(this, arguments) : pjOverview(key); }; }
+/* ---- put it on the page (areas: see Release 65) ---- */
+{ const _ov = wsOverview; wsOverview = function (key) { return wsKind(key) === 'areas' ? arOverview(key) : pjOverview(key); }; }
 { const _wh = wsHeader; wsHeader = function (key, tab) {
-  const el = _wh.apply(this, arguments); if (wsKind(key) === 'areas') return el; el.classList.add('pj2-hero'); if (tab !== 'overview') return el;
+  const el = _wh.apply(this, arguments); el.classList.add('pj2-hero'); if (wsKind(key) === 'areas') return arHead(el, key, tab); if (tab !== 'overview') return el;
   el.classList.add('ovw'); el.querySelector('.wsp-chips')?.remove(); if (!refInfo(key).icon) el.querySelector('.wsp-icon')?.remove();
   const s = pjHealth(key), ch = h('button', { class: 'pj2-chg', 'data-fk': 'health', onclick: e => { e.stopPropagation(); pjHealthPop(ch, key); } }, 'Change');
   el.querySelector('.wsp-std')?.replaceWith(h('div', { class: 'pj2-hl ' + s.level }, h('span', { class: 'pj2-hs' }, h('i'), s.text), s.why ? h('span', { class: 'pj2-hw' }, s.why) : null, s.set ? h('span', { class: 'pj2-hb' }, 'Set by you ' + pjDay(ymd(new Date(s.set)))) : null, ch));
@@ -24523,9 +24523,9 @@ function pjOverview(key) {
 }; }
 { const _wr = wsRender; wsRender = ctxBypass(function (ov) {
   const a = document.activeElement, fk = a && ov && ov.contains(a) && a.dataset ? a.dataset.fk : null; if (ov && ov.clientWidth) PJ.w = ov.clientWidth;
-  const r = _wr.apply(this, arguments), key = wsUI.key, ws = ov && ov.querySelector('.hb-scroll.ws'); if (!ws || !key || !refExists(key) || wsKind(key) === 'areas') return r;
+  const r = _wr.apply(this, arguments), key = wsUI.key, ws = ov && ov.querySelector('.hb-scroll.ws'); if (!ws || !key || !refExists(key)) return r;
   ws.classList.add('pj2'); ws.classList.toggle('nar', PJ.w < 980); ws.classList.toggle('ph', PJ.w < 640); ws.classList.toggle('mid', PJ.w < 760); PJ.ro?.disconnect(); PJ.ro?.observe(ov);
-  if (ws.dataset.tab === 'overview' && !ws.querySelector('.pj2-ts')) ws.querySelector('.wsp-hero')?.after(pjTiles(key));
+  if (ws.dataset.tab === 'overview' && !ws.querySelector('.pj2-ts')) ws.querySelector('.wsp-hero')?.after(wsKind(key) === 'areas' ? arTiles(key) : pjTiles(key));
   if (fk) { const n = ws.querySelector(`[data-fk="${CSS.escape(fk)}"]`); if (n) n.focus({ preventScroll: true }); }
   return r;
 }); }
@@ -24605,7 +24605,7 @@ for (const ev of ['pointerup', 'pointercancel', 'dragend', 'drop']) document.add
 document.addEventListener('dragstart', () => { MO.drag = true; }, true);
 
 /* ---- page moments ---- */
-function moNeed(ws) { const seen = n => { const r = n.getBoundingClientRect(); return r.height && r.top > 60 && r.bottom < innerHeight; }; const row = [...ws.querySelectorAll('.pj2-r.t .c-bad')].map(n => n.closest('.pj2-r')).find(seen); return row || [...ws.querySelectorAll('.pj2-t')].find(n => n.querySelector('b.c-bad,b.c-warn')) || null; }
+function moNeed(ws) { const seen = n => { const r = n.getBoundingClientRect(); return r.height && r.top > 60 && r.bottom < innerHeight; }; const row = [...ws.querySelectorAll('.pj2-r.t .c-bad,.pj2-r.ar-need')].map(n => n.closest('.pj2-r')).find(seen); return row || [...ws.querySelectorAll('.pj2-t')].find(n => n.querySelector('b.c-bad,b.c-warn')) || null; }
 function moSweep() {
   const p = moPage(); if (!p || moLvl() !== 'full') return; const s = moLayer().querySelector('.mo-sw');
   moGo(s, [{ transform: 'translateX(-125%) skewX(-14deg)', opacity: 0 }, { opacity: 1, offset: .35 }, { opacity: 1, offset: .65 }, { transform: 'translateX(150%) skewX(-14deg)', opacity: 0 }], { duration: 4600, easing: 'cubic-bezier(.4,.1,.6,.9)', fill: 'none' });
@@ -24635,7 +24635,7 @@ function moBurst(at) {
 function moGoals(key) {
   const now_ = { key, st: pjStatus(key), g: new Set(paraGoals(key).filter(g => g.done).map(g => g.id)) }, was = MO.goals; MO.goals = now_; if (!was || was.key !== key || Date.now() - MO.tap > 2500) return;
   const hit = paraGoals(key).find(g => g.done && !was.g.has(g.id)), fin = now_.st === 'done' && was.st !== 'done'; if (!hit && !fin) return;
-  if (hit && !fin) toast('Milestone reached · ' + hit.title, 4000); const at = MO.tapAt; requestAnimationFrame(() => moBurst(at));
+  if (hit && !fin) toast((wsKind(key) === 'areas' ? 'Goal reached · ' : 'Milestone reached · ') + hit.title, 4000); const at = MO.tapAt; requestAnimationFrame(() => moBurst(at));
 }
 function moCanPlay(p) { const a = document.activeElement; return !!p && p.kind === 'pj' && moLvl() === 'full' && !document.hidden && !MO.drag && !MO.down && !moFocusOn() && Date.now() - MO.last > 4000 && !$('.modal-bg,.menu,.pop,.dd') && !(a && (a.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName))) && !!(p.ws.querySelector('.pj2-hl:is(.risk,.off)') || moNeed(p.ws)); }
 setInterval(() => { if (Date.now() - MO.moment >= 600000) { if (moCanPlay(moPage())) { MO.moment = Date.now(); (MO.turn++ % 2 ? moRipple : moSweep)(); } } skySync(); }, 1000);
@@ -24644,7 +24644,7 @@ setInterval(() => { if (Date.now() - MO.moment >= 600000) { if (moCanPlay(moPage
   const old = ov && ov.querySelector('.ws.pj2[data-tab=overview]'), same = old && old.dataset.key === wsUI.key, marks = same && moLvl() !== 'off' && !document.hidden ? moMarks(old) : null;
   const r = _wr.apply(this, arguments);
   try {
-    const key = wsUI.key; if (key && refExists(key) && wsKind(key) !== 'areas') moGoals(key); else MO.goals = null;
+    const key = wsUI.key; if (key && refExists(key)) moGoals(key); else MO.goals = null;
     const ws = ov && ov.querySelector('.ws.pj2[data-tab=overview]'); if (!ws) MO.load = null;
     else if (!same) { MO.load = null; if (moLvl() === 'full' && !moSeen(key)) { MO.load = [key, performance.now()]; moLoad(ws, 0); } else for (const n of ws.querySelectorAll('.pj2-ts,.wsp-body')) moGo(n, [{ opacity: 0 }, { opacity: 1 }], { duration: 160 }); }
     else if (MO.load && MO.load[0] === key && performance.now() - MO.load[1] < 1100) moLoad(ws, performance.now() - MO.load[1]); else if (marks) moDiff(ws, marks);
@@ -24703,12 +24703,12 @@ function moSettingsSection(row) {
   const pick = (label, opts, cur, fn) => h('div', { class: 'pj2-seg', role: 'group', 'aria-label': label }, ...opts.map(([v, l]) => h('button', { type: 'button', class: v === cur ? 'on' : '', 'aria-pressed': String(v === cur), 'data-v': String(v), onclick: () => { fn(v); paint(label); } }, l)));
   const paint = keep => {
     const c = moCfg(), rm = MO.rm.matches, [a, b] = moEdge(), w = wxGet(), cur = w.data && w.data.current, on = c.wx !== 'off';
-    const out = !on ? 'Snow settles on cards. Rain splashes and runs down the tiles.' : rm ? 'Reduce Motion is on for this device, so nothing falls.' : c.wx === 'match' ? (cur ? `Right now${w.name ? ' in ' + w.name : ''}: ${wxKind(cur.weather_code, cur.is_day)[1].toLowerCase()}. ${skyOutside() ? '' : 'Nothing falls until it rains or snows.'}` : w.lat != null ? 'Getting your weather…' : 'Corkboard needs a place to check the weather.') : 'Shown on Today and on project pages. Stops during focus sessions.';
+    const out = !on ? 'Snow settles on cards. Rain splashes and runs down the tiles.' : rm ? 'Reduce Motion is on for this device, so nothing falls.' : c.wx === 'match' ? (cur ? `Right now${w.name ? ' in ' + w.name : ''}: ${wxKind(cur.weather_code, cur.is_day)[1].toLowerCase()}. ${skyOutside() ? '' : 'Nothing falls until it rains or snows.'}` : w.lat != null ? 'Getting your weather…' : 'Corkboard needs a place to check the weather.') : 'Shown on Today and on project and area pages. Stops during focus sessions.';
     const color = (l, v, k) => { const i = h('input', { type: 'color', value: v, 'aria-label': l }); i.addEventListener('input', () => moSet({ edge: 'own', e1: k === 'e1' ? i.value : moEdge()[0], e2: k === 'e2' ? i.value : moEdge()[1] })); i.addEventListener('change', () => paint()); return h('label', null, i, l); };
     const can = !rm && c.motion === 'full' && (moPage() || {}).kind === 'pj', play = (l, fn) => h('button', { class: 'btn', disabled: can ? null : '', onclick: () => { $$('.modal-bg').at(-1)?.remove(); setTimeout(fn, 250); } }, l);
     box.replaceChildren(h('p', { class: 'set-sub' }, 'These settings stay on this device.'),
       row('Motion', pick('Motion', [['full', 'Full'], ['subtle', 'Subtle'], ['off', 'Off']], c.motion, v => moSet({ motion: v })), rm ? 'Reduce Motion is on for this device, so motion is off.' : { full: 'Page loads, small responses, and a light sweep or tile ripple now and then', subtle: 'Small responses only', off: 'Changes happen instantly' }[c.motion]),
-      row('Try it', h('div', { class: 'mo-try' }, play('Light sweep', moSweep), play('Tile ripple', moRipple), play('Milestone', () => moBurst())), can ? 'Closes Settings and plays it once' : 'Open a project page with motion on Full to try these'),
+      row('Try it', h('div', { class: 'mo-try' }, play('Light sweep', moSweep), play('Tile ripple', moRipple), play('Milestone', () => moBurst())), can ? 'Closes Settings and plays it once' : 'Open a project or area page with motion on Full to try these'),
       h('div', { class: 'mo-h' }, 'Tile border'), h('div', { class: 'mo-ed', role: 'group', 'aria-label': 'Tile border' }, ...Object.entries(MO_EDGE).map(([k, [l, x, y]]) => h('button', { type: 'button', class: c.edge === k ? 'on' : '', 'aria-pressed': String(c.edge === k), 'data-v': k, onclick: () => { moSet({ edge: k }); paint(); } }, h('i', { style: { background: `linear-gradient(115deg,${x},${y} 50%,${x})` } }), l))),
       h('div', { class: 'mo-cp' }, color('Dark end', a, 'e1'), color('Light end', b, 'e2'), h('span', { class: 'set-sub' }, c.edge === 'own' ? 'Your own mix' : 'Or pick any two colors')),
       h('div', { class: 'mo-h' }, 'Weather'), row('Effect', pick('Effect', [['off', 'Off'], ['snow', 'Snow'], ['rain', 'Rain'], ['match', 'Match outside']], c.wx, v => { moSet({ wx: v }); SKY.ask = 0; skySync(); }), out),
@@ -24858,4 +24858,166 @@ function npTiles(key) {
   const list = wsNoteFiltered(key), pin = list.filter(npOn), rest = list.filter(c => !npOn(c));
   const grid = L => h('div', { class: 'npg' }, ...L.map(c => npTile(key, c)));
   return h('div', { class: 'npw' }, pin.length ? h('h4', null, wsIco('pin', 13), 'Pinned') : null, pin.length ? grid(pin) : null, pin.length && rest.length ? h('h4', null, 'Notes') : null, rest.length ? grid(rest) : null);
+}
+
+/* ===================== Release 65: the area page (standards, habits, projects flowing through, people) ===================== */
+{ const o = ['overview', 'goals', 'tasks', 'habits', 'projects', 'pages', 'notes', 'dbs', 'resources', 'board']; WS_TABS_A.sort((a, b) => o.indexOf(a[0]) - o.indexOf(b[0])); }
+const AR = { f: {} };
+const AR_R = { hold: ['Holding', 'ok'], slip: ['Slipping', 'warn'], broken: ['Broken', 'bad'] };
+
+/* ---- standards: a short list, one rating a week. The old single line is read as the first item until the list is saved,
+   under a fixed id so two devices never end up with two copies. `standard` stays equal to the first item for older versions. ---- */
+function arStd(key) {
+  const m = paraGet(key); if (Array.isArray(m.standards)) return m.standards.map(x => x.ratings ? x : { ...x, ratings: {} });
+  const t = (m.standard || '').trim(), c = m.stdCheck; return t ? [{ id: 'std0', text: t, ratings: c && c.week ? { [c.week]: c.ok ? 'hold' : 'slip' } : {} }] : [];
+}
+function arStdPut(key, L) { const m = paraSet(key); m.standards = L; m.standard = L.length ? L[0].text : ''; }
+function arRate(key, id, r) {
+  checkpoint(); const L = structuredClone(arStd(key)), x = L.find(y => y.id === id); if (!x) return; const wk = wsWeek()[0];
+  if (AR_R[r]) x.ratings[wk] = r; else delete x.ratings[wk]; arStdPut(key, L); save(); hbRender();
+}
+const arWeeks = () => { const w = wsWeek()[0]; return [...Array(8)].map((_, i) => addDays(w, (i - 7) * 7)); };
+/* the newest rating of the last eight weeks: a new week starts unrated, but the standard has not changed */
+const arNow = x => { const w = arWeeks().reverse().find(k => AR_R[x.ratings[k]]); return w ? x.ratings[w] : null; };
+function arStdDlg(key) {
+  const was = arStd(key), D = was.map(x => ({ id: x.id, text: x.text })), box = h('div', { class: 'ar-ed' }), tip = h('p', { class: 'muted ar-tip' }); let bg;
+  const hint = () => { tip.textContent = D.length > 5 ? 'More than five is hard to hold. Keep the ones that help every project.' : 'Three to five works best. Each one gets a rating every week.'; };
+  const draw = at => {
+    if (!D.length) D.push({ id: uid(), text: '' });
+    box.replaceChildren(...D.map((x, i) => { const inp = pjIn(x.text, i ? 'Another standard' : 'e.g. Every shoot has a lighting and camera plan first'); inp.setAttribute('aria-label', 'Standard ' + (i + 1)); inp.maxLength = 200; inp.addEventListener('input', () => { x.text = inp.value; });
+      const mv = (d, l, ch) => h('button', { type: 'button', class: 'hb-more', title: l, 'aria-label': `${l}: standard ${i + 1}`, disabled: i + d < 0 || i + d >= D.length ? '' : null, onclick: () => { D.splice(i + d, 0, D.splice(i, 1)[0]); draw(i + d); } }, ch);
+      return h('div', { class: 'ar-er' }, inp, mv(-1, 'Move up', '↑'), mv(1, 'Move down', '↓'), h('button', { type: 'button', class: 'hb-more', title: 'Remove', 'aria-label': 'Remove standard ' + (i + 1), onclick: () => { D.splice(i, 1); draw(Math.max(0, i - 1)); } }, '×')); }));
+    hint(); if (at != null) box.querySelectorAll('input')[at]?.focus();
+  };
+  const ok = () => {
+    const cur = arStd(key), ids = new Set(was.map(x => x.id)), L = D.filter(x => x.text.trim()).map(x => ({ ratings: {}, ...(cur.find(y => y.id === x.id) || {}), id: x.id, text: x.text.trim() }));
+    for (const y of cur) if (!ids.has(y.id)) L.push(y); /* added on another device while this window was open */
+    const gone = was.filter(x => !L.some(y => y.id === x.id)).length; bg.remove(); if (JSON.stringify(L) === JSON.stringify(cur)) return;
+    checkpoint(); arStdPut(key, structuredClone(L)); save(); hbRender(); toast(gone ? `${pjN(gone, 'standard')} removed` : 'Saved', gone ? 6000 : 2500, gone ? { action: { label: 'Undo', fn: () => { undo(); hbRender(); } } } : undefined);
+  };
+  bg = modal([h('h3', null, 'Standards'), tip, box, h('button', { type: 'button', class: 'btn ar-add', onclick: () => { D.push({ id: uid(), text: '' }); draw(D.length - 1); } }, '+ Add standard'), h('div', { class: 'ai-actions' }, h('button', { class: 'btn primary', onclick: ok }, 'Save'), h('button', { class: 'btn', onclick: () => bg.remove() }, 'Cancel'))]);
+  const m = bg.querySelector('.modal'); m.classList.add('pj2-dlg', 'ar-dlg'); m.setAttribute('role', 'dialog'); m.setAttribute('aria-modal', 'true'); m.setAttribute('aria-label', 'Standards');
+  m.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); bg.remove(); } else if (e.key === 'Enter' && e.target.matches('input')) { e.preventDefault(); e.stopPropagation(); if (e.metaKey || e.ctrlKey) return ok(); const i = [...box.querySelectorAll('input')].indexOf(e.target); if (i === D.length - 1 && D[i].text.trim()) D.push({ id: uid(), text: '' }); draw(Math.min(i + 1, D.length - 1)); } });
+  draw(0);
+}
+function arStdSec(key) {
+  const L = arStd(key), W = arWeeks(), t = W[7], day = w => w === t ? 'This week' : 'Week of ' + pjDay(w), say = r => r ? AR_R[r][0] : 'Not rated';
+  if (!L.length) return pjSec('standards', 'Standards', 'What good looks like here. Add three to five, then rate them each week.', pjBtn('Add', () => arStdDlg(key), 'plus', 'stdedit'));
+  return pjSec('standards', 'Standards', 'What good looks like here, rated every week', pjBtn('Edit', () => arStdDlg(key), 'edit', 'stdedit'), pjHead('ar-s', 'Standard', 'Last 8 weeks', 'This week'),
+    ...L.map(x => { const r = x.ratings[t], sel = h('select', { 'data-fk': 'sr-' + x.id, class: AR_R[r] ? 'c-' + AR_R[r][1] : 'm', 'aria-label': 'Rating this week: ' + x.text }, h('option', { value: '' }, AR_R[r] ? 'Clear rating' : 'Rate it'), ...Object.entries(AR_R).map(([k, [l]]) => h('option', { value: k }, l))); sel.value = AR_R[r] ? r : ''; sel.addEventListener('change', () => arRate(key, x.id, sel.value));
+      const hist = W.map(w => `${day(w)}: ${say(AR_R[x.ratings[w]] ? x.ratings[w] : null)}`), now_ = arNow(x);
+      return h('div', { class: 'pj2-r ar-s' + (now_ === 'slip' || now_ === 'broken' ? ' ar-need' : ''), 'data-id': x.id }, h('button', { class: 'pj2-n', 'data-fk': 'sn-' + x.id, onclick: () => arStdDlg(key) }, x.text),
+        h('button', { class: 'ar-wk8', 'data-fk': 'sh-' + x.id, 'aria-label': `Last 8 weeks for ${x.text}. ${hist.join(', ')}`, onclick: e => { e.stopPropagation(); showMenuAt(e.currentTarget, [...hist].reverse().map(l => ({ info: l }))); } }, ...W.map((w, i) => h('i', { class: 'r-' + (AR_R[x.ratings[w]] ? x.ratings[w] : 'none'), title: hist[i] }))),
+        h('div', { class: 'sx' }, h('i', { class: 'pj2-dot r-' + (AR_R[r] ? r : 'none') }), sel)); }));
+}
+
+/* ---- habits: the team's and mine, never mixed ---- */
+const arHabits = key => areaHabits(key).filter(hb => !hb.paused);
+const arMissed = hb => wsWeek().filter(d => habState(hb, d) === 'missed');
+function arHabSec(key) {
+  const all = areaHabits(key), live = arHabits(key), W = wsWeek(), t = todayStr(), off = all.length - live.length, SAY = { done: 'done', missed: 'missed', due: 'due today', next: 'coming up', rest: 'not due', none: 'before it started' };
+  const add = (team, fk) => pjBtn('Add', () => habDialog(null, key, team), 'plus', fk);
+  if (!all.length) return pjSec('habits', 'Habits', 'What the team and you do to hold the standards. Nothing here yet.', add(true, 'addhab'));
+  const row = hb => { const s = habStreaks(hb).cur; return h('div', { class: 'pj2-r ar-h', 'data-id': hb.id }, h('button', { class: 'pj2-n', 'data-fk': 'hn-' + hb.id, title: td3DaysText(hb.days) + '. Click to edit', onclick: () => habDialog(hb) }, hb.name),
+    h('div', { class: 'ar-dy' }, ...W.map((d, i) => { const st = habState(hb, d); return h('button', { class: 'ar-c s-' + st, 'data-fk': `hc-${hb.id}-${i}`, 'aria-pressed': String(st === 'done'), disabled: d > t ? '' : null, title: `${DOW[i]}: ${SAY[st]}`, 'aria-label': `${hb.name}, ${DOW[i]}: ${SAY[st]}`, onclick: () => habToggle(hb, d) }, h('span', { 'aria-hidden': 'true' }, DOW[i][0]), h('i')); })),
+    h('span', { class: 'm ar-st' }, s ? `${s} in a row` : 'No streak')); };
+  const grp = (team, label) => { const L = live.filter(hb => !!hb.team === team); return [h('div', { class: 'pj2-r pj2-hd ar-h', 'aria-hidden': 'true' }, h('span', null, label), h('div', { class: 'ar-dy' }, ...W.map((d, i) => h('span', { class: d === t ? 'now' : null }, DOW[i]))), h('span', null, 'Streak')),
+    ...(L.length ? L.map(row) : [h('p', { class: 'pj2-no' }, team ? 'No team habits yet. ' : 'None of your own yet. ', h('button', { class: 'pj2-lk', onclick: () => habDialog(null, key, team) }, 'Add one'), team && live.length ? ', or open one of yours and choose Team.' : '')])]; };
+  return pjSec('habits', 'Habits', 'What the team and you do to hold the standards', add(false, 'addhab'), ...grp(true, 'Team'), ...grp(false, 'Mine'),
+    off ? h('button', { class: 'pj2-ft', onclick: () => { wsTabSet(key, 'habits'); hbRender(); } }, `${pjN(off, 'paused habit')} in Habits`) : null);
+}
+
+/* ---- projects flowing through ---- */
+const AR_TB = { next: ['Coming up', ['new', 'hold']], active: ['Active', ['active']], done: ['Finished', ['done']] };
+function arProjects(key) {
+  const w = { off: 0, risk: 1, ok: 2, none: 3 }, L = areaProjects(key).map(k => { const ts = pdTasks(k); return { k, ts, st: pjStatus(k), hl: pjHealth(k, ts), due: paraGet(k).deadline || '', name: refInfo(k).title }; });
+  const by = Object.fromEntries(Object.entries(AR_TB).map(([f, [, st]]) => [f, L.filter(p => st.includes(p.st))]));
+  by.active.sort((a, b) => w[a.hl.level] - w[b.hl.level] || (a.due || '9').localeCompare(b.due || '9') || a.name.localeCompare(b.name)); by.next.sort((a, b) => (a.due || '9').localeCompare(b.due || '9') || a.name.localeCompare(b.name)); by.done.sort((a, b) => b.due.localeCompare(a.due) || a.name.localeCompare(b.name));
+  return by;
+}
+const arShow = (key, f) => { AR.f[key] = f; hbRender(); pjJump('projects'); };
+function arProjSec(key, by) {
+  const n = areaProjects(key).length, add = pjBtn('New project', () => pnDialog('projects', key), 'plus', 'addproj'); if (!n) return pjSec('projects', 'Projects flowing through', 'No projects in this area yet. Start one here, or link one from the Projects tab.', add);
+  const f = AR.f[key] || (by.active.length ? 'active' : by.next.length ? 'next' : 'done'), L = by[f], max = 8;
+  const row = p => { const done = p.ts.filter(e => e.col === 'done').length, late = p.due && p.st !== 'done' && p.due < todayStr(); return h('div', { class: 'pj2-r ar-p' + (p.hl.level === 'risk' || p.hl.level === 'off' ? ' ar-need' : ''), 'data-key': p.k, onclick: ev => { if (!ev.target.closest('button')) wsOpen(p.k); } },
+    h('button', { class: 'pj2-n', 'data-fk': 'pn-' + p.k, title: p.name, onclick: () => wsOpen(p.k) }, p.name), h('span', { class: 'ar-hl c-' + ({ ok: 'ok', risk: 'warn', off: 'bad' }[p.hl.level] || 'none') }, h('i', { class: 'pj2-dot' }), p.hl.text), h('span', { class: 'm ar-wy', title: p.hl.why || null }, p.hl.why || '—'),
+    h('span', { class: 'ar-tk' }, p.ts.length ? `${done} / ${p.ts.length}` : '—'), h('span', { class: 'ar-du ' + (late ? 'c-bad' : p.due ? '' : 'm') }, p.due ? pjDay(p.due) : 'No deadline')); };
+  return pjSec('projects', 'Projects flowing through', 'Sorted by what needs you first', add,
+    h('div', { class: 'ar-tb', role: 'group', 'aria-label': 'Which projects' }, ...Object.entries(AR_TB).map(([k, [l]]) => h('button', { class: k === f ? 'on' : '', 'data-fk': 'pt-' + k, 'data-f': k, 'aria-pressed': String(k === f), onclick: () => { AR.f[key] = k; hbRender(); } }, l, h('em', null, String(by[k].length))))),
+    L.length ? pjHead('ar-p', 'Project', 'Health', 'Why', 'Tasks', 'Due') : h('p', { class: 'pj2-no' }, { next: 'Nothing is waiting to start.', active: 'No active projects right now.', done: 'Nothing finished yet.' }[f]), ...L.slice(0, max).map(row),
+    L.length > max ? h('button', { class: 'pj2-ft', onclick: () => { wsTabSet(key, 'projects'); hbRender(); } }, `Show all ${n} in Projects`) : null);
+}
+
+/* ---- who is carrying what: open tasks on the area and its active projects ---- */
+function arLoad(key, by) {
+  const ks = [key, ...by.active.map(p => p.k)], seen = new Set(), cnt = new Map(), ids = new Set(ks.flatMap(k => pplWs(k).map(m => m.id)).filter(id => !(personById(id) || {}).archived)); let open = 0, none = 0;
+  for (const k of ks) for (const e of pdTasks(k)) { if (e.col === 'done' || seen.has(e.key)) continue; seen.add(e.key); open++; const o = [...new Set(pjOwners(e))].filter(personById); if (!o.length) none++; for (const id of o) { cnt.set(id, (cnt.get(id) || 0) + 1); ids.add(id); } }
+  const L = [...ids].map(id => ({ p: personById(id), n: cnt.get(id) || 0 })).sort((a, b) => b.n - a.n || a.p.name.localeCompare(b.p.name)), sum = L.reduce((a, x) => a + x.n, 0);
+  return { L, open, none, even: L.length ? Math.ceil(sum / L.length) : 0, max: Math.max(1, ...L.map(x => x.n)) };
+}
+/* wins and opportunities this quarter, from People. Private notes never leave a person's own page */
+function arMarks(key) {
+  const sc = new Set(wsScope(key)), tk = new Set(wsTasks(key).map(e => e.key)), q = pplQStart(), out = new Map();
+  for (const p of peopleList()) for (const it of pplItems(p.id)) { if (!it.mark || it.priv || (it.at || 0) < q) continue; if (it.kind === 'note' ? !(it.note && sc.has(it.note.proj)) : !(it.kind === 'task' && it.e && tk.has(it.e.key))) continue; if (!out.has(it.key + it.mark)) out.set(it.key + it.mark, { p, it }); }
+  return [...out.values()].sort((a, b) => (b.it.at || 0) - (a.it.at || 0));
+}
+function arMarkAdd(key) { pplNoteDlg(); const m = $$('.ppl-modal').at(-1), s = m && m.querySelector('select[aria-label="Project"]'); if (!s) return; s.value = key; s.dispatchEvent(new Event('change')); m.querySelector('.ppl-seg .win')?.click(); }
+
+function arSide(key, by) {
+  const S = pjSide(key).filter(x => ['notes', 'res', 'act'].includes(x[0])), ld = arLoad(key, by), mk = arMarks(key), t = todayStr(), lk = (l, fn) => h('button', { class: 'pj2-lk', onclick: fn }, l), tab = k => { wsTabSet(key, k); hbRender(); };
+  const pc = pplWsCard(key), mem = pplWs(key), rows = new Map([...pc.querySelectorAll('.ppl-wsm')].map((el, i) => [mem[i].id, el])), pb = pc.querySelector('.hb-btn'); pb.textContent = 'Add'; pb.className = 'pj2-lk';
+  const ppl = ld.L.map(({ p, n }) => { const el = rows.get(p.id) || h('div', { class: 'ppl-wsm' }, h('button', { class: 'ppl-wsp', title: 'Open ' + p.name, onclick: () => pplOpen(p.id) }, pplAv(p, 30)), h('div', { class: 'ppl-wsn' }, h('button', { class: 'ppl-plink', onclick: () => pplOpen(p.id) }, p.name))), hot = n > ld.even;
+    const em = h('em', { class: 'ar-ld' + (hot ? ' hot' : ''), title: `${pjN(n, 'open task')}${hot ? ', more than an even share' : ''}` }, h('span', { class: 'ar-br', 'aria-hidden': 'true' }, h('i', { style: { width: n / ld.max * 100 + '%' } })), h('b', null, n ? String(n) : 'Free')), x = el.querySelector('.ppl-x2'); x ? x.before(em) : el.append(em); return el; });
+  const goals = wsGoalsAll(key).filter(x => !x.g.cancelled), gs = [...goals].sort((a, b) => !!a.g.done - !!b.g.done || (a.g.date || '9').localeCompare(b.g.date || '9')).slice(0, 6), all = PJ.all['m' + key];
+  return [['people', 'People', ld.L.length ? `${pjN(ld.open, 'open task')}${ld.even ? `, ${ld.even} each is even` : ''}` : '', pb, [h('div', { class: 'pj2-ppl' }, ...(ppl.length ? ppl : [h('p', { class: 'pj2-no' }, 'Add the people who work in this area.')])), ld.none ? h('p', { class: 'pj2-no ar-nt' }, `${pjN(ld.none, 'open task')} ${ld.none === 1 ? 'has' : 'have'} no owner.`) : null]],
+    ['wins', 'Wins and opportunities', mk.length ? String(mk.length) : '', lk('Add', () => arMarkAdd(key)), mk.length ? [...(all ? mk : mk.slice(0, 5)).map(({ p, it }) => h('button', { class: 'pj2-ri', 'aria-label': `${p.name}, ${it.mark === 'win' ? 'win' : 'opportunity'}`, onclick: () => pplOpen(p.id) }, pplAv(p, 20), h('span', { class: 'ppl-sens' }, it.kind === 'note' ? it.text : it.title), h('em', { class: it.mark === 'win' ? 'c-ok' : 'c-warn' }, it.mark === 'win' ? 'Win' : 'Opportunity'))), mk.length > 5 ? lk(all ? 'Show fewer' : `Show all ${mk.length}`, () => { PJ.all['m' + key] = !all; hbRender(); }) : null] : [h('p', { class: 'pj2-no' }, 'None this quarter. Notes in People that are linked to this area or its projects show here.')]],
+    ['goals', 'Goals', goals.length ? `${goals.filter(x => x.g.done).length} of ${goals.length}` : '', goals.length ? lk('Open', () => tab('goals')) : lk('Add', () => { wsUI.focusGoal = true; tab('goals'); }), gs.length ? gs.map(({ g, owner }) => h('button', { class: 'pj2-ri', title: owner === key ? null : refInfo(owner).title, onclick: () => tab('goals') }, h('span', null, g.title), h('em', { class: g.done ? 'c-ok' : g.date && g.date < t ? 'c-bad' : null }, g.done ? 'Done' : g.date ? pjDay(g.date) : 'No date'))) : [h('p', { class: 'pj2-no' }, 'No goals yet.')]],
+    ...S];
+}
+
+/* ---- the weekly review line and the tiles ---- */
+function arReview() {
+  const at = ST.settings.lastReview, last = at ? ymd(new Date(at)) : '', rr = ST.settings.reviewRemind, t = todayStr(), full = d => parseYmd(d).toLocaleDateString(undefined, { weekday: 'long' }), done = last ? `Last done ${last === t ? 'today' : pjDay(last)}.` : 'Not done yet.';
+  if (rr) { const prev = addDays(t, -((parseYmd(t).getDay() - rr.dow + 7) % 7)); if (last >= prev) return ['ok', 'Next review ' + full(prev), done]; return prev === t ? ['due', 'Review due today', done] : last ? ['late', 'Review was due ' + full(prev), done] : ['due', 'First review ' + full(prev), done]; }
+  if (!last) return ['due', 'Weekly review', done]; const nx = addDays(last, 7); return nx > t ? ['ok', 'Next review ' + full(nx), done] : [nx === t ? 'due' : 'late', nx === t ? 'Review due today' : 'Review was due ' + pjDay(nx), done];
+}
+function arHead(el, key, tab) {
+  const std = el.querySelector('.wsp-std'), L = arStd(key);
+  if (tab !== 'overview') { std?.replaceWith(h('button', { class: 'wsp-std' + (L.length ? '' : ' empty'), title: 'Edit standards', onclick: () => arStdDlg(key) }, h('em', null, L.length > 1 ? 'STANDARDS' : 'STANDARD'), L.length ? L[0].text + (L.length > 1 ? ` and ${L.length - 1} more` : '') : 'Add the standards you hold for this area')); return el; }
+  el.classList.add('ovw'); el.querySelector('.wsp-chips')?.remove(); if (!refInfo(key).icon) el.querySelector('.wsp-icon')?.remove();
+  const [lv, big, sub] = arReview(); std?.replaceWith(h('div', { class: 'pj2-hl ar-rv ' + ({ late: 'risk' }[lv] || '') }, h('span', { class: 'pj2-hs' }, h('i'), big), h('span', { class: 'pj2-hw' }, sub), h('button', { class: 'ar-go', 'data-fk': 'review', onclick: () => openHub('review') }, 'Start review')));
+  el.querySelector('.wsp-id')?.append(h('div', { class: 'pj2-tags' }, el.querySelector('.ctx-pill.hdr'), el.querySelector('.pt-hdr'))); return el;
+}
+function arTiles(key) {
+  const S = arStd(key), N = S.map(arNow), rated = N.filter(Boolean).length, hold = N.filter(x => x === 'hold').length, slip = N.filter(x => x === 'slip').length, br = N.filter(x => x === 'broken').length, wk0 = wsWeek()[0], left = S.filter(x => !AR_R[x.ratings[wk0]]).length;
+  const T = arHabits(key).filter(hb => hb.team), miss = T.map(hb => ({ hb, d: arMissed(hb).at(-1) })).filter(x => x.d).sort((a, b) => b.d.localeCompare(a.d)), by = arProjects(key), need = by.active.filter(p => p.hl.level === 'risk' || p.hl.level === 'off'), wk = paraTime(key, 'week'), all = paraTime(key, 'all');
+  const tile = (id, label, big, sub, tone, fn) => h('button', { class: 'pj2-t', 'data-tile': id, 'data-fk': 'tile-' + id, onclick: fn }, h('span', null, label), h('b', { class: tone ? 'c-' + tone : null }, big), h('span', null, sub));
+  return h('div', { class: 'pj2-ts' },
+    tile('std', 'Standards holding', rated ? `${hold} / ${rated}` : '—', !S.length ? 'None yet' : !rated ? `${pjN(S.length, 'standard')} to rate` : br || slip ? [br ? `${br} broken` : '', slip ? `${slip} slipping` : ''].filter(Boolean).join(', ') : left ? `${left} to rate this week` : 'All holding', br ? 'bad' : slip ? 'warn' : rated ? 'ok' : '', () => S.length ? pjJump('standards') : arStdDlg(key)),
+    tile('hab', 'Team habits kept', T.length ? `${T.length - miss.length} / ${T.length}` : '—', !T.length ? 'No team habits yet' : miss.length ? `${miss.length} missed, last ${DOW[parseYmd(miss[0].d).getDay()]}` : 'All on schedule', !T.length ? '' : miss.length ? 'warn' : 'ok', () => pjJump('habits')),
+    tile('act', 'Active projects', String(by.active.length), by.next.length ? `${by.next.length} coming up` : by.done.length ? `${by.done.length} finished` : 'None coming up', '', () => arShow(key, 'active')),
+    tile('need', 'Need attention', String(need.length), need.length ? need[0].name : by.active.length ? 'Every project is on track' : 'No active projects', need.some(p => p.hl.level === 'off') ? 'bad' : need.length ? 'warn' : '', () => arShow(key, 'active')),
+    tile('week', 'This week', fmtHM(wk >= 1 ? wk : 0), all >= 1 ? fmtHM(all) + ' total' : 'No time tracked yet', '', () => { (PJ.open[key] = PJ.open[key] || {}).time = true; hbRender(); pjJump('time'); }));
+}
+
+/* ---- the page ---- */
+function arPlansBody(key, own) {
+  const nx = wsNext(key), L = [nx, ...own.filter(e => !nx || e.key !== nx.key)].filter(Boolean).slice(0, 6), pl = wsPlansWeek(key).slice(0, 5), from = nx && !own.some(e => e.key === nx.key) ? wsScope(key).find(k => k !== key && pdTasks(k).some(e => e.key === nx.key)) : null;
+  return h('div', null, from ? h('p', { class: 'pj2-no' }, 'Next up is in ', h('button', { class: 'pj2-lk', onclick: () => wsOpen(from) }, refInfo(from).title), '.') : null, L.length ? pjHead('t', '', 'Task', 'Owner', 'Status', 'Due', '') : h('p', { class: 'pj2-no' }, 'No open tasks.'), ...L.map((e, i) => pjTaskRow(key, e, !!nx && i === 0)),
+    ...pl.map(e => h('div', { class: 'pj2-r kv' }, h('span', { class: 'm' }, parseYmd(e.it.block.date).toLocaleDateString(undefined, { weekday: 'short' }) + ' ' + (e.it.block.start || '')), h('button', { class: 'pj2-n', onclick: () => entryOpen(e) }, e.text))), pl.length ? null : h('p', { class: 'pj2-no' }, 'No time blocked for this area this week.'),
+    h('div', { class: 'ar-ac' }, key[0] === 'd' ? null : pjBtn('Task', ev => askText(ev.currentTarget, 'New task', '', v => { if (v && v.trim() && wsAddTask(key, v)) { hbRender(); toast('Task added'); } }), 'plus', 'addtask'), pjBtn('Schedule', () => openHub('plan'), null, 'sched'), pjBtn('Open Tasks', () => { wsTabSet(key, 'tasks'); hbRender(); }, null, 'opentasks')));
+}
+function arAboutBody(key) {
+  const m = paraGet(key), c = ctxOf(key), at = Math.max(hbStats(key).at || 0, ...wsActivity(key, 1).map(a => a.at)), ago = at > 0 ? Math.floor((Date.now() - at) / 864e5) : -1, kv = (k, v) => h('div', { class: 'pj2-r kv' }, h('span', { class: 'm' }, k), h('span', null, v));
+  return h('div', null, m.desc ? h('p', { class: 'pj2-tx' }, m.desc) : h('p', { class: 'pj2-tx m' }, 'Nothing written yet. ', h('button', { class: 'pj2-lk', onclick: () => wsEdit(key, 'line') }, 'Say what this area covers')), kv('Kind', 'Ongoing, no deadline'), kv('Context', c ? ctxById(c).name : 'None'), ago >= 0 ? kv('Last change', ago ? pjN(ago, 'day') + ' ago' : 'Today') : null, h('div', { class: 'ar-ac' }, pjBtn('Edit', () => wsEdit(key), 'edit', 'editarea')));
+}
+function arOverview(key) {
+  const nar = PJ.w < 980, by = arProjects(key), wk = paraTime(key, 'week'), side = arSide(key, by), c = ctxOf(key), own = pdTasks(key).filter(e => e.col !== 'done').sort((a, b) => (entryLate(b) ? 1 : 0) - (entryLate(a) ? 1 : 0) || (a.due || '9').localeCompare(b.due || '9')), late = own.filter(entryLate).length, pl = wsPlansWeek(key).length; let map = null;
+  const o = PJ.open[key] = PJ.open[key] || {}; if (o.plans === undefined && late) o.plans = true;
+  try { const G = gvGraphLocal(key, (ST.settings.mapLocal || {})[key] || 1), n = G ? G.N.size - 1 : 0; if (n > 0) map = pjFold(key, 'map', 'Connections', pjN(n, 'linked item'), () => gvLocalCard(key)); } catch (e) { console.warn('local map', e); }
+  const plans = pjFold(key, 'plans', 'Tasks and plans', late ? pjN(late, 'late task') : own.length || pl ? [own.length ? pjN(own.length, 'open task') : '', pl ? pjN(pl, 'plan') + ' this week' : ''].filter(Boolean).join(', ') : 'Nothing planned', () => arPlansBody(key, own)); if (late) plans.querySelector('em').className = 'c-bad';
+  const main = h('div', { class: 'pj2-ml' }, arStdSec(key), arHabSec(key), arProjSec(key, by),
+    h('div', { class: 'pj2-p pj2-more' }, plans, pjFold(key, 'about', 'About this area', 'Ongoing' + (c ? ', ' + ctxById(c).name : ''), () => arAboutBody(key)), pjFold(key, 'time', 'Time', fmtHM(wk >= 1 ? wk : 0) + ' this week', () => pjTimeBody(key)), map),
+    nar ? h('div', { class: 'pj2-p pj2-more' }, ...side.map(([id, l, m, btn, kids]) => pjFold(key, 'side-' + id, l, m, () => h('div', { class: 'pj2-rs' }, ...kids.filter(Boolean), btn ? h('div', { class: 'pj2-rf' }, btn) : null)))) : null);
+  return h('div', { class: 'pj2-gd' }, main, nar ? null : h('aside', { class: 'pj2-side', 'aria-label': 'Area details' }, ...side.map(([id, l, m, btn, kids]) => h('section', { class: 'pj2-rs', 'data-sec': id }, h('header', null, h('h2', null, l), h('span', { class: 'm' }, m), btn), ...kids.filter(Boolean)))));
 }
