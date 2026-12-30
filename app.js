@@ -6042,6 +6042,7 @@ function openSettings() {
       tgl('Show Recent', null, st.showRecent !== false, v => { st.showRecent = v; save(); renderSidebar(); }),
     ],
     Today: () => tdSettingsSection(row),
+    'Motion and weather': () => moSettingsSection(row),
     Contexts: () => ctxSettingsSection(row),
     Tags: () => [row('Tags', hbBtn('Manage tags…', () => tagManager()), 'One tag list for tasks, pages and journal entries, cards and notes, projects and areas, and resources.')],
     AI: () => aiSettingsSection().slice(1),
@@ -24397,8 +24398,8 @@ function pjOwners(e) {
   if (e.kind === 'row') { const pr = (e.db.schema || []).find(x => x.type === 'person'); return (pr && (e.row.values || {})[pr.id]) || []; }
   return (e.b && e.b.assignee) || [];
 }
-function pjDone(key, e) {
-  const was = e.col === 'done'; entryMove(e.key, was ? 'todo' : 'done'); hbRender();
+function pjDone(key, e, quick) {
+  const was = e.col === 'done'; if (!was && !quick && moFinish(key, e)) return; entryMove(e.key, was ? 'todo' : 'done'); hbRender();
   if (!was) toast('Completed', 5000, { action: { label: 'Undo', fn: () => { undo(); if (hbOpen() === 'ws') hbRender(); } } });
 }
 function pjFocusBtn(e) {
@@ -24529,3 +24530,193 @@ function pjOverview(key) {
   return r;
 }); }
 PJ.ro = typeof ResizeObserver === 'function' ? new ResizeObserver(es => { const ov = es[0].target, w = ov.clientWidth, was = PJ.w; if (!w || hbOpen() !== 'ws') return; const ws = ov.querySelector('.ws.pj2'); if (!ws) return; const side = (was < 980) !== (w < 980); PJ.w = w; ws.classList.toggle('nar', w < 980); ws.classList.toggle('ph', w < 640); ws.classList.toggle('mid', w < 760); if (side && ws.dataset.tab === 'overview') requestAnimationFrame(() => hbRender()); }) : null;
+
+/* ===================== Release 63: motion, tile borders and weather ===================== */
+/* kept on this device only, so a phone can be calmer than the Mac */
+const MO_KEY = 'corkboard.motion', MO_DEF = { motion: 'full', edge: 'graphite', e1: '', e2: '', wx: 'off', amt: 1, land: true };
+const MO_EDGE = { graphite: ['Graphite', '#08090a', '#5a5e64'], silver: ['Silver', '#2a2c2f', '#c9cdd3'], slate: ['Slate', '#0d1117', '#64748b'], amber: ['Amber', '#120c07', '#c98a4b'], green: ['Green', '#07100b', '#5fae86'] };
+const MO = { c: null, at: null, open: null, load: null, last: Date.now(), moment: Date.now(), turn: 0, ptr: null, tap: 0, goals: null, rm: matchMedia('(prefers-reduced-motion: reduce)') };
+function moCfg() { if (!MO.c) { let o = {}; try { o = JSON.parse(localStorage.getItem(MO_KEY) || '{}') || {}; } catch (_) { } MO.c = { ...MO_DEF, ...o }; } return MO.c; }
+function moSet(p) { MO.c = { ...moCfg(), ...p }; try { localStorage.setItem(MO_KEY, JSON.stringify(MO.c)); } catch (_) { } moApply(); }
+const moLvl = () => MO.rm.matches ? 'off' : moCfg().motion;
+const moMix = (hex, to, k) => '#' + [1, 3, 5].map(i => Math.round(parseInt(hex.slice(i, i + 2), 16) * (1 - k) + to * k).toString(16).padStart(2, '0')).join('');
+function moEdge() { const c = moCfg(), p = MO_EDGE[c.edge]; return p ? [p[1], p[2]] : [c.e1 || '#08090a', c.e2 || '#5a5e64']; }
+function moApply() {
+  const l = moLvl(), c = moCfg(), [a, b] = moEdge(), st = document.documentElement.style; for (const k of ['full', 'subtle', 'off']) document.body.classList.toggle('mo-' + k, l === k);
+  st.setProperty('--ed1', a); st.setProperty('--ed2', b); st.setProperty('--ed3', moMix(b, 255, .4)); const g = c.edge === 'graphite'; st.setProperty('--el1', g ? '#d4d2cc' : moMix(b, 255, .55)); st.setProperty('--el2', g ? '#a9a8a3' : b);
+  skySync();
+}
+function moGo(n, frames, o) { if (!n || !n.animate || moLvl() === 'off') return null; const a = n.animate(frames, { easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards', ...o }); if (MO.skip) a.currentTime = MO.skip; return a; }
+const moFocusOn = () => { const a = FT().active; return !!(a && !a.paused); };
+const moPage = () => { const k = hbOpen(); if ($('.pv-wrap,.docedit,.dbfull,.tasksview')) return null; const ov = $('.dashview.hubview'); if (!ov) return null; if (k === 'today') return { kind: 'today', ov }; const ws = k === 'ws' && ov.querySelector('.ws.pj2[data-tab=overview]'); return ws ? { kind: 'pj', ov, ws, key: wsUI.key } : null; };
+
+/* ---- the layer that light, weather and bursts are drawn on; it never takes clicks ---- */
+function moLayer() {
+  let l = $('#moFx'); if (!l) { l = h('div', { id: 'moFx', 'aria-hidden': 'true' }, h('div', { class: 'mo-sw' }), h('canvas', { class: 'mo-wx' }), h('canvas', { class: 'mo-cv' }), h('div', { class: 'mo-fl' })); document.body.append(l); }
+  const ov = $('.dashview.hubview'); if (ov) { const r = ov.getBoundingClientRect(); if (l._r !== [r.left, r.top, r.width, r.height].join()) { l._r = [r.left, r.top, r.width, r.height].join(); Object.assign(l.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' }); } }
+  return l;
+}
+
+/* ---- page load ---- */
+function moCount(b, delay, skip) {
+  let node = b && b.firstChild; if (!node || node.nodeType !== 3) return; const end = node.nodeValue; let f; const time = end.match(/^(\d+)h (\d+)m$/), num = end.match(/^(\d+)( \/ \d+)?$/);
+  if (time) { const m = +time[1] * 60 + +time[2]; f = k => fmtHM(Math.max(60, Math.round(m * k))); } else if (num && +num[1]) f = k => Math.round(+num[1] * k) + (num[2] || ''); else return;
+  const t0 = performance.now() + delay - skip; b.setAttribute('aria-label', end);
+  const step = t => { const k = Math.min(1, Math.max(0, (t - t0) / 650)); node.nodeValue = k === 1 ? end : f(1 - Math.pow(1 - k, 3)); if (k < 1 && b.isConnected) requestAnimationFrame(step); else b.removeAttribute('aria-label'); };
+  if (skip < delay + 650) { node.nodeValue = f(0); requestAnimationFrame(step); setTimeout(() => { node.nodeValue = end; }, delay + 900); } else b.removeAttribute('aria-label');
+}
+function moLoad(ws, skip) {
+  MO.skip = skip || 0; const $q = s => [...ws.querySelectorAll(s)];
+  try {
+    $q('.pj2-t').forEach((n, i) => { moGo(n, [{ opacity: 0, transform: 'translateY(16px)' }, { opacity: 1, transform: 'none' }], { duration: 480, delay: i * 65 }); moCount(n.querySelector('b'), 120 + i * 65, MO.skip); });
+    moGo(ws.querySelector('.wsp-body'), [{ opacity: 0 }, { opacity: 1 }], { duration: 420, delay: 160 });
+    if (ws.querySelector('.pj2-hl:is(.risk,.off)')) moGo(ws.querySelector('.pj2-hs i'), [{ boxShadow: '0 0 0 0 color-mix(in srgb,var(--hc) 70%,transparent)' }, { boxShadow: '0 0 0 12px transparent' }], { duration: 900, delay: 650, easing: 'ease-out' });
+    $q('.pj2-bar i').forEach((n, i) => moGo(n, [{ transform: 'scaleX(0)', transformOrigin: 'left' }, { transform: 'scaleX(1)', transformOrigin: 'left' }], { duration: 260, delay: 250 + i * 170, easing: 'ease-out' }));
+  } finally { MO.skip = 0; }
+  if (skip || typeof IntersectionObserver !== 'function') return; MO.io?.disconnect();
+  MO.io = new IntersectionObserver(es => es.forEach(e => { if (!e.isIntersecting) return; MO.io.unobserve(e.target); const bar = e.target.querySelector('i'); moGo(bar, [{ width: '0%' }, { width: bar.style.width }], { duration: 800 }); e.target.querySelectorAll('.gm').forEach((g, i) => moGo(g, [{ transform: 'rotate(45deg) scale(0)' }, { transform: 'rotate(45deg) scale(1)' }], { duration: 320, delay: 350 + i * 130 })); }), { threshold: .4 });
+  $q('.pj2-tl .tk').forEach(n => MO.io.observe(n));
+}
+const moSeen = key => { let m = {}; try { m = JSON.parse(localStorage.getItem(MO_KEY + '.seen') || '{}') || {}; } catch (_) { } const t = todayStr(); if (m.d !== t) m = { d: t, k: [] }; if (m.k.includes(key)) return true; m.k.push(key); try { localStorage.setItem(MO_KEY + '.seen', JSON.stringify(m)); } catch (_) { } return false; };
+
+/* ---- changes on the page: rows slide to their new place, numbers and bars follow ---- */
+function moMarks(ws) {
+  const m = { rows: {}, tiles: {}, bars: {}, tl: ws.querySelector('.pj2-tl .tk>i')?.style.width };
+  ws.querySelectorAll('.pj2-r[data-key],.pj2-r[data-id]').forEach(n => { m.rows[n.dataset.key || n.dataset.id] = n.getBoundingClientRect().top; });
+  ws.querySelectorAll('.pj2-t').forEach(n => { m.tiles[n.dataset.tile] = n.querySelector('b').textContent; }); ws.querySelectorAll('.pj2-bar i').forEach(n => { m.bars[n.className] = n.style.flexGrow; }); return m;
+}
+function moDiff(ws, m) {
+  const now = moMarks(ws); let k = 0;
+  ws.querySelectorAll('.pj2-r[data-key],.pj2-r[data-id]').forEach(n => { const id = n.dataset.key || n.dataset.id, a = m.rows[id], b = now.rows[id]; if (a === undefined) moGo(n, [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 260, delay: Math.min(6, k++) * 40 }); else if (Math.abs(a - b) > 1 && Math.abs(a - b) < 1200) moGo(n, [{ transform: `translateY(${a - b}px)` }, { transform: 'none' }], { duration: 340 }); });
+  ws.querySelectorAll('.pj2-t').forEach(n => { const b = n.querySelector('b'), was = m.tiles[n.dataset.tile]; if (was !== undefined && was !== b.textContent) moGo(b, [{ transform: 'none' }, { transform: 'translateY(-4px)', offset: .4 }, { transform: 'none' }], { duration: 360, fill: 'none' }); });
+  if (Object.keys(m.bars).length) ws.querySelectorAll('.pj2-bar i').forEach(n => { const was = m.bars[n.className] || '0'; if (was !== n.style.flexGrow) moGo(n, [{ flexGrow: was }, { flexGrow: n.style.flexGrow }], { duration: 550 }); });
+}
+/* a finished task: check, strike through, slide away, then the page updates */
+function moFinish(key, e) {
+  if (moLvl() === 'off') return false; const row = $(`.ws.pj2 .pj2-r.t[data-key="${CSS.escape(e.key)}"]`); if (!row) return false; if (row.dataset.off) return true; row.dataset.off = '1';
+  const ck = row.querySelector('.pj2-ck'), tx = row.querySelector('.pj2-n'); ck.classList.add('on', 'k-done'); ck.classList.remove('k-' + e.col);
+  moGo(ck, [{ transform: 'scale(1)' }, { transform: 'scale(1.35)', offset: .45 }, { transform: 'scale(1)' }], { duration: 280 }); tx.classList.add('mo-sk'); moGo(row, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(26px)' }], { duration: 190, delay: 310, easing: 'ease-in', fill: 'both' });
+  let ran = false; const end = () => { if (ran) return; ran = true; removeEventListener('pagehide', end); pjDone(key, e, true); }; addEventListener('pagehide', end); setTimeout(end, 500); return true;
+}
+document.addEventListener('click', ev => { const s = ev.target.closest && ev.target.closest('.pj2-d>summary'); if (s) requestAnimationFrame(() => { if (s.parentElement.open) [...s.parentElement.children].slice(1).forEach(c => moGo(c, [{ opacity: 0, transform: 'translateY(-6px)' }, { opacity: 1, transform: 'none' }], { duration: 220 })); }); });
+document.addEventListener('pointermove', ev => { MO.last = Date.now(); if (ev.pointerType !== 'mouse') return; MO.ptr = [ev.clientX, ev.clientY]; const t = ev.target.closest && ev.target.closest('.pj2-t,.hub-today .td2-w'); if (t) { const r = t.getBoundingClientRect(); t.style.setProperty('--mx', ev.clientX - r.left + 'px'); t.style.setProperty('--my', ev.clientY - r.top + 'px'); } if (t !== MO.over) { MO.over = t; if (t) skyShake(t); } }, { passive: true });
+for (const ev of ['pointerdown', 'keydown', 'wheel', 'touchmove']) document.addEventListener(ev, x => { MO.last = Date.now(); if (ev === 'pointerdown') { MO.tap = Date.now(); MO.tapAt = [x.clientX, x.clientY]; MO.down = true; const t = x.pointerType !== 'mouse' && x.target.closest && x.target.closest('.pj2-t,.hub-today .td2-w'); if (t) skyShake(t); } else if (ev === 'keydown') MO.tap = Date.now(); }, { passive: true, capture: true });
+for (const ev of ['pointerup', 'pointercancel', 'dragend', 'drop']) document.addEventListener(ev, () => { MO.down = MO.drag = false; }, true);
+document.addEventListener('dragstart', () => { MO.drag = true; }, true);
+
+/* ---- page moments ---- */
+function moNeed(ws) { const seen = n => { const r = n.getBoundingClientRect(); return r.height && r.top > 60 && r.bottom < innerHeight; }; const row = [...ws.querySelectorAll('.pj2-r.t .c-bad')].map(n => n.closest('.pj2-r')).find(seen); return row || [...ws.querySelectorAll('.pj2-t')].find(n => n.querySelector('b.c-bad,b.c-warn')) || null; }
+function moSweep() {
+  const p = moPage(); if (!p || moLvl() !== 'full') return; const s = moLayer().querySelector('.mo-sw');
+  moGo(s, [{ transform: 'translateX(-125%) skewX(-14deg)', opacity: 0 }, { opacity: 1, offset: .35 }, { opacity: 1, offset: .65 }, { transform: 'translateX(150%) skewX(-14deg)', opacity: 0 }], { duration: 4600, easing: 'cubic-bezier(.4,.1,.6,.9)', fill: 'none' });
+  setTimeout(() => { const q = moPage(); if (!q || q.kind !== 'pj') return; const n = moNeed(q.ws), w = 'rgba(255,190,120,'; if (n) moGo(n, [{ boxShadow: `inset 0 0 0 1px ${w}0)`, backgroundColor: w + '0)' }, { boxShadow: `inset 0 0 0 1px ${w}.6)`, backgroundColor: w + '.1)', offset: .32 }, { boxShadow: `inset 0 0 0 1px ${w}.6)`, backgroundColor: w + '.1)', offset: .6 }, { boxShadow: `inset 0 0 0 1px ${w}0)`, backgroundColor: w + '0)' }], { duration: 3600, easing: 'ease-in-out', fill: 'none' }); if (SKY.beds) SKY.beds.forEach(b => { b.warm = 90; }); }, 2700);
+}
+function moRipple() {
+  const p = moPage(); if (!p || moLvl() !== 'full') return; const L = [...p.ov.querySelectorAll('.pj2-t,.td2-w')], main = p.ws ? Math.max(0, L.findIndex(n => n.querySelector('b.c-bad,b.c-warn'))) : -1;
+  L.forEach((n, i) => { setTimeout(() => skyShake(n), 120 + i * 95); const m = i === main, up = { transform: 'translateY(-9px)', filter: 'brightness(1.3)' }, z = { transform: 'none', filter: 'none' }; moGo(n, m ? [z, { ...up, offset: .16 }, { ...up, transform: 'translateY(-3px)', offset: .34 }, { ...up, transform: 'translateY(-3px)', offset: .8 }, z] : [z, { ...up, offset: .42 }, z], { duration: m ? 1900 : 760, delay: i * 95, easing: 'ease-in-out', fill: 'none' }); });
+}
+function moBurst(at) {
+  const l = moLvl(), p = moPage(), tile = p && p.ws && p.ws.querySelector('[data-tile=mile]'); if (l === 'off') return; let r = tile && tile.getBoundingClientRect(); if (r && (r.bottom < 40 || r.top > innerHeight)) r = null;
+  if (l === 'subtle') { const w = 'rgba(108,199,154,'; if (r) moGo(tile, [{ boxShadow: `0 0 0 0 ${w}0)` }, { boxShadow: `0 0 26px 4px ${w}.45)`, offset: .3 }, { boxShadow: `0 0 0 0 ${w}0)` }], { duration: 1400, fill: 'none' }); return; }
+  if (!$('.dashview.hubview')) return; const box = moLayer(), o = box.getBoundingClientRect(), W = o.width, H = o.height, x = (r ? r.left + r.width / 2 : at ? at[0] : o.left + W / 2) - o.left, y = (r ? r.top + r.height / 2 : at ? at[1] : o.top + 120) - o.top, dark = document.body.classList.contains('dark');
+  if (SKY.beds) [...SKY.beds.values()].forEach(b => skyDrop(b, 2)); if (r) moGo(tile, [{ transform: 'scale(1)' }, { transform: 'scale(1.05)', offset: .25 }, { transform: 'scale(1)' }], { duration: 700, fill: 'none' });
+  const f = box.querySelector('.mo-fl'); f.style.top = y - 1 + 'px'; moGo(f, [{ opacity: 0, transform: 'scaleX(0)' }, { opacity: 1, transform: 'scaleX(1)', offset: .18 }, { opacity: 0, transform: 'scaleX(1.1)' }], { duration: 1300, easing: 'ease-out', fill: 'none' });
+  const cv = box.querySelector('.mo-cv'), dpr = Math.min(2, devicePixelRatio || 1), c = cv.getContext('2d'); cv.width = W * dpr; cv.height = H * dpr; c.scale(dpr, dpr);
+  const cols = dark ? ['255,255,255', '255,196,148', '249,150,85', '108,199,154', '169,196,236'] : ['249,115,22', '217,142,31', '47,168,102', '79,124,240', '120,130,145'];
+  const ps = Array.from({ length: W < 640 ? 70 : 130 }, (_, i) => ({ a: Math.random() * 6.283, v: 240 + Math.random() * 760, c: cols[i % 5], w: 1 + Math.random() * 1.8, l: .75 + Math.random() * 1.1, d: Math.random() * .1 }));
+  cancelAnimationFrame(MO.raf); const t0 = performance.now();
+  const draw = now => { const s = Math.max(0, (now - t0) / 1000); c.clearRect(0, 0, W, H); if (dark) c.globalCompositeOperation = 'lighter'; c.lineCap = 'round';
+    [0, .13].forEach((d, i) => { const k = (s - d) / 1.15; if (k > 0 && k < 1) { c.strokeStyle = `rgba(${i ? '255,190,140' : dark ? '210,226,255' : '120,150,200'},${.5 * (1 - k)})`; c.lineWidth = 2.5 * (1 - k) + .4; c.beginPath(); c.arc(x, y, 30 + (1 - Math.pow(1 - k, 3)) * 520, 0, 6.283); c.stroke(); } });
+    for (const q of ps) { const k = (s - q.d) / q.l; if (k <= 0 || k >= 1) continue; const e = u => q.v * .52 * (1 - Math.pow(1 - u, 3)), a = e(k), b = e(Math.max(0, k - .07)), g = 70 * k * k; c.strokeStyle = `rgba(${q.c},${(1 - k) * .95})`; c.lineWidth = q.w; c.beginPath(); c.moveTo(x + Math.cos(q.a) * b, y + Math.sin(q.a) * b + g); c.lineTo(x + Math.cos(q.a) * a, y + Math.sin(q.a) * a + g); c.stroke(); }
+    if (s < 2.1) MO.raf = requestAnimationFrame(draw); else { c.clearRect(0, 0, W, H); cv.width = cv.height = 1; } };
+  MO.raf = requestAnimationFrame(draw);
+}
+/* a goal or the project was just finished, by hand, on this device */
+function moGoals(key) {
+  const now_ = { key, st: pjStatus(key), g: new Set(paraGoals(key).filter(g => g.done).map(g => g.id)) }, was = MO.goals; MO.goals = now_; if (!was || was.key !== key || Date.now() - MO.tap > 2500) return;
+  const hit = paraGoals(key).find(g => g.done && !was.g.has(g.id)), fin = now_.st === 'done' && was.st !== 'done'; if (!hit && !fin) return;
+  if (hit && !fin) toast('Milestone reached · ' + hit.title, 4000); const at = MO.tapAt; requestAnimationFrame(() => moBurst(at));
+}
+function moCanPlay(p) { const a = document.activeElement; return !!p && p.kind === 'pj' && moLvl() === 'full' && !document.hidden && !MO.drag && !MO.down && !moFocusOn() && Date.now() - MO.last > 4000 && !$('.modal-bg,.menu,.pop,.dd') && !(a && (a.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName))) && !!(p.ws.querySelector('.pj2-hl:is(.risk,.off)') || moNeed(p.ws)); }
+setInterval(() => { if (Date.now() - MO.moment >= 600000) { if (moCanPlay(moPage())) { MO.moment = Date.now(); (MO.turn++ % 2 ? moRipple : moSweep)(); } } skySync(); }, 1000);
+
+{ const _wr = wsRender; wsRender = function (ov) {
+  const old = ov && ov.querySelector('.ws.pj2[data-tab=overview]'), same = old && old.dataset.key === wsUI.key, marks = same && moLvl() !== 'off' && !document.hidden ? moMarks(old) : null;
+  const r = _wr.apply(this, arguments);
+  try {
+    const key = wsUI.key; if (key && refExists(key) && wsKind(key) !== 'areas') moGoals(key); else MO.goals = null;
+    const ws = ov && ov.querySelector('.ws.pj2[data-tab=overview]'); if (!ws) MO.load = null;
+    else if (!same) { MO.load = null; if (moLvl() === 'full' && !moSeen(key)) { MO.load = [key, performance.now()]; moLoad(ws, 0); } else for (const n of ws.querySelectorAll('.pj2-ts,.wsp-body')) moGo(n, [{ opacity: 0 }, { opacity: 1 }], { duration: 160 }); }
+    else if (MO.load && MO.load[0] === key && performance.now() - MO.load[1] < 1100) moLoad(ws, performance.now() - MO.load[1]); else if (marks) moDiff(ws, marks);
+  } catch (e) { console.warn('motion', e); }
+  skyList(); return r;
+}; }
+{ const _th = tdHome; tdHome = function () { const r = _th.apply(this, arguments); skyList(); return r; }; }
+
+/* ---- weather ---- */
+const SKY = { raf: 0, beds: null, list: [], fall: [], bits: [], run: [], kind: null, scale: 1, slow: 0 };
+function skyOutside() { const d = wxGet().data, k = d && d.current ? wxKind(d.current.weather_code, d.current.is_day)[0] : null; return k === 'snow' ? 'snow' : k === 'rain' || k === 'storm' ? 'rain' : null; }
+function skyWant() { const c = moCfg(); if (!ST || !ST.settings || c.wx === 'off' || MO.rm.matches || document.hidden || moFocusOn()) return null; const k = c.wx === 'match' ? skyOutside() : c.wx; return k && moPage() ? k : null; }
+function skySync() {
+  const c = moCfg(); if (c.wx === 'match' && moPage() && !document.hidden && Date.now() - (SKY.ask || 0) > 60000) { SKY.ask = Date.now(); if (wxGet().lat != null) wxLoad(false); }
+  const k = skyWant(); if (!k) return skyStop(); const box = moLayer(); if (SKY.kind !== k) { skyStop(); SKY.kind = k; }
+  if (!SKY.raf) { SKY.beds = SKY.beds || new Map(); SKY.box = box; SKY.prev = performance.now(); skyList(); SKY.raf = requestAnimationFrame(skyFrame); }
+}
+function skyStop() { if (SKY.raf) cancelAnimationFrame(SKY.raf); if (!SKY.raf && !SKY.kind) return; SKY.raf = 0; SKY.kind = null; SKY.beds = null; SKY.fall = []; SKY.bits = []; SKY.run = []; SKY.W = 0; const cv = $('#moFx .mo-wx'); if (cv) cv.width = cv.height = 1; }
+/* cards are remembered by name, so snow stays put when the page redraws */
+function skyList() {
+  if (!SKY.kind) return; const p = moPage(); if (!p) { SKY.list = []; return; } const n = {}; SKY.list = moCfg().land ? [...p.ov.querySelectorAll(p.kind === 'today' ? '.td2-w,.td2-card,.td2-planner' : '.pj2-t,.pj2-s>.pj2-p,.pj2-more')].map(el => { const tile = el.matches('.pj2-t,.td2-w'), id = p.kind + (p.key || '') + ':' + (el.dataset.tile || el.parentElement.dataset.sec || (tile ? 'w' : 'c') + (n[tile] = (n[tile] || 0) + 1)); return { el, id, tile }; }) : []; SKY.bar = p.ws ? p.ws.querySelector('.wsp-tabbar') : null; SKY.ov = p.ov;
+}
+function skyDrop(b, force) { if (!b || !b.r || SKY.kind !== 'snow') return; b.h.forEach((v, i) => { if (v > .8 && SKY.bits.length < 520) for (let k = 0; k < (v > 3 ? 2 : 1); k++) SKY.bits.push({ x: b.r.left + i * 4 + Math.random() * 4, y: b.r.top - v * Math.random(), vx: (Math.random() - .5) * 90 * (force || 1), vy: -30 - Math.random() * 90 * (force || 1), r: .8 + Math.random() * 1.3, life: 1.1, free: 1 }); b.h[i] = 0; }); }
+function skyShake(el, force) { if (!SKY.beds) return; const x = SKY.list.find(q => q.el === el); if (x) skyDrop(SKY.beds.get(x.id), force); }
+function skyFrame(now_) {
+  const snow = SKY.kind === 'snow'; if (!SKY.kind) { SKY.raf = 0; return; } SKY.raf = requestAnimationFrame(skyFrame);
+  const raw = (now_ - SKY.prev) / 1000, dt = Math.min(.05, Math.max(0, raw)); SKY.prev = now_; const cv = SKY.box.querySelector('.mo-wx'), c = cv.getContext('2d'), o = SKY.box.getBoundingClientRect(), W = o.width, H = o.height; if (!W || !H) return;
+  /* too slow for three seconds: fewer flakes */
+  if (raw > 0 && raw < .5) { SKY.fps = (SKY.fps || 60) * .95 + 1 / raw * .05; if (SKY.fps < 45) { SKY.slow += raw; if (SKY.slow > 3) { SKY.slow = 0; SKY.scale = Math.max(.25, SKY.scale * .6); SKY.W = 0; SKY.fps = 60; } } else SKY.slow = 0; }
+  if (SKY.W !== W || SKY.H !== H) { SKY.W = W; SKY.H = H; SKY.big = SKY.scale < 1 || H > 1300 ? 1 : Math.min(2, devicePixelRatio || 1); cv.width = W * SKY.big; cv.height = H * SKY.big; }
+  c.setTransform(SKY.big, 0, 0, SKY.big, 0, 0); c.clearRect(0, 0, W, H);
+  const dark = document.body.classList.contains('dark'), flake = dark ? '#EEF3FA' : '#9DB0C8', bed = dark ? '#E8EEF7' : '#C3D1E3', drop = dark ? '#C8DAF2' : '#6F8CB4', amt = moCfg().amt, want = Math.round((snow ? [70, 130, 230] : [60, 120, 210])[amt] * Math.min(1, W / 1440 + .15) * Math.min(1.6, H / 900) * SKY.scale), mx = MO.ptr ? MO.ptr[0] - o.left : -999, my = MO.ptr ? MO.ptr[1] - o.top : -999, fall = SKY.fall;
+  const make = top => { const far = Math.random() < .42; return snow ? { x: Math.random() * (W + 60) - 30, y: top ? -8 : Math.random() * -H, far, r: far ? .7 + Math.random() * .7 : 1.1 + Math.random() * 1.5, v: far ? 20 + Math.random() * 18 : 36 + Math.random() * 34, s: Math.random() * 6.28, px: 0 } : { x: Math.random() * (W + 160), y: top ? -30 : Math.random() * -H, far, v: far ? 520 + Math.random() * 120 : 760 + Math.random() * 220, l: far ? 9 : 15 + Math.random() * 9 }; };
+  while (fall.length < want) fall.push(make(false)); if (fall.length > want) fall.length = want;
+  const barY = SKY.bar && SKY.bar.isConnected ? SKY.bar.getBoundingClientRect().bottom - o.top : 0, beds = [];
+  for (const { el, id, tile } of SKY.list) { if (!el.isConnected) continue; const q = el.getBoundingClientRect(), r = { left: q.left - o.left, top: q.top - o.top, right: q.right - o.left, bottom: q.bottom - o.top, width: q.width, height: q.height }; if (r.width < 40 || r.bottom < 0 || r.top > H || r.top < 4 || (!tile && r.top < barY)) continue; const n = Math.ceil(r.width / 4); let b = SKY.beds.get(id); if (!b || b.h.length !== n) SKY.beds.set(id, b = { h: new Array(n).fill(0), warm: 0 }); b.r = r; b.tile = tile; beds.push(b); }
+  for (let i = 0; i < fall.length; i++) {
+    const p = fall[i], oy = p.y; if (snow) { p.s += dt * 1.1; const dx = p.x - mx, dy = p.y - my, d2 = dx * dx + dy * dy; if (d2 < 8100) p.px += dx / Math.sqrt(d2 + 1) * 160 * dt; p.px *= 1 - 1.6 * dt; p.x += (Math.sin(p.s) * 11 + 5 + p.px) * dt; } else p.x -= p.v * .13 * dt; p.y += p.v * dt; let hit = false;
+    if (!p.far && p.y > 0) for (const b of beds) { const r = b.r; if (p.x < r.left + 3 || p.x > r.right - 3) continue; const k = Math.min(b.h.length - 1, Math.max(0, Math.floor((p.x - r.left) / 4))), top = r.top - b.h[k]; if (oy > top + 1 || p.y < top) continue; hit = true;
+      if (snow) { const cap = b.tile ? 11 : 8; for (let q = -2; q <= 2; q++) if (b.h[k + q] !== undefined) b.h[k + q] = Math.min(cap, b.h[k + q] + p.r * [.8, .55, .28][Math.abs(q)]); }
+      else { for (let q = 0; q < 3 && SKY.bits.length < 420; q++) SKY.bits.push({ x: p.x, y: r.top - 1, vx: (Math.random() - .5) * 110, vy: -40 - Math.random() * 70, r: .7 + Math.random() * .5, life: .38 }); if (b.tile && Math.random() < .13 && SKY.run.length < 26) SKY.run.push({ b, x: p.x - r.left, y: 2, v: 9 + Math.random() * 26, r: 1.2 + Math.random() * .9, w: Math.random() * 6 }); } break; }
+    if (hit || p.y > H + 30 || p.x < -60 || p.x > W + 200) { fall[i] = make(true); continue; }
+    if (snow) { c.globalAlpha = p.far ? .26 : .82; c.fillStyle = flake; c.beginPath(); c.arc(p.x, p.y, p.r, 0, 6.283); c.fill(); } else { c.globalAlpha = p.far ? .13 : .34; c.strokeStyle = drop; c.lineWidth = p.far ? .8 : 1.1; c.beginPath(); c.moveTo(p.x, p.y); c.lineTo(p.x + p.l * .13, p.y - p.l); c.stroke(); }
+  }
+  if (snow) for (const b of beds) { const H_ = b.h, n = H_.length, r = b.r, loss = (b.warm > 0 ? 2.6 : .035) * dt; if (b.warm > 0) b.warm -= dt * 60; let any = 0; for (let k = 0; k < n; k++) { const v = H_[k], a = H_[k - 1] === undefined ? v * .6 : H_[k - 1], z = H_[k + 1] === undefined ? v * .6 : H_[k + 1]; H_[k] = Math.max(0, v + ((a + z) / 2 - v) * Math.min(1, dt * 1.4) - loss); any = Math.max(any, H_[k]); } if (any < .25) continue;
+    c.globalAlpha = .9; c.fillStyle = bed; c.beginPath(); const s = 5; c.moveTo(r.left + s, r.top + 1.5); for (let k = 0; k < n; k++) { const x = r.left + k * 4 + 2; if (x < r.left + s || x > r.right - s) continue; c.lineTo(x, r.top + .6 - H_[k] * Math.sqrt(Math.max(0, Math.min(1, (x - r.left - s) / 12, (r.right - s - x) / 12)))); } c.lineTo(r.right - s, r.top + 1.5); c.closePath(); c.fill(); }
+  SKY.bits = SKY.bits.filter(p => { p.life -= dt; p.vy += (p.free ? 170 : 420) * dt; p.x += p.vx * dt; p.y += p.vy * dt; if (p.life <= 0) return false; c.globalAlpha = Math.min(1, p.life * 2.2) * (snow ? .9 : .5); c.fillStyle = snow ? flake : drop; c.beginPath(); c.arc(p.x, p.y, p.r, 0, 6.283); c.fill(); return true; });
+  SKY.run = SKY.run.filter(d => { const r = d.b.r; if (!beds.includes(d.b)) return false; d.y += d.v * (.55 + .45 * Math.sin(now_ / 420 + d.w)) * dt; if (d.y > r.height - 3) return false; const x = r.left + d.x, y = r.top + d.y; c.globalAlpha = .22; c.strokeStyle = drop; c.lineWidth = d.r; c.beginPath(); c.moveTo(x, Math.max(r.top + 1, y - 18)); c.lineTo(x, y); c.stroke(); c.globalAlpha = .5; c.fillStyle = drop; c.beginPath(); c.arc(x, y, d.r, 0, 6.283); c.fill(); return true; });
+  c.globalAlpha = 1;
+}
+document.addEventListener('visibilitychange', () => skySync());
+
+/* ---- Settings → Motion and weather ---- */
+function moSettingsSection(row) {
+  const box = h('div', { class: 'mo-set' });
+  const pick = (label, opts, cur, fn) => h('div', { class: 'pj2-seg', role: 'group', 'aria-label': label }, ...opts.map(([v, l]) => h('button', { type: 'button', class: v === cur ? 'on' : '', 'aria-pressed': String(v === cur), 'data-v': String(v), onclick: () => { fn(v); paint(label); } }, l)));
+  const paint = keep => {
+    const c = moCfg(), rm = MO.rm.matches, [a, b] = moEdge(), w = wxGet(), cur = w.data && w.data.current, on = c.wx !== 'off';
+    const out = !on ? 'Snow settles on cards. Rain splashes and runs down the tiles.' : rm ? 'Reduce Motion is on for this device, so nothing falls.' : c.wx === 'match' ? (cur ? `Right now${w.name ? ' in ' + w.name : ''}: ${wxKind(cur.weather_code, cur.is_day)[1].toLowerCase()}. ${skyOutside() ? '' : 'Nothing falls until it rains or snows.'}` : w.lat != null ? 'Getting your weather…' : 'Corkboard needs a place to check the weather.') : 'Shown on Today and on project pages. Stops during focus sessions.';
+    const color = (l, v, k) => { const i = h('input', { type: 'color', value: v, 'aria-label': l }); i.addEventListener('input', () => moSet({ edge: 'own', e1: k === 'e1' ? i.value : moEdge()[0], e2: k === 'e2' ? i.value : moEdge()[1] })); i.addEventListener('change', () => paint()); return h('label', null, i, l); };
+    const can = !rm && c.motion === 'full' && (moPage() || {}).kind === 'pj', play = (l, fn) => h('button', { class: 'btn', disabled: can ? null : '', onclick: () => { $$('.modal-bg').at(-1)?.remove(); setTimeout(fn, 250); } }, l);
+    box.replaceChildren(h('p', { class: 'set-sub' }, 'These settings stay on this device.'),
+      row('Motion', pick('Motion', [['full', 'Full'], ['subtle', 'Subtle'], ['off', 'Off']], c.motion, v => moSet({ motion: v })), rm ? 'Reduce Motion is on for this device, so motion is off.' : { full: 'Page loads, small responses, and a light sweep or tile ripple now and then', subtle: 'Small responses only', off: 'Changes happen instantly' }[c.motion]),
+      row('Try it', h('div', { class: 'mo-try' }, play('Light sweep', moSweep), play('Tile ripple', moRipple), play('Milestone', () => moBurst())), can ? 'Closes Settings and plays it once' : 'Open a project page with motion on Full to try these'),
+      h('div', { class: 'mo-h' }, 'Tile border'), h('div', { class: 'mo-ed', role: 'group', 'aria-label': 'Tile border' }, ...Object.entries(MO_EDGE).map(([k, [l, x, y]]) => h('button', { type: 'button', class: c.edge === k ? 'on' : '', 'aria-pressed': String(c.edge === k), 'data-v': k, onclick: () => { moSet({ edge: k }); paint(); } }, h('i', { style: { background: `linear-gradient(115deg,${x},${y} 50%,${x})` } }), l))),
+      h('div', { class: 'mo-cp' }, color('Dark end', a, 'e1'), color('Light end', b, 'e2'), h('span', { class: 'set-sub' }, c.edge === 'own' ? 'Your own mix' : 'Or pick any two colors')),
+      h('div', { class: 'mo-h' }, 'Weather'), row('Effect', pick('Effect', [['off', 'Off'], ['snow', 'Snow'], ['rain', 'Rain'], ['match', 'Match outside']], c.wx, v => { moSet({ wx: v }); SKY.ask = 0; skySync(); }), out),
+      c.wx === 'match' && !rm && w.lat == null ? h('div', { class: 'mo-try' }, h('button', { class: 'btn', onclick: () => { wxLocate(true); setTimeout(() => paint(), 2500); } }, 'Use this device’s location'), h('button', { class: 'btn', onclick: e => { wxSetCity(e.currentTarget); } }, 'Set a city')) : null,
+      on ? row('Amount', pick('Amount', [[0, 'Light'], [1, 'Medium'], [2, 'Heavy']], c.amt, v => { SKY.scale = 1; moSet({ amt: v }); })) : null, on ? row('Lands on cards', pick('Lands on cards', [[true, 'Yes'], [false, 'No']], c.land, v => { moSet({ land: v }); if (SKY.beds) SKY.beds.clear(); skyList(); })) : null);
+    if (keep) box.querySelector(`[aria-label="${keep}"] .on`)?.focus();
+  };
+  MO.paint = () => box.isConnected && paint(); paint(); return [box];
+}
+{ const _wp = wxPaint; wxPaint = function () { const r = _wp.apply(this, arguments); MO.paint?.(); skySync(); return r; }; }
+MO.rm.addEventListener?.('change', () => { moApply(); MO.paint?.(); }); moApply();
