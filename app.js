@@ -24720,3 +24720,142 @@ function moSettingsSection(row) {
 }
 { const _wp = wxPaint; wxPaint = function () { const r = _wp.apply(this, arguments); MO.paint?.(); skySync(); return r; }; }
 MO.rm.addEventListener?.('change', () => { moApply(); MO.paint?.(); }); moApply();
+
+/* ===================== Release 64: tab order, one header for every tab, resource preview, pinned notes ===================== */
+{ const o = ['overview', 'goals', 'tasks', 'pages', 'notes', 'dbs', 'resources', 'board', 'production']; WS_TABS_P.sort((a, b) => o.indexOf(a[0]) - o.indexOf(b[0])); }
+LB_DEF.resources = 'tiles';
+WS_SV.eye = '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'; WS_SV.pin = '<path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7"/>'; WS_SV.photo = '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M4 17l5-4 3 2 4-4 4 4"/>';
+const TB = { q: {}, type: {}, sort: t => (ST.settings.tbSort || {})[t] || 'edited' };
+function tbHead(key, tab, o) {
+  const q = TB.q[tab] = TB.q[tab] || {}, s = h('input', { class: 'hb-search', type: 'search', placeholder: 'Search ' + o.title.toLowerCase(), 'aria-label': 'Search ' + o.title.toLowerCase(), value: q[key] || '' });
+  s.addEventListener('input', () => { q[key] = s.value; const pos = s.selectionStart; hbRender(); const n = $('.lb-nh .hb-search'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } });
+  const srt = h('select', { class: 'hb-sel nfl-s', 'aria-label': 'Sort ' + o.title.toLowerCase() }, ...[['edited', o.edited || 'Last edited'], ['new', 'Newest'], ['az', 'A–Z']].map(([v, l]) => h('option', { value: v }, l))); srt.value = TB.sort(tab);
+  srt.addEventListener('change', () => { (ST.settings.tbSort = ST.settings.tbSort || {})[tab] = srt.value; save(); hbRender(); });
+  return h('div', { class: 'lb-nh' }, h('button', { type: 'button', class: 'lb-nadd', title: 'New ' + o.one, 'aria-label': 'New ' + o.one, onclick: o.add }, wsIco('plus', 18)), h('div', { class: 'lb-nt' }, h('h3', null, o.title), h('span', null, o.sub)), s, lbSwitch(tab), h('div', { class: 'lb-nf' }, ...(o.right || []), srt));
+}
+/* f: { title, made, edited, hay } for each item */
+function tbApply(key, tab, list, f) {
+  const q = ((TB.q[tab] || {})[key] || '').trim().toLowerCase(), s = TB.sort(tab), m = new Map(list.map(x => [x, f(x)])), r = list.filter(x => !q || (m.get(x).title + ' ' + (m.get(x).hay || '')).toLowerCase().includes(q));
+  return r.sort((a, b) => { const x = m.get(a), y = m.get(b); return s === 'az' ? x.title.localeCompare(y.title, undefined, { numeric: true, sensitivity: 'base' }) : s === 'new' ? (y.made || 0) - (x.made || 0) : (y.edited || 0) - (x.edited || 0); });
+}
+const tbB = (l, fn) => h('button', { type: 'button', class: 'nfl-b', onclick: e => { e.stopPropagation(); fn(e.currentTarget); } }, l);
+const tbNone = t => wsCard('', h('p', { class: 'wsp-none' }, t));
+
+/* ---- Pages ---- */
+{ const _pg = wsPagesTab; wsPagesTab = function (key) {
+  if (!wsBoardId(key)) return _pg.apply(this, arguments); const all = wsPages(key), list = tbApply(key, 'pages', all, x => ({ title: x.p.title || 'Untitled page', hay: jn3Text(x.p), made: x.c.createdAt || x.p.createdAt, edited: x.p.updatedAt }));
+  const link = b => { const ps = Object.values(ST.pages).filter(p => !p.journal && pageIsLive(p.id) && !all.some(x => x.p.id === p.id)).sort((a, c) => (c.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 30); if (!ps.length) return toast('No other pages to link'); showMenuAt(b, ps.map(p => ({ label: p.title || 'Untitled', fn: () => { wsAddCard(key, 'page', { pageId: p.id, linked: true }); hbRender(); } }))); };
+  return h('div', { class: 'wsp-stack wsp-pages' }, tbHead(key, 'pages', { title: 'Pages', sub: 'Finished guides, plans and collections', one: 'page', add: () => { const c = wsAddCard(key, 'page'); if (c) wsOpenPage(c.data.pageId); }, right: [tbB('Link existing', link)] }), list.length ? lbPagesView(list) : tbNone(all.length ? 'No pages match.' : 'No pages yet. Combine notes into a page from the Notes tab, or press + to start one.'));
+}; }
+
+/* ---- Databases ---- */
+{ const _db = wsDbsTab; wsDbsTab = function (key) {
+  const el = _db.apply(this, arguments); if (!wsBoardId(key)) return el; const all = wsDbCards(key), list = tbApply(key, 'dbs', all, c => { const d = ST.dbs[c.data.dbId]; return { title: d.title || 'Untitled database', hay: dbRows(d).map(r => r.title || '').join(' '), made: c.createdAt || d.createdAt, edited: d.updatedAt || c.updatedAt }; });
+  const pick = c => { wsUI.db[key] = c.id; lbUI.seen.dbs[key] = c.id; lbUI.open.dbs = key; hbRender(); }, add = () => { const c = wsAddCard(key, 'database'); if (c) { TB.q.dbs[key] = ''; toast('Database added to the board'); pick(c); } };
+  const link = b => { const ds = liveDbs().filter(d => !all.some(c => c.data.dbId === d.id)); if (!ds.length) return toast('No other databases to link'); showMenuAt(b, ds.map(d => ({ label: d.title || 'Untitled database', fn: () => { const c = wsAddCard(key, 'database', { dbId: d.id, linked: true }); if (c) hbRender(); } }))); };
+  const hd = tbHead(key, 'dbs', { title: 'Databases', sub: 'Anything with rows and fields', one: 'database', add, right: [tbB('Link existing', link)] }), tiles = el.classList.contains('lb-dbs');
+  /* rows keep their place in the page; order only changes how they show */
+  const nodes = [...el.querySelectorAll(tiles ? '.lb-c' : '.wsp-nside .wsp-nli')]; all.forEach((c, i) => { const n = nodes[i], at = list.indexOf(c); if (!n) return; n.style.order = at; if (at < 0) n.style.display = 'none'; });
+  if (all.length && !list.length) (tiles ? el.querySelector('.lb-gr') : el.querySelector('.wsp-nl'))?.append(h('p', { class: 'wsp-none' }, 'No databases match.'));
+  if (tiles) { el.firstElementChild.replaceWith(hd); return el; }
+  el.querySelectorAll('.wsp-nside>.wsp-nhead,.wsp-nside>.lb-vw,.wsp-nside>.wsp-nlink').forEach(n => n.remove()); el.classList.add('tb-in'); return h('div', { class: 'wsp-stack lb-dbs' }, hd, el);
+}; }
+
+/* ---- Resources ---- */
+const rvHttp = u => /^https?:\/\//i.test(u || ''), rvPdf = (n, m) => /pdf/i.test(m || '') || /\.pdf($|[?#])/i.test(n || ''), rvUrl = u => `url("${String(u).replace(/["\\\n]/g, encodeURIComponent)}")`;
+function rvItems(key) {
+  const r = wsRes(key);
+  return [...r.srcs.map(s => { rsInit(s); const url = rvHttp(s.url) ? s.url : '', pdf = s.type === 'pdf' || (s.type === 'file' && rvPdf(s.fileName, s.mime)), v = videoInfo(url), img = /^image\//.test(s.mime || ''), kind = v && v.kind !== 'file' ? 'embed' : s.embed && embedHostOk(s.embed) ? 'embed' : s.blobId ? (pdf ? 'pdf' : img ? 'image' : /^video\//.test(s.mime || '') ? 'video' : /^audio\//.test(s.mime || '') ? 'audio' : /^text\//.test(s.mime || '') ? 'text' : 'file') : url ? 'web' : null;
+      return { id: 's:' + s.id, src: s, t: srcTitle(s), type: s.type === 'file' && pdf ? 'PDF' : (SRC_TYPES[s.type] || SRC_TYPES.article)[0], site: url ? hostOf(url) : s.author || s.fileName || 'Library', ic: RS_ICON[s.type] || 'file', url, emb: s.embed, blobId: s.blobId, name: s.fileName, mime: s.mime, img: img && s.blobId ? Blobs.url(s.blobId) : srcThumb(s), d: s.desc || s.takeaway || '', kind, made: s.createdAt, at: s.updatedAt || s.createdAt, go: () => svOpen(s.id), goL: 'Study page' }; }),
+    ...r.cards.map(c => { const d = c.data, u = d.url || d.src || '', url = rvHttp(u) ? u : '', yt = d.yt || (c.type === 'link' && ytId(url)), v = c.type === 'video' && (d.yt || d.vimeo) ? 1 : c.type === 'link' && videoInfo(url) && videoInfo(url).kind !== 'file', pdf = (c.type === 'file' && rvPdf(d.name, d.mime)) || (c.type === 'link' && rvPdf(url)), mime = d.mime || (Blobs.mem[d.blobId] || {}).type || '';
+      const type = v ? 'Video' : pdf ? 'PDF' : { link: 'Webpage', image: 'Photo', video: 'Video', audio: 'Audio', sketch: 'Sketch', file: 'File' }[c.type] || 'File';
+      const kind = v ? 'embed' : c.type === 'image' ? 'image' : c.type === 'video' ? 'video' : c.type === 'audio' ? 'audio' : c.type === 'link' ? (url ? 'web' : null) : c.type === 'file' ? (pdf ? 'pdf' : /^image\//.test(mime) ? 'image' : /^text\//.test(mime) ? 'text' : 'file') : null;
+      return { id: 'c:' + c.id, card: c, t: hbTitle(c), type, site: url && c.type !== 'image' ? hostOf(url) : d.size ? fmtSize(d.size) : 'On the board', ic: { Video: 'play', PDF: 'pdf', Webpage: 'globe', Photo: 'photo', Audio: 'head', Sketch: 'edit' }[type] || 'file', url: c.type === 'video' ? videoPageUrl(d) || url : url, blobId: d.blobId, name: d.name, mime, img: c.type === 'image' ? Blobs.url(d.thumbId || d.blobId) || d.src : yt ? `https://i.ytimg.com/vi/${yt}/hqdefault.jpg` : d.thumbId ? Blobs.url(d.thumbId) : d.image || '', vinfo: c.type === 'video' && (d.yt ? { kind: 'yt', id: d.yt, t: d.start } : d.vimeo ? { kind: 'vimeo', id: d.vimeo, h: d.vh } : null), d: d.desc || '', kind, made: c.createdAt, at: c.updatedAt || c.createdAt, go: () => wsShowCard(c), goL: 'Show on board' }; })];
+}
+/* what a click does: preview when there is something to show, otherwise the item's own page */
+function rvAct(x, L) { return h('span', { class: 'rpv-a' }, x.kind ? h('button', { type: 'button', title: 'Preview', 'aria-label': 'Preview ' + x.t, onclick: e => { e.stopPropagation(); rvOpen(L, x, e.currentTarget); } }, wsIco('eye', 16)) : null, rvCanOpen(x) ? h('button', { type: 'button', title: rvOpenL(x), 'aria-label': rvOpenL(x) + ': ' + x.t, onclick: e => { e.stopPropagation(); rvExt(x); } }, wsIco('ext', 15)) : null); }
+const rvView = x => /^(image|video|audio|text)\/|pdf/i.test(x.mime || '') || ['image', 'pdf', 'video', 'audio', 'text'].includes(x.kind);
+const rvCanOpen = x => !!(x.url || (x.blobId && Blobs.mem[x.blobId])), rvOpenL = x => x.url || rvView(x) ? 'Open in browser' : 'Download';
+function rvExt(x) {
+  if (x.url) return void window.open(x.url, '_blank', 'noopener'); const b = Blobs.mem[x.blobId]; if (!b) return toast('This file is still on another device'); if (!rvView(x)) return download(b, x.name || x.t);
+  const u = URL.createObjectURL(b.type || !x.mime ? b : new Blob([b], { type: x.mime })), w = window.open(u, '_blank'); if (!w) download(b, x.name || x.t); setTimeout(() => URL.revokeObjectURL(u), 120000);
+}
+const rvPick = (x, L, el) => x.kind ? rvOpen(L, x, el) : x.go();
+wsResTab = function (key) {
+  const all = rvItems(key), isB = !!wsBoardId(key), f = wsKind(key) === 'areas' ? 'areas' : 'projects', types = [...new Set(all.map(x => x.type))].sort(), ty = types.includes(TB.type[key]) ? TB.type[key] : '';
+  const list = tbApply(key, 'resources', all.filter(x => !ty || x.type === ty), x => ({ title: x.t, hay: x.site + ' ' + x.type + ' ' + x.d, made: x.made, edited: x.at })), clear = () => { (TB.q.resources = TB.q.resources || {})[key] = ''; TB.type[key] = ''; };
+  const addLink = b => askText(b, 'Paste a link', '', v => { const u = normUrl(v || ''); if (!isUrl(u)) return v && toast('That doesn’t look like a link'); clear(); if (isB) { const c = wsAddCard(key, 'link', { url: u, title: hostOf(u) }); if (c) fetchPreview(c.id).then(() => { if (hbOpen() === 'ws' && wsTabGet(wsUI.key) === 'resources' && !$('.rpv-bg')) hbRender(); }); } else srcFetch(rsCreate({ type: rsDetect(u), url: u, title: hostOf(u), site: hostOf(u), [f]: [key] }, false)); hbRender(); });
+  const lib = b => { const free = sources().filter(s => !((s.projects || []).includes(key) || (s.areas || []).includes(key))); if (!free.length) return toast('Everything in your library is already here'); showMenuAt(b, free.slice(0, 40).map(s => ({ label: srcTitle(s), fn: () => { checkpoint(); s[f] = [...(s[f] || []), key]; save(); clear(); hbRender(); } }))); };
+  const add = e => { e.stopPropagation(); const b = e.currentTarget; showMenuAt(b, [{ label: 'Paste a link', fn: () => setTimeout(() => addLink(b), 0) }, { label: 'Upload a file', disabled: !isB, fn: () => pickFiles('', x => { clear(); wsAddFiles(key, x); }) }, { label: 'Add from your library…', fn: () => setTimeout(() => lib(b), 0) }]); };
+  const tsel = h('select', { class: 'hb-sel nfl-s', 'aria-label': 'Type' }, h('option', { value: '' }, 'All types'), ...types.map(t => h('option', { value: t }, `${t} (${all.filter(x => x.type === t).length})`))); tsel.value = ty; tsel.addEventListener('change', () => { TB.type[key] = tsel.value; hbRender(); });
+  const sub = x => x.type + ' · ' + x.site;
+  return h('div', { class: 'wsp-stack rpv-tab' }, tbHead(key, 'resources', { title: 'Resources', sub: 'Links, files and sources', one: 'resource', add, edited: 'Last changed', right: types.length > 1 ? [tsel] : [] }),
+    !list.length ? tbNone(all.length ? 'No resources match.' : 'No resources yet. Press + to add a link or a file.')
+      : lbView('resources') === 'tiles' ? h('div', { class: 'lb-gr rpv-gr' }, ...list.map(x => h('div', { class: 'lb-c', 'data-rid': x.id }, h('button', { type: 'button', class: 'rpv-m', onclick: e => rvPick(x, list, e.currentTarget) }, x.img ? h('span', { class: 'lb-pv', style: { backgroundImage: rvUrl(x.img) } }, x.type === 'Video' ? h('i', { class: 'rpv-pl' }, wsIco('play', 20)) : null) : h('span', { class: 'lb-pv rpv-no' }, wsIco(x.ic, 30)), h('span', { class: 'rpv-t' }, h('b', null, x.t), h('small', null, sub(x)))), rvAct(x, list))))
+        : h('div', { class: 'lb-tb' }, ...list.map(x => h('div', { class: 'rpv-r', 'data-rid': x.id }, h('button', { type: 'button', class: 'rpv-m', onclick: e => rvPick(x, list, e.currentTarget) }, wsIco(x.ic, 16), h('b', null, x.t), h('small', null, sub(x)), h('time', null, x.at ? wsWhen(x.at) : '')), rvAct(x, list)))));
+};
+
+/* ---- the preview panel ---- */
+/* these sites refuse to show inside another app */
+const RV_NO = ['linkedin.com', 'facebook.com', 'instagram.com', 'x.com', 'twitter.com', 'tiktok.com', 'pinterest.com', 'reddit.com', 'github.com', 'google.com', 'amazon.com', 'netflix.com', 'nytimes.com', 'wsj.com', 'medium.com', 'notion.so', 'notion.site', 'dropbox.com', 'sharepoint.com', 'office.com', 'microsoft.com', 'live.com', 'atlassian.net', 'atlassian.com', 'apple.com', 'adobe.com', 'frame.io', 'youtube.com', 'vimeo.com', 'claude.ai', 'chatgpt.com', 'openai.com', 'slack.com', 'zoom.us', 'icloud.com'];
+function rvBlocked(u) { try { const x = new URL(u); return x.protocol !== 'https:' || x.origin === location.origin || RV_NO.some(d => x.hostname === d || x.hostname.endsWith('.' + d)); } catch (_) { return true; } }
+function rvBody(x) {
+  const frame = (src, o) => h('iframe', { src, title: x.t, referrerpolicy: 'strict-origin-when-cross-origin', ...o }), has = x.blobId && Blobs.mem[x.blobId], url = has ? Blobs.url(x.blobId) : x.kind === 'image' || x.kind === 'video' || x.kind === 'audio' ? x.card && x.card.data.src || x.url : '';
+  const card = (note, btn) => h('div', { class: 'rpv-card' }, x.img ? h('span', { class: 'lb-pv', style: { backgroundImage: rvUrl(x.img) } }) : h('span', { class: 'lb-pv rpv-no' }, wsIco(x.ic, 34)), h('h3', null, x.t), x.d ? h('p', null, x.d) : null, note ? h('small', null, note) : null, btn && rvCanOpen(x) ? h('button', { type: 'button', class: 'rpv-o', onclick: () => rvExt(x) }, wsIco('ext', 14), rvOpenL(x)) : null);
+  if (x.blobId && !has && !url) { if (typeof FS !== 'undefined' && FS.miss) FS.miss.add(x.blobId); return card('This file is still on another device. It shows here after it syncs.'); }
+  if (x.kind === 'embed') { const v = x.vinfo || videoInfo(x.url), all = { allow: 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen', allowfullscreen: true }; return h('div', { class: 'rpv-vid' }, frame(v && v.kind === 'yt' ? ytEmbed(v.id, v.t) : v && v.kind === 'vimeo' ? vimeoEmbed(v.id, v.h) : x.emb, all)); }
+  if (x.kind === 'image') return h('div', { class: 'rpv-img' }, h('img', { src: url, alt: x.t }));
+  if (x.kind === 'video') return h('div', { class: 'rpv-img' }, h('video', { src: url, controls: true, playsinline: true })); if (x.kind === 'audio') return h('div', { class: 'rpv-img' }, h('audio', { src: url, controls: true }));
+  if (x.kind === 'text') { const p = h('pre', { class: 'rpv-txt' }, 'Loading…'); has.text().then(t => { p.textContent = t.slice(0, 200000); }); return p; }
+  if (x.kind === 'pdf') { if (!matchMedia('(pointer:coarse)').matches) return frame(url + '#view=FitH');
+    /* phones and tablets show only the first page in a frame, so draw the pages */
+    const box = h('div', { class: 'rpv-pdf' }, h('p', null, 'Opening the PDF…')); (async () => { try { const lib = await svPdfLib(), doc = await lib.getDocument({ data: await has.arrayBuffer() }).promise; box.replaceChildren(); for (let i = 1; i <= Math.min(40, doc.numPages) && box.isConnected; i++) { const pg = await doc.getPage(i), w = Math.min(900, box.clientWidth - 16), vp = pg.getViewport({ scale: w / pg.getViewport({ scale: 1 }).width * Math.min(2, devicePixelRatio || 1) }), c = h('canvas', { width: vp.width, height: vp.height, 'aria-label': 'Page ' + i }); box.append(c); await pg.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise; } if (doc.numPages > 40) box.append(h('p', null, `First 40 of ${doc.numPages} pages. Open it in the browser to see the rest.`)); } catch (e) { box.replaceWith(card('This PDF can’t be previewed here.', true)); } })(); return box; }
+  if (x.kind === 'web') return rvBlocked(x.url) ? card(`${hostOf(x.url)} doesn’t allow previews inside other apps.`, true) : frame(x.url, { sandbox: 'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox' });
+  return card('This type of file can’t be previewed.', true);
+}
+function rvOpen(L, x, from) {
+  closeTransient(); $('.rpv-bg')?.closeOverlay(); L = L.filter(y => y.kind); let i = Math.max(0, L.indexOf(x)); const pan = h('section', { class: 'rpv-p', role: 'dialog', 'aria-modal': 'true' });
+  const close = () => { document.removeEventListener('keydown', key, true); bg.remove(); if (from && from.isConnected) from.focus({ preventScroll: true }); };
+  const key = e => { if ($$('.modal-bg').at(-1) !== bg) return; if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !e.target.closest('video,audio,input')) { e.preventDefault(); e.stopPropagation(); go(e.key === 'ArrowRight' ? 1 : -1); }
+    else if (e.key === 'Tab') { const f = [...pan.querySelectorAll('button:not(:disabled),iframe,video,audio')], a = document.activeElement; if (!pan.contains(a) || (e.shiftKey && a === f[0])) { e.preventDefault(); (e.shiftKey ? f.at(-1) : f[0]).focus(); } else if (!e.shiftKey && a === f.at(-1)) { e.preventDefault(); f[0].focus(); } } };
+  const go = d => { const n = i + d; if (n < 0 || n >= L.length) return; i = n; paint(d); };
+  const paint = d => { const y = L[i]; pan.setAttribute('aria-label', 'Preview: ' + y.t);
+    pan.replaceChildren(h('header', null, h('div', null, h('b', null, y.t), h('span', null, y.type + ' · ' + y.site)), rvCanOpen(y) ? h('button', { type: 'button', class: 'rpv-o', onclick: () => rvExt(y) }, wsIco('ext', 14), rvOpenL(y)) : null, h('button', { type: 'button', class: 'rpv-g', onclick: () => { close(); y.go(); } }, y.goL), h('button', { type: 'button', class: 'rpv-x', 'aria-label': 'Close preview', onclick: close }, '×')), h('div', { class: 'rpv-f' + (y.kind === 'web' && !rvBlocked(y.url) ? ' web' : '') }, rvBody(y)),
+      h('footer', null, h('button', { type: 'button', class: 'rpv-pn', disabled: i === 0, onclick: () => go(-1) }, wsIco('prev', 14), 'Previous'), h('span', { 'aria-live': 'polite' }, y.kind === 'web' && !rvBlocked(y.url) ? 'Blank page? The site blocks previews. Use Open in browser.' : `${i + 1} of ${L.length}`), h('button', { type: 'button', class: 'rpv-pn', disabled: i === L.length - 1, onclick: () => go(1) }, 'Next', wsIco('next', 14))));
+    const p = pan.querySelectorAll('.rpv-pn'); (d === 1 && !p[1].disabled ? p[1] : d === -1 && !p[0].disabled ? p[0] : pan.querySelector('.rpv-x')).focus({ preventScroll: true }); };
+  const bg = h('div', { class: 'modal-bg rpv-bg' }, pan); bg.closeOverlay = close; bg.addEventListener('pointerdown', e => { if (e.target === bg) close(); }); document.addEventListener('keydown', key, true); document.body.append(bg); paint();
+  if (typeof moGo === 'function') moGo(pan, [{ transform: 'translateX(36px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 220 });
+}
+
+/* ---- pinned notes ---- */
+const npOn = c => !!c.data.pinned;
+{ const _nf = nfApply; nfApply = function () { const r = _nf.apply(this, arguments); return [...r.filter(npOn), ...r.filter(c => !npOn(c))]; }; }
+function npTog(c) { checkpoint(); if (npOn(c)) delete c.data.pinned; else c.data.pinned = true; save(); document.activeElement?.blur?.(); hbRender(); }
+const npBtn = (c, cls) => h('button', { type: 'button', class: 'np ' + (cls || '') + (npOn(c) ? ' on' : ''), 'aria-pressed': String(npOn(c)), title: npOn(c) ? 'Unpin' : 'Pin to the top', 'aria-label': (npOn(c) ? 'Unpin ' : 'Pin to the top: ') + wsNoteTitle(c), onclick: e => { e.stopPropagation(); npTog(c); } }, wsIco('pin', 15));
+{ const _nr = wsNoteRows; wsNoteRows = function (key, list) {
+  const box = _nr.apply(this, arguments), rows = [...box.querySelectorAll('.nb-r')], n = list.filter(npOn).length; list.forEach((c, i) => { if (rows[i] && !wsUI.nsel) rows[i].append(npBtn(c)); });
+  if (n && rows.length) { rows[0].before(h('div', { class: 'np-h' }, 'Pinned')); if (rows[n]) rows[n].before(h('div', { class: 'np-h' }, 'Notes')); } return box;
+}; }
+{ const _nt = wsNotesTab; wsNotesTab = function (key) {
+  const el = _nt.apply(this, arguments); if (!el.querySelector) return el; const id = el.querySelector('.wsp-ned[data-nid]')?.dataset.nid, c = id && ST.cards[id], gap = el.querySelector('.wsp-ned .wsp-nmeta .hb-gap'); if (c && gap) gap.after(npBtn(c));
+  const g = el.classList.contains('lb-notes') && el.querySelector(':scope>.lb-gr'); if (g) { const w = npTiles(key); g.replaceWith(w); requestAnimationFrame(() => w.querySelectorAll('.npt-b').forEach(b => b.classList.toggle('cut', b.scrollHeight > b.clientHeight + 3))); } return el;
+}; }
+
+/* ---- note tiles ---- */
+function npParts(c) { /* first lines of a note, with its checkboxes */
+  const d = h('div', { html: String(c.data.html || '').replace(/<(script|style|iframe)[\s\S]*?<\/\1>/gi, '') }), out = [], push = (t, x) => { t = t.replace(/\s+/g, ' ').trim(); if (t) out.push({ t, ...x }); };
+  const walk = n => { let buf = ''; const end = () => { push(buf); buf = ''; }; for (const k of n.childNodes) { if (k.nodeType === 3) { buf += k.nodeValue; continue; } if (k.nodeType !== 1) continue; if (k.tagName === 'BR') end(); else if (/^(UL|OL)$/.test(k.tagName)) { end(); for (const li of k.children) push(li.textContent, k.classList.contains('cl') ? { ck: li.dataset.ck === '1' ? 1 : 0 } : { li: 1 }); } else if (/^(DIV|P|H[1-6]|BLOCKQUOTE|PRE|TABLE)$/.test(k.tagName)) { end(); if (k.querySelector('ul,ol,div,p,br')) walk(k); else push(k.textContent, /^H/.test(k.tagName) ? { hd: 1 } : {}); } else buf += k.textContent; } end(); };
+  walk(d); return out;
+}
+function npTile(key, c) {
+  const L = npParts(c), t = wsNoteTitle(c); if (!(c.data.title || '').trim()) L.shift(); const ck = L.filter(x => x.ck != null), dn = ck.filter(x => x.ck).length, max = 4, tags = nfTags(c).map(tagById).slice(0, 2);
+  return h('article', { class: 'npt' + (npOn(c) ? ' pin' : '') + (c.color ? ' col' : '') + (L.length ? '' : ' bare'), 'data-nid': c.id, style: c.color ? { '--nc': c.color } : null },
+    h('button', { type: 'button', class: 'npt-m', onclick: () => { wsUI.note[key] = c.id; lbUI.seen.notes[key] = c.id; lbUI.open.notes = key; hbRender(); } }, h('b', null, t),
+      L.length ? h('span', { class: 'npt-b' }, ...L.slice(0, max).map(x => h('span', { class: x.ck != null ? 'ck' + (x.ck ? ' on' : '') : x.li ? 'li' : x.hd ? 'hd' : null }, x.t.slice(0, 220)))) : null,
+      h('span', { class: 'npt-f' }, ck.length ? h('span', { class: 'pg' }, h('i', { style: { '--v': dn / ck.length } }), `${dn}/${ck.length}`) : null, ...tags.map(x => h('span', { class: 'tg' }, h('i', { style: { background: x.color } }), x.name)), h('time', null, c.updatedAt ? wsWhen(c.updatedAt) : ''))), npBtn(c));
+}
+function npTiles(key) {
+  const list = wsNoteFiltered(key), pin = list.filter(npOn), rest = list.filter(c => !npOn(c));
+  const grid = L => h('div', { class: 'npg' }, ...L.map(c => npTile(key, c)));
+  return h('div', { class: 'npw' }, pin.length ? h('h4', null, wsIco('pin', 13), 'Pinned') : null, pin.length ? grid(pin) : null, pin.length && rest.length ? h('h4', null, 'Notes') : null, rest.length ? grid(rest) : null);
+}
