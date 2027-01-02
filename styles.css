@@ -4930,7 +4930,7 @@ body.ws-nobars .dashview{top:0!important}
 .pt-field .tm-tags{display:flex;flex-wrap:wrap;gap:6px;align-items:center;min-height:36px;padding:4px 8px;border:1px solid var(--line);border-radius:9px;position:relative}
 .pt-field .tm-tagwrap{position:relative;flex:1;min-width:120px}
 .pt-field .tm-taginput{width:100%;border:0;background:none;color:var(--text);font:inherit;font-size:13px;outline:none;padding:4px 2px}
-.pt-field .tm-sug{display:none;position:absolute;left:0;top:100%;z-index:5;min-width:200px;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow-lg);padding:4px}
+.pt-field .tm-sug{display:none;position:absolute;left:0;top:100%;z-index:30;min-width:200px;background:var(--menu);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow-lg);padding:4px}
 .pt-field .tm-sug .sug{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:7px;font-size:13px;cursor:pointer}
 .pt-field .tm-sug .sug:hover{background:var(--hover)}
 .pt-field .tm-sug .dot{width:9px;height:9px;border-radius:50%}
@@ -6197,7 +6197,7 @@ button.vr-ts:hover{background:rgba(239,68,68,.26)}
 .tm-input:disabled{opacity:.5}
 /* glass */
 .modal-bg.we-glass-bg{background:rgba(4,6,12,.38)}
-.src-modal.we-glass{--text:#F1F2F4;--muted:rgba(241,242,244,.62);--line:rgba(255,255,255,.13);--card:rgba(255,255,255,.06);--hover:rgba(255,255,255,.08);
+.src-modal.we-glass{--menu:#24262C;--text:#F1F2F4;--muted:rgba(241,242,244,.62);--line:rgba(255,255,255,.13);--card:rgba(255,255,255,.06);--hover:rgba(255,255,255,.08);
   color:#F1F2F4;border:1px solid rgba(255,255,255,.16);border-radius:20px;
   background:linear-gradient(180deg,rgba(255,255,255,.12),rgba(255,255,255,.035)),rgba(16,18,26,.58);
   backdrop-filter:blur(26px) saturate(1.45);-webkit-backdrop-filter:blur(26px) saturate(1.45);

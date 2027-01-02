@@ -3409,16 +3409,16 @@ function renderMini(force) {
   if (!m) {
     m = h('div', { id: 'focusMini', title: 'Back to the timer' });
     const svg = svgEl('svg', { viewBox: '0 0 120 120', class: 'fm-ring' }); svg.append(svgEl('circle', { cx: 60, cy: 60, r: RING_R, class: 'tmr-track' }), svgEl('circle', { cx: 60, cy: 60, r: RING_R, class: 'tmr-arc', 'stroke-dasharray': RING_C.toFixed(2), transform: 'rotate(-90 60 60)' }));
-    const pb = h('button', { class: 'fm-btn fm-pp' }); pb.onclick = e => { e.stopPropagation(); FT().active?.paused ? resumeTimer() : pauseTimer(); };
-    const sb = h('button', { class: 'fm-btn', title: 'Stop', html: ICON.stop }); sb.onclick = e => { e.stopPropagation(); stopTimer(); };
+    const pb = h('button', { type: 'button', class: 'fm-btn fm-pp' }); pb.onclick = e => { e.stopPropagation(); FT().active?.paused ? resumeTimer() : pauseTimer(); };
+    const sb = h('button', { type: 'button', class: 'fm-btn', title: 'Stop', 'aria-label': 'Stop timer', html: ICON.stop }); sb.onclick = e => { e.stopPropagation(); stopTimer(); };
     m.append(svg, h('div', { class: 'fm-txt' }, h('div', { class: 'fm-time' }), h('div', { class: 'fm-sub' })), pb, sb);
-    m.addEventListener('click', () => { const x = FT().active; if (!x) return; if (!liveCard(ST.cards[x.cardId])) return toast('The timer card was deleted — the session keeps running here'); goToCard(x.cardId); });
+    m.addEventListener('click', () => { const x = FT().active; if (!x) return; if (!x.cardId) { S.fvTab = 'timer'; openFocusView(); scheduleSidebar(); return; } if (!liveCard(ST.cards[x.cardId])) return toast('The timer card was deleted — the session keeps running here'); goToCard(x.cardId); });
     document.body.append(m);
   }
   m.querySelector('.tmr-arc').setAttribute('stroke-dashoffset', (RING_C * (1 - frac)).toFixed(2));
   m.querySelector('.fm-time').textContent = fmtClock(rem);
   const tt = timerTaskText(a.taskId); m.querySelector('.fm-sub').textContent = a.paused ? 'Paused' : tt ? tt.slice(0, 28) : 'Focus';
-  const pp = m.querySelector('.fm-pp'); const want = a.paused ? 'play' : 'pause'; if (pp.dataset.ic !== want) { pp.dataset.ic = want; pp.innerHTML = ICON[want]; pp.title = a.paused ? 'Resume' : 'Pause'; }
+  const pp = m.querySelector('.fm-pp'); const want = a.paused ? 'play' : 'pause'; if (pp.dataset.ic !== want) { pp.dataset.ic = want; pp.innerHTML = ICON[want]; pp.title = a.paused ? 'Resume' : 'Pause'; pp.setAttribute('aria-label', pp.title + ' timer'); }
   m.classList.toggle('paused', !!a.paused);
 }
 
@@ -12918,7 +12918,6 @@ function fxRender() {
   const a = ST && FT().active;
   if (a && !a.cardId && $('.focusview .fx-timer') && !force) { $('#focusMini')?.remove(); return; }
   _mini.apply(this, arguments);
-  const m = $('#focusMini'); if (m && a && !a.cardId) m.addEventListener('click', e => { e.stopImmediatePropagation(); if (!e.target.closest('button')) { S.fvTab = 'timer'; openFocusView(); scheduleSidebar(); } }, { capture: true, once: true });
 }; }
 { const _tv3 = openTasksView; openTasksView = function () { $$('.dashview').forEach(x => x.remove()); return _tv3.apply(this, arguments); }; }
 
@@ -15486,7 +15485,7 @@ function paraTagField(key) {
     const show = () => { sug.replaceChildren(); const q = inp.value.trim().toLowerCase(), cur = paraTags(key);
       for (const l of ST.labels.filter(l => !cur.includes(l.id) && (!q || l.name.toLowerCase().includes(q))).slice(0, 8)) sug.append(h('div', { class: 'sug', onmousedown: e => { e.preventDefault(); add(l.id); } }, h('span', { class: 'dot', style: { background: l.color } }), l.name));
       if (q && !ST.labels.some(l => l.name.toLowerCase() === q)) sug.append(h('div', { class: 'sug new', onmousedown: e => { e.preventDefault(); create(); } }, '+ Create “' + inp.value.trim() + '”'));
-      sug.style.display = sug.children.length ? 'block' : 'none'; };
+      sug.style.display = sug.children.length ? 'block' : 'none'; if (sug.children.length) sug.scrollIntoView({ block: 'nearest' }); };
     inp.addEventListener('input', show); inp.addEventListener('focus', show); inp.addEventListener('blur', () => setTimeout(() => { sug.style.display = 'none'; }, 120));
     inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); const first = sug.querySelector('.sug:not(.new)'); if (first && inp.value.trim()) first.dispatchEvent(new MouseEvent('mousedown')); else create(); }
       else if (e.key === 'Escape' && sug.style.display === 'block') { e.stopPropagation(); sug.style.display = 'none'; }
